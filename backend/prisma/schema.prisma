@@ -1,0 +1,210 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum VacancyStatus {
+  Draft
+  Open
+  Closed
+}
+
+enum ApplicationStatus {
+  Submitted
+  Screening
+  Shortlisted
+  Interview
+  Rejected
+  Selected
+}
+
+enum ScreeningStatus {
+  Pending
+  Completed
+  Failed
+  ManualReview @map("Manual Review")
+}
+
+enum ReviewDecision {
+  Shortlisted
+  Rejected
+  ManualReview @map("Manual Review")
+}
+
+enum PolicyStatus {
+  Draft
+  Approved
+  Archived
+}
+
+enum ChatSenderType {
+  User
+  AI
+}
+
+model Department {
+  departmentId Int           @id @default(autoincrement()) @map("department_id")
+  vacancies    JobVacancy[]
+
+  @@map("departments")
+}
+
+model JobPosition {
+  positionId Int           @id @default(autoincrement()) @map("position_id")
+  vacancies  JobVacancy[]
+
+  @@map("job_positions")
+}
+
+model Employee {
+  employeeId       Int              @id @default(autoincrement()) @map("employee_id")
+  interviews       Interview[]
+  screeningReviews ScreeningReview[]
+
+  @@map("employees")
+}
+
+model Role {
+  roleId      Int     @id @default(autoincrement()) @map("role_id")
+  roleName    String  @map("role_name") @db.VarChar(100)
+  description String? @db.Text
+
+  @@map("roles")
+}
+
+model User {
+  userId         Int                @id @default(autoincrement()) @map("user_id")
+  conversations ChatConversation[]
+
+  @@map("users")
+}
+
+model JobVacancy {
+  vacancyId     Int            @id @default(autoincrement()) @map("vacancy_id")
+  departmentId  Int            @map("department_id")
+  positionId    Int?           @map("position_id")
+  jobTitle      String         @map("job_title") @db.VarChar(150)
+  jobDescription String?       @map("job_description") @db.Text
+  requirements  String?        @db.Text
+  status        VacancyStatus  @default(Draft)
+  publishedAt   DateTime?      @map("published_at") @db.Timestamp(0)
+  department    Department     @relation(fields: [departmentId], references: [departmentId], onDelete: Restrict)
+  position      JobPosition?   @relation(fields: [positionId], references: [positionId], onDelete: SetNull)
+  applications  JobApplication[]
+
+  @@map("job_vacancies")
+}
+
+model Candidate {
+  candidateId    Int              @id @default(autoincrement()) @map("candidate_id")
+  fullName       String           @map("full_name") @db.VarChar(150)
+  email          String           @db.VarChar(150)
+  phone          String?          @db.VarChar(20)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamp(0)
+  applications   JobApplication[]
+
+  @@map("candidates")
+}
+
+model JobApplication {
+  applicationId   Int               @id @default(autoincrement()) @map("application_id")
+  candidateId     Int               @map("candidate_id")
+  vacancyId       Int               @map("vacancy_id")
+  resumePath      String?           @map("resume_path") @db.VarChar(500)
+  applicationDate DateTime          @default(now()) @map("application_date") @db.Timestamp(0)
+  status          ApplicationStatus @default(Submitted)
+  candidate       Candidate         @relation(fields: [candidateId], references: [candidateId], onDelete: Restrict)
+  vacancy         JobVacancy        @relation(fields: [vacancyId], references: [vacancyId], onDelete: Restrict)
+  interviews      Interview[]
+  screenings      ResumeScreening[]
+
+  @@map("job_applications")
+}
+
+model Interview {
+  interviewId           Int       @id @default(autoincrement()) @map("interview_id")
+  applicationId         Int       @map("application_id")
+  interviewerEmployeeId Int?      @map("interviewer_employee_id")
+  interviewDate         DateTime  @map("interview_date") @db.Timestamp(0)
+  interviewStatus       String    @default("Scheduled") @map("interview_status") @db.VarChar(50)
+  feedback              String?   @db.Text
+  application           JobApplication @relation(fields: [applicationId], references: [applicationId], onDelete: Restrict)
+  interviewer           Employee? @relation(fields: [interviewerEmployeeId], references: [employeeId], onDelete: SetNull)
+
+  @@map("interviews")
+}
+
+model ResumeScreening {
+  screeningId    Int               @id @default(autoincrement()) @map("screening_id")
+  applicationId  Int               @map("application_id")
+  matchScore     Decimal?          @map("match_score") @db.Decimal(5, 2)
+  matchedSkills  String?           @map("matched_skills") @db.Text
+  explanation    String?           @db.Text
+  screeningStatus ScreeningStatus  @default(Pending) @map("screening_status")
+  screenedAt     DateTime?         @map("screened_at") @db.Timestamp(0)
+  application    JobApplication    @relation(fields: [applicationId], references: [applicationId], onDelete: Restrict)
+  reviews        ScreeningReview[]
+
+  @@map("resume_screenings")
+}
+
+model ScreeningReview {
+  reviewId            Int            @id @default(autoincrement()) @map("review_id")
+  screeningId         Int            @map("screening_id")
+  reviewerEmployeeId  Int            @map("reviewer_employee_id")
+  decision            ReviewDecision
+  comments            String?        @db.Text
+  reviewedAt          DateTime       @default(now()) @map("reviewed_at") @db.Timestamp(0)
+  screening           ResumeScreening @relation(fields: [screeningId], references: [screeningId], onDelete: Restrict)
+  reviewer            Employee       @relation(fields: [reviewerEmployeeId], references: [employeeId], onDelete: Restrict)
+
+  @@map("screening_reviews")
+}
+
+model PolicyDocument {
+  policyId      Int                    @id @default(autoincrement()) @map("policy_id")
+  policyTitle   String                 @map("policy_title") @db.VarChar(200)
+  policyContent String                 @map("policy_content") @db.Text
+  version       String?                @db.VarChar(30)
+  status        PolicyStatus           @default(Draft)
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamp(0)
+  messageRefs   ChatMessagePolicyRef[]
+
+  @@map("policy_documents")
+}
+
+model ChatConversation {
+  conversationId Int          @id @default(autoincrement()) @map("conversation_id")
+  userId         Int          @map("user_id")
+  startedAt      DateTime     @default(now()) @map("started_at") @db.Timestamp(0)
+  user           User         @relation(fields: [userId], references: [userId], onDelete: Restrict)
+  messages       ChatMessage[]
+
+  @@map("chat_conversations")
+}
+
+model ChatMessage {
+  messageId      Int                    @id @default(autoincrement()) @map("message_id")
+  conversationId Int                    @map("conversation_id")
+  senderType     ChatSenderType         @map("sender_type")
+  messageContent String                 @map("message_content") @db.Text
+  sentAt         DateTime               @default(now()) @map("sent_at") @db.Timestamp(0)
+  conversation   ChatConversation       @relation(fields: [conversationId], references: [conversationId], onDelete: Cascade)
+  policyRefs     ChatMessagePolicyRef[]
+
+  @@map("chat_messages")
+}
+
+model ChatMessagePolicyRef {
+  messageId Int            @map("message_id")
+  policyId  Int            @map("policy_id")
+  message   ChatMessage    @relation(fields: [messageId], references: [messageId], onDelete: Cascade)
+  policy    PolicyDocument @relation(fields: [policyId], references: [policyId], onDelete: Restrict)
+
+  @@id([messageId, policyId])
+  @@map("chat_message_policy_refs")
+}
