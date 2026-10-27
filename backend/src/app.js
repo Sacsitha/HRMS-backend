@@ -2,6 +2,9 @@ const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
 
+const salaryRoutes = require("./routes/salary.routes");
+const errorHandler = require("./middleware/errorHandler");
+
 const app = express();
 
 app.use(express.json());
@@ -13,5 +16,11 @@ app.get("/", (req, res) => {
         message: "HRMS API is running"
     });
 });
+
+
+app.use("/api/v1/salaries", salaryRoutes);
+
+
+app.use(errorHandler);
 
 module.exports = app;
