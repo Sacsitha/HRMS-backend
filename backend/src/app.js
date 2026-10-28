@@ -3,6 +3,7 @@ const cors = require("cors");
 const cookieParser = require("cookie-parser");
 
 const salaryRoutes = require("./routes/salary.routes");
+const payrollRoutes = require("./routes/payroll.routes");
 const errorHandler = require("./middleware/errorHandler");
 
 const app = express();
@@ -17,8 +18,9 @@ app.get("/", (req, res) => {
     });
 });
 
-
+// Routes
 app.use("/api/v1/salaries", salaryRoutes);
+app.use("/api/v1/payrolls", payrollRoutes);
 
 
 app.use(errorHandler);
