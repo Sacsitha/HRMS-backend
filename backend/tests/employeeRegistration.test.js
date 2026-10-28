@@ -6,7 +6,12 @@ const jwt = require("jsonwebtoken");
 process.env.JWT_SECRET = "test-secret-with-at-least-32-characters";
 
 const prisma = require("../src/config/prisma");
-const { getOwnProfile, validateRegistration } = require("../src/controllers/employeeController");
+const {
+    getOwnProfile,
+    updateOwnProfile,
+    validateProfileUpdate,
+    validateRegistration
+} = require("../src/controllers/employeeController");
 const { login } = require("../src/controllers/authController");
 const authenticate = require("../src/middleware/authenticate");
 const { hashPassword, verifyPassword } = require("../src/utils/password");
@@ -80,6 +85,22 @@ test("rejects missing fields, malformed email, short password, and invalid phone
     assert.match(phone.error, /phone/);
 });
 
+test("validates only editable profile fields", () => {
+    assert.deepEqual(validateProfileUpdate({
+        fullName: "  Alex Updated ",
+        phone: " +1 555 0100 "
+    }).value, {
+        fullName: "Alex Updated",
+        phone: "+1 555 0100"
+    });
+    assert.deepEqual(validateProfileUpdate({ phone: null }).value, { phone: null });
+    assert.match(validateProfileUpdate({}).error, /at least one/i);
+    assert.match(validateProfileUpdate({ email: "other@example.com" }).error, /cannot be updated/);
+    assert.match(validateProfileUpdate({ userId: 99 }).error, /cannot be updated/);
+    assert.match(validateProfileUpdate({ fullName: "  " }).error, /fullName/);
+    assert.match(validateProfileUpdate({ phone: 123 }).error, /phone/);
+});
+
 test("stores passwords as salted scrypt hashes", async () => {
     const firstHash = await hashPassword("a-long-password");
     const secondHash = await hashPassword("a-long-password");
@@ -89,6 +110,112 @@ test("stores passwords as salted scrypt hashes", async () => {
     assert.equal(firstHash.includes("a-long-password"), false);
     assert.equal(await verifyPassword("a-long-password", firstHash), true);
     assert.equal(await verifyPassword("wrong-password", firstHash), false);
+});
+
+test("updates only the authenticated employee and writes before/after audit values", async () => {
+    const originalTransaction = prisma.$transaction;
+    const calls = [];
+
+    prisma.$transaction = async (callback) => callback({
+        employee: {
+            findUnique: async (args) => {
+                calls.push({ operation: "findUnique", args });
+                return {
+                    employeeId: 23,
+                    fullName: "Alex Employee",
+                    email: "alex@example.com",
+                    phone: null
+                };
+            },
+            update: async (args) => {
+                calls.push({ operation: "update", args });
+                return {
+                    employeeId: 23,
+                    fullName: args.data.fullName,
+                    email: "alex@example.com",
+                    phone: null
+                };
+            }
+        },
+        employeeProfileAudit: {
+            create: async (args) => {
+                calls.push({ operation: "audit", args });
+            }
+        }
+    });
+
+    try {
+        const response = createResponse();
+
+        await updateOwnProfile({
+            auth: { userId: 7 },
+            body: { fullName: "Alex Updated", email: "attacker@example.com" }
+        }, response);
+
+        assert.equal(response.statusCode, 400);
+        assert.equal(calls.length, 0);
+
+        await updateOwnProfile({
+            auth: { userId: 7 },
+            body: { fullName: "Alex Updated" }
+        }, response);
+
+        assert.equal(response.statusCode, 200);
+        assert.deepEqual(calls[0].args.where, { userId: 7 });
+        assert.deepEqual(calls[1].args.where, { employeeId: 23 });
+        assert.deepEqual(calls[1].args.data, { fullName: "Alex Updated" });
+        assert.deepEqual(calls[2].args.data, {
+            employeeId: 23,
+            actorUserId: 7,
+            changedFields: ["fullName"],
+            oldValues: { fullName: "Alex Employee" },
+            newValues: { fullName: "Alex Updated" }
+        });
+        assert.equal(response.body.employee.email, "alex@example.com");
+    } finally {
+        prisma.$transaction = originalTransaction;
+    }
+});
+
+test("does not create an audit record when values do not change", async () => {
+    const originalTransaction = prisma.$transaction;
+    let updateCalled = false;
+    let auditCalled = false;
+
+    prisma.$transaction = async (callback) => callback({
+        employee: {
+            findUnique: async () => ({
+                employeeId: 23,
+                fullName: "Alex Employee",
+                email: "alex@example.com",
+                phone: null
+            }),
+            update: async () => {
+                updateCalled = true;
+            }
+        },
+        employeeProfileAudit: {
+            create: async () => {
+                auditCalled = true;
+            }
+        }
+    });
+
+    try {
+        const response = createResponse();
+
+        await updateOwnProfile({
+            auth: { userId: 7 },
+            body: { fullName: "Alex Employee" }
+        }, response);
+
+        assert.equal(response.statusCode, 200);
+        assert.equal(updateCalled, false);
+        assert.equal(auditCalled, false);
+        assert.equal(response.body.message, "No profile changes to save.");
+    } finally {
+        prisma.$transaction = originalTransaction;
+    }
 });
 
 test("requires a valid bearer token for profile authentication", () => {
@@ -205,6 +332,12 @@ test("profile endpoint rejects anonymous access and ignores another requested em
 
         assert.equal(anonymousResponse.status, 401);
         assert.equal(query, undefined);
+        const anonymousUpdateResponse = await fetch(`${baseUrl}/api/employees/me`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fullName: "Unauthorized update" })
+        });
+        assert.equal(anonymousUpdateResponse.status, 401);
 
         const token = jwt.sign(
             { sub: "7" },

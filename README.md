@@ -66,4 +66,23 @@ Authorization: Bearer <token>
 
 The profile query is scoped to the user ID in the verified token, not an employee ID supplied by the caller. Missing or invalid tokens return `401`; an authenticated account without an employee profile returns `404`. The response contains employee name, email, phone, and employee ID only.
 
+### Updating an employee profile
+
+Update the authenticated employee's own profile with:
+
+```http
+PATCH /api/employees/me
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+  "fullName": "Alex Updated",
+  "phone": "+1 555 0101"
+}
+```
+
+Only `fullName` and `phone` are editable. `fullName` must be a non-empty string of up to 150 characters; `phone` may be a string of up to 20 characters or `null` to clear it. Unknown or protected fields (including email, user ID, and password) are rejected with `400`. Updates are restricted to the user in the bearer token; successful changes and their before/after values are recorded transactionally in `employee_profile_audits`. Requests that make no actual changes return `200` without adding an audit record. Apply the profile audit migration with `npm run db:deploy` from `backend`.
+
 The schema includes the supplied recruitment, screening, policy, and chat tables. `departments`, `job_positions`, `employees`, `users`, and `roles` were initially minimal referenced models. Employee name, email, phone, and linked account fields were added for registration; name/email and user credentials remain nullable in the schema to preserve any pre-existing minimal rows, while the registration API requires and supplies them.

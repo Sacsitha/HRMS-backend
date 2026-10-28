@@ -67,6 +67,7 @@ model Employee {
   phone            String?          @db.VarChar(20)
   userId           Int?             @unique @map("user_id")
   user             User?            @relation(fields: [userId], references: [userId], onDelete: SetNull)
+  profileAudits    EmployeeProfileAudit[]
   interviews       Interview[]
   screeningReviews ScreeningReview[]
 
@@ -86,9 +87,26 @@ model User {
   email          String?            @unique @db.VarChar(150)
   passwordHash   String?            @map("password_hash") @db.Text
   employee       Employee?
+  profileAudits  EmployeeProfileAudit[]
   conversations ChatConversation[]
 
   @@map("users")
+}
+
+model EmployeeProfileAudit {
+  auditId       Int      @id @default(autoincrement()) @map("audit_id")
+  employeeId    Int      @map("employee_id")
+  actorUserId   Int      @map("actor_user_id")
+  changedFields Json     @map("changed_fields") @db.JsonB
+  oldValues     Json     @map("old_values") @db.JsonB
+  newValues     Json     @map("new_values") @db.JsonB
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  employee      Employee @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  actor         User     @relation(fields: [actorUserId], references: [userId], onDelete: Restrict)
+
+  @@index([employeeId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@map("employee_profile_audits")
 }
 
 model JobVacancy {

@@ -128,4 +128,141 @@ async function getOwnProfile(req, res) {
     }
 }
 
-module.exports = { getOwnProfile, registerEmployee, validateRegistration };
+function validateProfileUpdate(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return { error: "Request body must be a JSON object." };
+    }
+
+    const fields = Object.keys(body);
+
+    if (fields.length === 0) {
+        return { error: "At least one editable profile field is required." };
+    }
+
+    const unsupportedFields = fields.filter((field) => !["fullName", "phone"].includes(field));
+
+    if (unsupportedFields.length > 0) {
+        return { error: `These fields cannot be updated: ${unsupportedFields.join(", ")}.` };
+    }
+
+    const value = {};
+
+    if (Object.prototype.hasOwnProperty.call(body, "fullName")) {
+        if (typeof body.fullName !== "string") {
+            return { error: "fullName must be a non-empty string of 150 characters or fewer." };
+        }
+
+        const fullName = body.fullName.trim();
+
+        if (!fullName || fullName.length > 150) {
+            return { error: "fullName must be a non-empty string of 150 characters or fewer." };
+        }
+
+        value.fullName = fullName;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "phone")) {
+        if (body.phone !== null && typeof body.phone !== "string") {
+            return { error: "phone must be a string of 20 characters or fewer, or null." };
+        }
+
+        const phone = typeof body.phone === "string" ? body.phone.trim() : null;
+
+        if (phone !== null && phone.length > 20) {
+            return { error: "phone must be a string of 20 characters or fewer, or null." };
+        }
+
+        value.phone = phone || null;
+    }
+
+    return { value };
+}
+
+async function updateOwnProfile(req, res) {
+    const validation = validateProfileUpdate(req.body);
+
+    if (validation.error) {
+        return res.status(400).json({ error: validation.error });
+    }
+
+    try {
+        const result = await prisma.$transaction(async (transaction) => {
+            const existing = await transaction.employee.findUnique({
+                where: { userId: req.auth.userId },
+                select: {
+                    employeeId: true,
+                    fullName: true,
+                    email: true,
+                    phone: true
+                }
+            });
+
+            if (!existing) {
+                return null;
+            }
+
+            const oldValues = {};
+            const newValues = {};
+
+            for (const [field, newValue] of Object.entries(validation.value)) {
+                if (existing[field] !== newValue) {
+                    oldValues[field] = existing[field];
+                    newValues[field] = newValue;
+                }
+            }
+
+            if (Object.keys(newValues).length === 0) {
+                return {
+                    employee: existing,
+                    changed: false
+                };
+            }
+
+            const employee = await transaction.employee.update({
+                where: { employeeId: existing.employeeId },
+                data: newValues,
+                select: {
+                    employeeId: true,
+                    fullName: true,
+                    email: true,
+                    phone: true
+                }
+            });
+
+            await transaction.employeeProfileAudit.create({
+                data: {
+                    employeeId: existing.employeeId,
+                    actorUserId: req.auth.userId,
+                    changedFields: Object.keys(newValues),
+                    oldValues,
+                    newValues
+                }
+            });
+
+            return { employee, changed: true };
+        });
+
+        if (!result) {
+            return res.status(404).json({ error: "Employee profile not found." });
+        }
+
+        return res.status(200).json({
+            message: result.changed ? "Employee profile updated successfully." : "No profile changes to save.",
+            employee: result.employee
+        });
+    } catch (error) {
+        console.error(
+            "Unable to update employee profile:",
+            error && (error.code || error.name) ? error.code || error.name : "Unknown error"
+        );
+        return res.status(500).json({ error: "Unable to update employee profile." });
+    }
+}
+
+module.exports = {
+    getOwnProfile,
+    registerEmployee,
+    updateOwnProfile,
+    validateProfileUpdate,
+    validateRegistration
+};
