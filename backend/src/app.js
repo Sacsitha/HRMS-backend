@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
+const vacancyRoutes = require("./routes/vacancyRoutes");
 
 const app = express();
 
@@ -8,10 +9,26 @@ app.use(express.json());
 app.use(cors());
 app.use(cookieParser());
 
+app.use("/api/v1/job-vacancies", vacancyRoutes);
+
 app.get("/", (req, res) => {
     res.json({
         message: "HRMS API is running"
     });
+});
+
+app.use((error, req, res, next) => {
+    if (error instanceof SyntaxError && error.status === 400 && error.type === "entity.parse.failed") {
+        return res.status(400).json({
+            success: false,
+            error: {
+                code: "INVALID_JSON",
+                message: "Request body contains invalid JSON"
+            }
+        });
+    }
+
+    return next(error);
 });
 
 module.exports = app;
