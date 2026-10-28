@@ -9,6 +9,8 @@ Set `DATABASE_URL` in `backend/.env` to your PostgreSQL connection string. A tem
 DATABASE_URL="postgresql://postgres:your_password@localhost:5432/hrms_db?schema=public"
 ```
 
+Set `JWT_SECRET` in `backend/.env` to a private random value of at least 32 bytes. Do not commit the real secret.
+
 Create the `hrms_db` database, then run these commands from `backend`:
 
 ```sh
@@ -38,5 +40,30 @@ Content-Type: application/json
 ```
 
 `fullName`, `email`, and `password` are required; `phone` is optional. Emails are normalized to lowercase. Passwords must be 8-128 characters and are stored as salted scrypt hashes. Successful registrations return `201`; invalid input returns `400`, duplicate email returns `409`, and unexpected registration failures return `500`. The response never includes the password or its hash.
+
+### Login and profile retrieval
+
+Log in with the employee account to obtain a one-hour signed bearer token:
+
+```http
+POST /api/auth/login
+Content-Type: application/json
+```
+
+```json
+{
+ "email": "alex@example.com",
+ "password": "a-long-password"
+}
+```
+
+Use the returned token to retrieve the signed-in employee's own profile:
+
+```http
+GET /api/employees/me
+Authorization: Bearer <token>
+```
+
+The profile query is scoped to the user ID in the verified token, not an employee ID supplied by the caller. Missing or invalid tokens return `401`; an authenticated account without an employee profile returns `404`. The response contains employee name, email, phone, and employee ID only.
 
 The schema includes the supplied recruitment, screening, policy, and chat tables. `departments`, `job_positions`, `employees`, `users`, and `roles` were initially minimal referenced models. Employee name, email, phone, and linked account fields were added for registration; name/email and user credentials remain nullable in the schema to preserve any pre-existing minimal rows, while the registration API requires and supplies them.

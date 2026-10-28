@@ -102,4 +102,30 @@ async function registerEmployee(req, res) {
     }
 }
 
-module.exports = { registerEmployee, validateRegistration };
+async function getOwnProfile(req, res) {
+    try {
+        const employee = await prisma.employee.findUnique({
+            where: { userId: req.auth.userId },
+            select: {
+                employeeId: true,
+                fullName: true,
+                email: true,
+                phone: true
+            }
+        });
+
+        if (!employee) {
+            return res.status(404).json({ error: "Employee profile not found." });
+        }
+
+        return res.status(200).json({ employee });
+    } catch (error) {
+        console.error(
+            "Unable to retrieve employee profile:",
+            error && (error.code || error.name) ? error.code || error.name : "Unknown error"
+        );
+        return res.status(500).json({ error: "Unable to retrieve employee profile." });
+    }
+}
+
+module.exports = { getOwnProfile, registerEmployee, validateRegistration };
