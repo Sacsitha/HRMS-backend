@@ -1,8 +1,8 @@
 const prisma = require('../config/prisma');
 
 const checkIn = async (employeeId) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const now = new Date();
+  const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 
   const existing = await prisma.attendance.findFirst({
     where: { employeeId, date: today }
@@ -20,8 +20,8 @@ const checkIn = async (employeeId) => {
 };
 
 const checkOut = async (employeeId) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const now = new Date();
+  const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 
   const record = await prisma.attendance.findFirst({
     where: { employeeId, date: today }
