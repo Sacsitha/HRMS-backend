@@ -19,4 +19,24 @@ npm run db:seed
 
 The Prisma schema is in `backend/prisma/schema.prisma`; the shared Prisma client is exported from `backend/src/config/prisma.js`. Start the API with `npm run dev` or `npm start`.
 
-The schema includes the supplied recruitment, screening, policy, and chat tables. `departments`, `job_positions`, `employees`, `users`, and `roles` are included as minimal referenced models because their full definitions were not part of the supplied SQL. Expand those models before using them if your existing database has additional columns.
+### Employee registration
+
+Apply the committed registration migration from `backend` with `npm run db:deploy`, then start the API. Register an employee and linked account with:
+
+```http
+POST /api/employees/register
+Content-Type: application/json
+```
+
+```json
+{
+  "fullName": "Alex Employee",
+  "email": "alex@example.com",
+  "password": "a-long-password",
+  "phone": "+1 555 0100"
+}
+```
+
+`fullName`, `email`, and `password` are required; `phone` is optional. Emails are normalized to lowercase. Passwords must be 8-128 characters and are stored as salted scrypt hashes. Successful registrations return `201`; invalid input returns `400`, duplicate email returns `409`, and unexpected registration failures return `500`. The response never includes the password or its hash.
+
+The schema includes the supplied recruitment, screening, policy, and chat tables. `departments`, `job_positions`, `employees`, `users`, and `roles` were initially minimal referenced models. Employee name, email, phone, and linked account fields were added for registration; name/email and user credentials remain nullable in the schema to preserve any pre-existing minimal rows, while the registration API requires and supplies them.

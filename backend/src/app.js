@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
+const employeeRoutes = require("./routes/employeeRoutes");
 
 const app = express();
 
@@ -13,5 +14,7 @@ app.get("/", (req, res) => {
         message: "HRMS API is running"
     });
 });
+
+app.use("/api/employees", employeeRoutes);
 
 module.exports = app;
