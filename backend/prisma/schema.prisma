@@ -66,7 +66,8 @@ model Employee {
   screeningReviews ScreeningReview[]
    salaryDetails    SalaryDetail[]
      payrolls         Payroll[]
-
+    payslips         Payslip[]
+    
   @@map("employees")
 }
 
@@ -248,7 +249,20 @@ model Payroll {
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamp(0)
   updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamp(0)
   employee        Employee      @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+    payslip         Payslip?
 
   @@unique([employeeId, payMonth, payYear])
   @@map("payrolls")
+}
+
+model Payslip {
+  payslipId     Int      @id @default(autoincrement()) @map("payslip_id")
+  payrollId     Int      @unique @map("payroll_id")
+  employeeId    Int      @map("employee_id")
+  payslipNumber String   @unique @map("payslip_number") @db.VarChar(30)
+  generatedAt   DateTime @default(now()) @map("generated_at") @db.Timestamp(0)
+  payroll       Payroll  @relation(fields: [payrollId], references: [payrollId], onDelete: Restrict)
+  employee      Employee @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+
+  @@map("payslips")
 }
