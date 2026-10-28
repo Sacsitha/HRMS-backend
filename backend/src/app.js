@@ -16,6 +16,7 @@ app.get("/", (req, res) => {
 // Routes
 app.use("/api/v1/leave-types", require("./routes/leaveType.routes"));
 app.use("/api/v1/leave",       require("./routes/leaveRequest.routes"));
+app.use("/api/v1/attendance",  require("./routes/attendance.routes"));
 
 // Error handler 
 app.use(errorHandler);
