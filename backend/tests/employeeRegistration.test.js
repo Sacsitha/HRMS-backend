@@ -8,12 +8,17 @@ process.env.JWT_SECRET = "test-secret-with-at-least-32-characters";
 const prisma = require("../src/config/prisma");
 const {
     getOwnProfile,
+    listEmployees,
+    updateEmployee,
     updateOwnProfile,
+    validateEmployeeListQuery,
+    validateEmployeeUpdate,
     validateProfileUpdate,
     validateRegistration
 } = require("../src/controllers/employeeController");
 const { login } = require("../src/controllers/authController");
 const authenticate = require("../src/middleware/authenticate");
+const authorizeRole = require("../src/middleware/authorizeRole");
 const { hashPassword, verifyPassword } = require("../src/utils/password");
 const app = require("../src/app");
 
@@ -99,6 +104,44 @@ test("validates only editable profile fields", () => {
     assert.match(validateProfileUpdate({ userId: 99 }).error, /cannot be updated/);
     assert.match(validateProfileUpdate({ fullName: "  " }).error, /fullName/);
     assert.match(validateProfileUpdate({ phone: 123 }).error, /phone/);
+});
+
+test("validates employee directory pagination and search filters", () => {
+    assert.deepEqual(validateEmployeeListQuery({
+        page: "2",
+        limit: "10",
+        search: "alex",
+        email: "example.com"
+    }).value, {
+        page: 2,
+        limit: 10,
+        skip: 10,
+        where: {
+            email: { contains: "example.com", mode: "insensitive" },
+            OR: [
+                { fullName: { contains: "alex", mode: "insensitive" } },
+                { email: { contains: "alex", mode: "insensitive" } },
+                { phone: { contains: "alex", mode: "insensitive" } }
+            ]
+        }
+    });
+    assert.match(validateEmployeeListQuery({ limit: "101" }).error, /between 1 and 100/);
+    assert.match(validateEmployeeListQuery({ search: 23 }).error, /search/);
+    assert.match(validateEmployeeListQuery({ department: "Finance" }).error, /not supported/);
+});
+
+test("validates admin employee updates without allowing protected fields", () => {
+    assert.deepEqual(validateEmployeeUpdate({
+        fullName: "  Alex Updated ",
+        email: " ALEX@EXAMPLE.COM ",
+        phone: null
+    }).value, {
+        fullName: "Alex Updated",
+        email: "alex@example.com",
+        phone: null
+    });
+    assert.match(validateEmployeeUpdate({ userId: 99 }).error, /cannot be updated/);
+    assert.match(validateEmployeeUpdate({ email: "not-an-email" }).error, /valid email/);
 });
 
 test("stores passwords as salted scrypt hashes", async () => {
@@ -215,6 +258,179 @@ test("does not create an audit record when values do not change", async () => {
         assert.equal(response.body.message, "No profile changes to save.");
     } finally {
         prisma.$transaction = originalTransaction;
+    }
+});
+
+test("lists employees with validated filters and pagination", async () => {
+    const originalFindMany = prisma.employee.findMany;
+    const originalCount = prisma.employee.count;
+    const calls = [];
+
+    prisma.employee.findMany = async (args) => {
+        calls.push({ operation: "findMany", args });
+        return [{ employeeId: 23, fullName: "Alex Employee", email: "alex@example.com", phone: null }];
+    };
+    prisma.employee.count = async (args) => {
+        calls.push({ operation: "count", args });
+        return 21;
+    };
+
+    try {
+        const response = createResponse();
+        await listEmployees({ query: { page: "2", limit: "10", search: "alex" } }, response);
+
+        assert.equal(response.statusCode, 200);
+        assert.equal(calls[0].args.skip, 10);
+        assert.equal(calls[0].args.take, 10);
+        assert.deepEqual(calls[0].args.where, calls[1].args.where);
+        assert.deepEqual(response.body.pagination, { page: 2, limit: 10, total: 21, totalPages: 3 });
+    } finally {
+        prisma.employee.findMany = originalFindMany;
+        prisma.employee.count = originalCount;
+    }
+});
+
+test("admin record updates synchronize account email and record audit values", async () => {
+    const originalTransaction = prisma.$transaction;
+    const calls = [];
+
+    prisma.$transaction = async (callback) => callback({
+        employee: {
+            findUnique: async (args) => {
+                calls.push({ operation: "findUnique", args });
+                return {
+                    employeeId: 23,
+                    userId: 7,
+                    fullName: "Alex Employee",
+                    email: "alex@example.com",
+                    phone: null
+                };
+            },
+            update: async (args) => {
+                calls.push({ operation: "update", args });
+                return {
+                    employeeId: 23,
+                    fullName: args.data.fullName,
+                    email: args.data.email,
+                    phone: null
+                };
+            }
+        },
+        user: {
+            update: async (args) => calls.push({ operation: "userUpdate", args })
+        },
+        employeeProfileAudit: {
+            create: async (args) => calls.push({ operation: "audit", args })
+        }
+    });
+
+    try {
+        const response = createResponse();
+        await updateEmployee({
+            auth: { userId: 99 },
+            params: { employeeId: "23" },
+            body: { fullName: "Alex Updated", email: "new@example.com" }
+        }, response);
+
+        assert.equal(response.statusCode, 200);
+        assert.deepEqual(calls[0].args.where, { employeeId: 23 });
+        assert.deepEqual(calls[1].args, {
+            where: { userId: 7 },
+            data: { email: "new@example.com" }
+        });
+        assert.deepEqual(calls[2].args.data, {
+            fullName: "Alex Updated",
+            email: "new@example.com"
+        });
+        assert.deepEqual(calls[3].args.data, {
+            employeeId: 23,
+            actorUserId: 99,
+            changedFields: ["fullName", "email"],
+            oldValues: { fullName: "Alex Employee", email: "alex@example.com" },
+            newValues: { fullName: "Alex Updated", email: "new@example.com" }
+        });
+    } finally {
+        prisma.$transaction = originalTransaction;
+    }
+});
+
+test("employee directory and cross-record updates require the System Admin role", async () => {
+    const originalRoleLookup = prisma.userRole.findFirst;
+    const originalFindMany = prisma.employee.findMany;
+    const originalCount = prisma.employee.count;
+    let roleLookupCalls = 0;
+    let employeeQueryCalls = 0;
+    prisma.userRole.findFirst = async (args) => {
+        roleLookupCalls += 1;
+        assert.deepEqual(args.where, { userId: 7, role: { roleName: "System Admin" } });
+        return null;
+    };
+    prisma.employee.findMany = async () => {
+        employeeQueryCalls += 1;
+        return [];
+    };
+    prisma.employee.count = async () => 0;
+
+    try {
+        const response = createResponse();
+        let nextCalled = false;
+        await authorizeRole("System Admin")(
+            { auth: { userId: 7 } },
+            response,
+            () => { nextCalled = true; }
+        );
+
+        assert.equal(response.statusCode, 403);
+        assert.equal(nextCalled, false);
+
+        const server = app.listen(0, "127.0.0.1");
+
+        try {
+            await once(server, "listening");
+            const baseUrl = `http://127.0.0.1:${server.address().port}`;
+            const anonymousResponse = await fetch(`${baseUrl}/api/employees`);
+            assert.equal(anonymousResponse.status, 401);
+
+            const token = jwt.sign(
+                { sub: "7" },
+                process.env.JWT_SECRET,
+                { algorithm: "HS256", expiresIn: "1h" }
+            );
+            const deniedResponse = await fetch(`${baseUrl}/api/employees`, {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            const deniedUpdateResponse = await fetch(`${baseUrl}/api/employees/23`, {
+                method: "PATCH",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ fullName: "Not allowed" })
+            });
+
+            assert.equal(deniedResponse.status, 403);
+            assert.equal(deniedUpdateResponse.status, 403);
+            assert.equal(roleLookupCalls, 3);
+            assert.equal(employeeQueryCalls, 0);
+
+            prisma.userRole.findFirst = async () => {
+                roleLookupCalls += 1;
+                return { userId: 7 };
+            };
+            const allowedResponse = await fetch(`${baseUrl}/api/employees`, {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+
+            assert.equal(allowedResponse.status, 200);
+            assert.equal(roleLookupCalls, 4);
+            assert.equal(employeeQueryCalls, 1);
+        } finally {
+            await new Promise((resolve) => server.close(resolve));
+        }
+    } finally {
+        prisma.userRole.findFirst = originalRoleLookup;
+        prisma.employee.findMany = originalFindMany;
+        prisma.employee.count = originalCount;
     }
 });
 

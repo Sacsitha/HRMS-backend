@@ -86,3 +86,28 @@ Content-Type: application/json
 Only `fullName` and `phone` are editable. `fullName` must be a non-empty string of up to 150 characters; `phone` may be a string of up to 20 characters or `null` to clear it. Unknown or protected fields (including email, user ID, and password) are rejected with `400`. Updates are restricted to the user in the bearer token; successful changes and their before/after values are recorded transactionally in `employee_profile_audits`. Requests that make no actual changes return `200` without adding an audit record. Apply the profile audit migration with `npm run db:deploy` from `backend`.
 
 The schema includes the supplied recruitment, screening, policy, and chat tables. `departments`, `job_positions`, `employees`, `users`, and `roles` were initially minimal referenced models. Employee name, email, phone, and linked account fields were added for registration; name/email and user credentials remain nullable in the schema to preserve any pre-existing minimal rows, while the registration API requires and supplies them.
+
+### Employee directory and administrator updates
+
+Apply the role-assignment migration from `backend` with `npm run db:deploy`, then seed the built-in roles with `npm run db:seed`. Only users assigned the `System Admin` role may list or update other employee records. Assign that role deliberately to a trusted account by inserting its user ID and the seeded role ID into `user_roles`; for example, in PostgreSQL:
+
+```sql
+INSERT INTO "user_roles" ("user_id", "role_id")
+SELECT 7, "role_id"
+FROM "roles"
+WHERE "role_name" = 'System Admin'
+ON CONFLICT DO NOTHING;
+```
+
+Replace `7` with the trusted account's actual `user_id`. New employee registrations do not grant administrative access. The API checks the role assignment in the database on each directory/update request.
+
+List employee records with:
+
+```http
+GET /api/employees?search=alex&page=1&limit=20
+Authorization: Bearer <token>
+```
+
+`search` matches name, email, or phone case-insensitively. Optional `fullName`, `email`, and `phone` filters apply additional case-insensitive substring filters. `page` defaults to `1`; `limit` defaults to `20` and must be between `1` and `100`. The response contains employee ID, name, email, and phone, with pagination metadata.
+
+Administrators can update a record using `PATCH /api/employees/:employeeId` and a JSON object containing one or more of `fullName`, `email`, and `phone`. Email must be valid and unique, and is synchronized to the linked login account when one exists. Phone may be `null` to clear it. Protected fields such as employee ID, user ID, and password are rejected. Successful changes are audited transactionally with the administrator's user ID and before/after values. Requests without a valid bearer token receive `401`; authenticated users without the `System Admin` role receive `403`.
