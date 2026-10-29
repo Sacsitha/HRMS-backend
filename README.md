@@ -1,5 +1,28 @@
 # HRMS-backend
-Backend API for an AI-powered Human Resource Management System, built with Node.js using an MVC architecture, secure authentication, and REST APIs.
+Backend API for an AI-powered Human Resource Management System, built with Node.js, Express, and Prisma.
+
+## Backend structure
+
+The backend uses a small, API-focused structure:
+
+```text
+backend/
+  server.js                 # Starts the HTTP server and connects to the database
+  prisma/
+    schema.prisma           # Database models and relations
+    migrations/
+    seed.js
+  src/
+    app.js                  # Express middleware and route registration
+    config/
+      prisma.js             # Shared Prisma client
+    controllers/            # Request handlers
+      health.controller.js
+    routes/                 # HTTP route definitions
+      health.routes.js
+```
+
+Keep HTTP routing in `src/routes`, request handling in `src/controllers`, shared setup in `src/config`, and database models in `prisma/schema.prisma`. Add these folders as features need them rather than creating empty layers.
 
 ## PostgreSQL and Prisma
 
