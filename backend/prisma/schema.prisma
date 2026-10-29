@@ -246,10 +246,12 @@ model Payroll {
   totalDeductions Decimal       @map("total_deductions") @db.Decimal(12, 2)
   netSalary       Decimal       @map("net_salary") @db.Decimal(12, 2)
   status          PayrollStatus @default(Pending)
+    paidAt        DateTime?     @map("paid_at") @db.Timestamp(0)
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamp(0)
   updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamp(0)
   employee        Employee      @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
-    payslip         Payslip?
+  payslip         Payslip?
+  auditLogs       PayrollAuditLog[]
 
   @@unique([employeeId, payMonth, payYear])
   @@map("payrolls")
@@ -265,4 +267,23 @@ model Payslip {
   employee      Employee @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
 
   @@map("payslips")
+}
+
+enum PayrollAuditAction {
+  Created
+  StatusChanged
+}
+
+model PayrollAuditLog {
+  auditId     Int                @id @default(autoincrement()) @map("audit_id")
+  payrollId   Int                @map("payroll_id")
+  action      PayrollAuditAction
+  oldStatus   PayrollStatus?     @map("old_status")
+  newStatus   PayrollStatus?     @map("new_status")
+  note        String?            @db.Text
+  performedBy Int?               @map("performed_by")
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamp(0)
+  payroll     Payroll            @relation(fields: [payrollId], references: [payrollId], onDelete: Restrict)
+
+  @@map("payroll_audit_logs")
 }
