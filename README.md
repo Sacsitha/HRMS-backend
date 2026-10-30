@@ -44,7 +44,9 @@ Content-Type: application/json
 
 ### Login and profile retrieval
 
-Apply the secure session migration from `backend` with `npm run db:deploy`. Log in with the employee account:
+Apply the secure session and OTP challenge migrations from `backend` with `npm run db:deploy`. Configure an SMTP sender (`SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM`, plus optional `SMTP_USER`/`SMTP_PASSWORD` and `SMTP_SECURE`) and Twilio SMS credentials (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER`) in `backend/.env`. Employee phone numbers must use E.164 format, such as `+15550100100`.
+
+Start authentication with the employee account:
 
 ```http
 POST /api/auth/login
@@ -58,7 +60,24 @@ Content-Type: application/json
 }
 ```
 
-A successful login sets an opaque, one-hour `hrms_session` cookie and returns a one-hour JWT bearer token. The cookie is `HttpOnly`, `Secure`, and `SameSite=Lax`; only a SHA-256 hash of its random identifier is stored in the `sessions` table. The JWT is signed with `JWT_SECRET` and references that same server-side session, so both credentials expire together and logout invalidates both. Configure `CORS_ORIGIN` to the exact browser-client origin and send credentialed requests (for example, `fetch(url, { credentials: "include" })`) when using the cookie cross-origin.
+The API sends separate six-digit, five-minute verification codes to the account email and employee mobile number, then returns a `challengeId`. Both codes are required to complete sign-in. The login is limited to three code requests in 15 minutes. Challenges store only keyed hashes of the codes, allow at most five incorrect attempts, and can be consumed only once. If either delivery channel is unavailable, the challenge is invalidated and no login session is issued.
+
+Complete sign-in with both pieces of the verification step:
+
+```http
+POST /api/auth/verify-otp
+Content-Type: application/json
+```
+
+```json
+{
+  "challengeId": "<challengeId returned by login>",
+  "emailOtp": "123456",
+  "smsOtp": "654321"
+}
+```
+
+A successful verification sets an opaque, one-hour `hrms_session` cookie and returns a one-hour JWT bearer token. The cookie is `HttpOnly`, `Secure`, and `SameSite=Lax`; only a SHA-256 hash of its random identifier is stored in the `sessions` table. The JWT is signed with `JWT_SECRET` and references that same server-side session, so both credentials expire together and logout invalidates both. Configure `CORS_ORIGIN` to the exact browser-client origin and send credentialed requests (for example, `fetch(url, { credentials: "include" })`) when using the cookie cross-origin.
 
 Use the returned JWT as a bearer token when preferred:
 

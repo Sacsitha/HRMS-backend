@@ -92,6 +92,7 @@ model User {
   conversations ChatConversation[]
   roles          UserRole[]
   sessions       Session[]
+  otpChallenges  OtpChallenge[]
 
   @@map("users")
 }
@@ -126,6 +127,22 @@ model Session {
   @@index([expiresAt])
   @@index([userId])
   @@map("sessions")
+}
+
+model OtpChallenge {
+  challengeHash String    @id @map("challenge_hash") @db.Char(64)
+  userId        Int       @map("user_id")
+  emailOtpHash  String    @map("email_otp_hash") @db.Char(64)
+  smsOtpHash    String    @map("sms_otp_hash") @db.Char(64)
+  attempts      Int       @default(0)
+  expiresAt     DateTime  @map("expires_at") @db.Timestamp(0)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
+  consumedAt    DateTime? @map("consumed_at") @db.Timestamp(0)
+  user          User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@index([userId])
+  @@map("otp_challenges")
 }
 
 model EmployeeProfileAudit {
