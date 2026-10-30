@@ -46,6 +46,12 @@ enum ChatSenderType {
   AI
 }
 
+enum RoleChangeAction {
+  ASSIGN
+  UPDATE
+  REMOVE
+}
+
 model Department {
   departmentId Int           @id @default(autoincrement()) @map("department_id")
   vacancies    JobVacancy[]
@@ -69,9 +75,10 @@ model Employee {
 }
 
 model Role {
-  roleId      Int     @id @default(autoincrement()) @map("role_id")
-  roleName    String  @map("role_name") @db.VarChar(100)
-  description String? @db.Text
+  roleId      Int        @id @default(autoincrement()) @map("role_id")
+  roleName    String     @map("role_name") @db.VarChar(100)
+  description String?    @db.Text
+  userRoles   UserRole[]
 
   @@map("roles")
 }
@@ -79,6 +86,7 @@ model Role {
 model User {
   userId         Int                @id @default(autoincrement()) @map("user_id")
   conversations ChatConversation[]
+  userRoles      UserRole[]
 
   @@map("users")
 }
@@ -207,4 +215,32 @@ model ChatMessagePolicyRef {
 
   @@id([messageId, policyId])
   @@map("chat_message_policy_refs")
+}
+
+
+model UserRole {
+  userId     Int      @map("user_id")
+  roleId     Int      @map("role_id")
+  assignedAt DateTime @default(now()) @map("assigned_at") @db.Timestamp(0)
+  user       User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  role       Role     @relation(fields: [roleId], references: [roleId], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RoleChangeAudit {
+  auditId      Int      @id @default(autoincrement()) @map("audit_id")
+  actorUserId  Int      @map("actor_user_id")
+  targetUserId Int      @map("target_user_id")
+  action       RoleChangeAction
+  oldRoleId    Int?     @map("old_role_id")
+  oldRoleName  String?  @map("old_role_name") @db.VarChar(100)
+  newRoleId    Int?     @map("new_role_id")
+  newRoleName  String?  @map("new_role_name") @db.VarChar(100)
+  changedAt    DateTime @default(now()) @map("changed_at") @db.Timestamp(0)
+
+  @@index([targetUserId, changedAt])
+  @@index([actorUserId, changedAt])
+  @@map("role_change_audits")
 }

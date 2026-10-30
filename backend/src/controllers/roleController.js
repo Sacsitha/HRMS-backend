@@ -1,0 +1,427 @@
+const prisma = require("../config/prisma");
+
+const parsePositiveInteger = (value) => {
+    if (typeof value === "number") {
+        return Number.isSafeInteger(value) && value > 0 ? value : null;
+    }
+
+    if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) {
+        return null;
+    }
+
+    const parsedValue = Number(value);
+    return Number.isSafeInteger(parsedValue) ? parsedValue : null;
+};
+
+const getActorUserId = (req) => {
+    const authenticatedUser = req.user;
+    const userId = authenticatedUser.userId === undefined
+        ? authenticatedUser.id === undefined
+            ? authenticatedUser.sub
+            : authenticatedUser.id
+        : authenticatedUser.userId;
+
+    return parsePositiveInteger(userId);
+};
+
+const createRequestError = (status, code, message) => {
+    const error = new Error(message);
+    error.status = status;
+    error.code = code;
+    return error;
+};
+
+const sendControllerError = (res, error, operation) => {
+    if (error.status) {
+        return res.status(error.status).json({
+            success: false,
+            message: error.message,
+            error: {
+                code: error.code
+            }
+        });
+    }
+
+    if (error.code === "P2002") {
+        return res.status(409).json({
+            success: false,
+            message: "This role is already assigned to the user",
+            error: {
+                code: "ROLE_ALREADY_ASSIGNED"
+            }
+        });
+    }
+
+    console.error(`${operation} error:`, error);
+    return res.status(500).json({
+        success: false,
+        message: `Failed to ${operation.toLowerCase()}`,
+        error: {
+            code: "INTERNAL_SERVER_ERROR"
+        }
+    });
+};
+
+// Get all available roles
+const getAllRoles = async (req, res) => {
+    try {
+        const roles = await prisma.role.findMany({
+            orderBy: {
+                roleId: "asc"
+            }
+        });
+
+        res.status(200).json({
+            success: true,
+            message: "Roles retrieved successfully",
+            data: roles
+        });
+    } catch (error) {
+        console.error("Get roles error:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "Failed to retrieve roles",
+            error: {
+                code: "INTERNAL_SERVER_ERROR"
+            }
+        });
+    }
+};
+
+// Assign a role to a user
+const assignUserRole = async (req, res) => {
+    try {
+        const userId = parsePositiveInteger(req.params.userId);
+        const roleId = parsePositiveInteger(req.body && req.body.roleId);
+        const actorUserId = getActorUserId(req);
+
+        if (!userId || !roleId) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid userId and roleId are required",
+                error: {
+                    code: "INVALID_INPUT"
+                }
+            });
+        }
+
+        if (!actorUserId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user ID is required for audit logging",
+                error: {
+                    code: "INVALID_AUTHENTICATED_USER"
+                }
+            });
+        }
+
+        const userRole = await prisma.$transaction(async (transaction) => {
+            const user = await transaction.user.findUnique({
+                where: { userId }
+            });
+            if (!user) {
+                throw createRequestError(404, "USER_NOT_FOUND", "User not found");
+            }
+
+            const role = await transaction.role.findUnique({
+                where: { roleId }
+            });
+            if (!role) {
+                throw createRequestError(404, "ROLE_NOT_FOUND", "Role not found");
+            }
+
+            const existingAssignment = await transaction.userRole.findUnique({
+                where: {
+                    userId_roleId: {
+                        userId,
+                        roleId
+                    }
+                }
+            });
+            if (existingAssignment) {
+                throw createRequestError(
+                    409,
+                    "ROLE_ALREADY_ASSIGNED",
+                    "This role is already assigned to the user"
+                );
+            }
+
+            const assignment = await transaction.userRole.create({
+                data: {
+                    userId,
+                    roleId
+                }
+            });
+
+            await transaction.roleChangeAudit.create({
+                data: {
+                    actorUserId,
+                    targetUserId: userId,
+                    action: "ASSIGN",
+                    oldRoleId: null,
+                    oldRoleName: null,
+                    newRoleId: roleId,
+                    newRoleName: role.roleName
+                }
+            });
+
+            return assignment;
+        });
+
+        return res.status(201).json({
+            success: true,
+            message: "Role assigned successfully",
+            data: userRole
+        });
+    } catch (error) {
+        return sendControllerError(res, error, "Assign role");
+    }
+};
+
+// Replace one assigned role without changing the user's other roles.
+const updateUserRole = async (req, res) => {
+    try {
+        const userId = parsePositiveInteger(req.params.userId);
+        const oldRoleId = parsePositiveInteger(req.params.roleId);
+        const newRoleId = parsePositiveInteger(req.body && req.body.newRoleId);
+        const actorUserId = getActorUserId(req);
+
+        if (!userId || !oldRoleId || !newRoleId) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid userId, roleId, and newRoleId are required",
+                error: {
+                    code: "INVALID_INPUT"
+                }
+            });
+        }
+
+        if (oldRoleId === newRoleId) {
+            return res.status(400).json({
+                success: false,
+                message: "The new role must be different from the current role",
+                error: {
+                    code: "UNCHANGED_ROLE"
+                }
+            });
+        }
+
+        if (!actorUserId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user ID is required for audit logging",
+                error: {
+                    code: "INVALID_AUTHENTICATED_USER"
+                }
+            });
+        }
+
+        const userRole = await prisma.$transaction(async (transaction) => {
+            const user = await transaction.user.findUnique({
+                where: { userId }
+            });
+            if (!user) {
+                throw createRequestError(404, "USER_NOT_FOUND", "User not found");
+            }
+
+            const [oldRole, newRole] = await Promise.all([
+                transaction.role.findUnique({ where: { roleId: oldRoleId } }),
+                transaction.role.findUnique({ where: { roleId: newRoleId } })
+            ]);
+            if (!oldRole || !newRole) {
+                throw createRequestError(404, "ROLE_NOT_FOUND", "Role not found");
+            }
+
+            const existingAssignment = await transaction.userRole.findUnique({
+                where: {
+                    userId_roleId: {
+                        userId,
+                        roleId: oldRoleId
+                    }
+                }
+            });
+            if (!existingAssignment) {
+                throw createRequestError(
+                    404,
+                    "USER_ROLE_NOT_FOUND",
+                    "User role not found"
+                );
+            }
+
+            const duplicateAssignment = await transaction.userRole.findUnique({
+                where: {
+                    userId_roleId: {
+                        userId,
+                        roleId: newRoleId
+                    }
+                }
+            });
+            if (duplicateAssignment) {
+                throw createRequestError(
+                    409,
+                    "ROLE_ALREADY_ASSIGNED",
+                    "The new role is already assigned to the user"
+                );
+            }
+
+            await transaction.userRole.delete({
+                where: {
+                    userId_roleId: {
+                        userId,
+                        roleId: oldRoleId
+                    }
+                }
+            });
+
+            const assignment = await transaction.userRole.create({
+                data: {
+                    userId,
+                    roleId: newRoleId
+                }
+            });
+
+            await transaction.roleChangeAudit.create({
+                data: {
+                    actorUserId,
+                    targetUserId: userId,
+                    action: "UPDATE",
+                    oldRoleId,
+                    oldRoleName: oldRole.roleName,
+                    newRoleId,
+                    newRoleName: newRole.roleName
+                }
+            });
+
+            return assignment;
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Role updated successfully",
+            data: userRole
+        });
+    } catch (error) {
+        return sendControllerError(res, error, "Update role");
+    }
+};
+
+// Get roles assigned to a user
+const getUserRoles = async (req, res) => {
+    try {
+        const userId = parsePositiveInteger(req.params.userId);
+
+        if (!userId) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid userId is required"
+            });
+        }
+
+        const userRoles = await prisma.userRole.findMany({
+            where: { userId },
+            include: {
+                role: true
+            }
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "User roles retrieved successfully",
+            data: userRoles
+        });
+    } catch (error) {
+        console.error("Get user roles error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve user roles"
+        });
+    }
+};
+
+// Remove a role from a user
+const removeUserRole = async (req, res) => {
+    try {
+        const userId = parsePositiveInteger(req.params.userId);
+        const roleId = parsePositiveInteger(req.params.roleId);
+        const actorUserId = getActorUserId(req);
+
+        if (!userId || !roleId) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid userId and roleId are required",
+                error: {
+                    code: "INVALID_INPUT"
+                }
+            });
+        }
+
+        if (!actorUserId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user ID is required for audit logging",
+                error: {
+                    code: "INVALID_AUTHENTICATED_USER"
+                }
+            });
+        }
+
+        await prisma.$transaction(async (transaction) => {
+            const userRole = await transaction.userRole.findUnique({
+                where: {
+                    userId_roleId: {
+                        userId,
+                        roleId
+                    }
+                },
+                include: {
+                    role: true
+                }
+            });
+            if (!userRole) {
+                throw createRequestError(
+                    404,
+                    "USER_ROLE_NOT_FOUND",
+                    "User role not found"
+                );
+            }
+
+            await transaction.roleChangeAudit.create({
+                data: {
+                    actorUserId,
+                    targetUserId: userId,
+                    action: "REMOVE",
+                    oldRoleId: roleId,
+                    oldRoleName: userRole.role.roleName,
+                    newRoleId: null,
+                    newRoleName: null
+                }
+            });
+
+            await transaction.userRole.delete({
+                where: {
+                    userId_roleId: {
+                        userId,
+                        roleId
+                    }
+                }
+            });
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Role removed successfully"
+        });
+    } catch (error) {
+        return sendControllerError(res, error, "Remove role");
+    }
+};
+
+module.exports = {
+    getAllRoles,
+    assignUserRole,
+    updateUserRole,
+    getUserRoles,
+    removeUserRole
+};

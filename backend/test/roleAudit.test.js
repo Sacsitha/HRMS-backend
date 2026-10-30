@@ -1,0 +1,294 @@
+const assert = require("node:assert/strict");
+const { after, before, beforeEach, test } = require("node:test");
+const express = require("express");
+
+const prismaModulePath = require.resolve("../src/config/prisma");
+const prismaModule = require(prismaModulePath);
+const originalPrisma = prismaModule;
+
+const state = {
+    assignments: [],
+    audits: [],
+    failAuditInsert: false
+};
+
+const roles = new Map([
+    [1, { roleId: 1, roleName: "HR Manager" }],
+    [2, { roleId: 2, roleName: "Recruiter" }]
+]);
+
+const getAssignmentIndex = (assignments, userId, roleId) =>
+    assignments.findIndex((assignment) =>
+        assignment.userId === userId && assignment.roleId === roleId
+    );
+
+const makeTransactionClient = (transactionState) => ({
+    user: {
+        async findUnique({ where }) {
+            return where.userId === 10 ? { userId: 10 } : null;
+        }
+    },
+    role: {
+        async findUnique({ where }) {
+            return roles.get(where.roleId) || null;
+        }
+    },
+    userRole: {
+        async findUnique({ where, include }) {
+            const { userId, roleId } = where.userId_roleId;
+            const index = getAssignmentIndex(
+                transactionState.assignments,
+                userId,
+                roleId
+            );
+            if (index < 0) {
+                return null;
+            }
+
+            const assignment = transactionState.assignments[index];
+            return include && include.role
+                ? { ...assignment, role: roles.get(roleId) }
+                : assignment;
+        },
+        async create({ data }) {
+            const assignment = { ...data, assignedAt: new Date() };
+            transactionState.assignments.push(assignment);
+            return assignment;
+        },
+        async delete({ where }) {
+            const { userId, roleId } = where.userId_roleId;
+            const index = getAssignmentIndex(
+                transactionState.assignments,
+                userId,
+                roleId
+            );
+            if (index < 0) {
+                throw new Error("Assignment does not exist");
+            }
+            return transactionState.assignments.splice(index, 1)[0];
+        }
+    },
+    roleChangeAudit: {
+        async create({ data }) {
+            if (state.failAuditInsert) {
+                throw new Error("Simulated audit storage failure");
+            }
+            const audit = { ...data, changedAt: new Date() };
+            transactionState.audits.push(audit);
+            return audit;
+        }
+    }
+});
+
+const prisma = {
+    async $transaction(callback) {
+        const transactionState = {
+            assignments: structuredClone(state.assignments),
+            audits: structuredClone(state.audits)
+        };
+        const result = await callback(makeTransactionClient(transactionState));
+        state.assignments = transactionState.assignments;
+        state.audits = transactionState.audits;
+        return result;
+    }
+};
+
+require.cache[prismaModulePath].exports = prisma;
+delete require.cache[require.resolve("../src/controllers/roleController")];
+delete require.cache[require.resolve("../src/routes/roleRoutes")];
+const roleRoutes = require("../src/routes/roleRoutes");
+
+const app = express();
+app.use(express.json());
+app.use((req, res, next) => {
+    const identity = req.get("x-test-user");
+    if (identity === "system-admin") {
+        req.user = {
+            userId: 99,
+            userRoles: [{ role: { roleName: "System Admin" } }]
+        };
+    } else if (identity === "non-admin") {
+        req.user = {
+            userId: 98,
+            userRoles: [{ role: { roleName: "HR Manager" } }]
+        };
+    }
+    next();
+});
+app.use("/api/v1", roleRoutes);
+
+let server;
+let baseUrl;
+
+before(async () => {
+    server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve, reject) => {
+        server.once("listening", resolve);
+        server.once("error", reject);
+    });
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+    if (server) {
+        await new Promise((resolve, reject) => {
+            server.close((error) => error ? reject(error) : resolve());
+        });
+    }
+    require.cache[prismaModulePath].exports = originalPrisma;
+});
+
+beforeEach(() => {
+    state.assignments = [];
+    state.audits = [];
+    state.failAuditInsert = false;
+});
+
+const sendRoleChange = (method, path, body, identity = "system-admin") => {
+    const headers = {};
+    if (identity) {
+        headers["x-test-user"] = identity;
+    }
+    if (body) {
+        headers["content-type"] = "application/json";
+    }
+    return fetch(`${baseUrl}${path}`, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined
+    });
+};
+
+test("assignment audit records actor, target, action, new role, and timestamp", async () => {
+    const response = await sendRoleChange(
+        "POST",
+        "/api/v1/users/10/roles",
+        { roleId: 2 }
+    );
+
+    assert.equal(response.status, 201);
+    assert.deepEqual(state.audits, [{
+        actorUserId: 99,
+        targetUserId: 10,
+        action: "ASSIGN",
+        oldRoleId: null,
+        oldRoleName: null,
+        newRoleId: 2,
+        newRoleName: "Recruiter",
+        changedAt: state.audits[0].changedAt
+    }]);
+    assert.ok(state.audits[0].changedAt instanceof Date);
+    assert.deepEqual(state.assignments.map(({ userId, roleId }) => ({
+        userId,
+        roleId
+    })), [{ userId: 10, roleId: 2 }]);
+});
+
+test("update audit records both old and new role details", async () => {
+    state.assignments = [{ userId: 10, roleId: 1 }];
+
+    const response = await sendRoleChange(
+        "PUT",
+        "/api/v1/users/10/roles/1",
+        { newRoleId: 2 }
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(state.audits.length, 1);
+    assert.equal(state.audits[0].actorUserId, 99);
+    assert.equal(state.audits[0].targetUserId, 10);
+    assert.equal(state.audits[0].action, "UPDATE");
+    assert.equal(state.audits[0].oldRoleId, 1);
+    assert.equal(state.audits[0].oldRoleName, "HR Manager");
+    assert.equal(state.audits[0].newRoleId, 2);
+    assert.equal(state.audits[0].newRoleName, "Recruiter");
+    assert.ok(state.audits[0].changedAt instanceof Date);
+    assert.deepEqual(state.assignments.map(({ userId, roleId }) => ({
+        userId,
+        roleId
+    })), [{ userId: 10, roleId: 2 }]);
+});
+
+test("removal audit records previous role and empty new role details", async () => {
+    state.assignments = [{ userId: 10, roleId: 1 }];
+
+    const response = await sendRoleChange(
+        "DELETE",
+        "/api/v1/users/10/roles/1"
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(state.audits.length, 1);
+    assert.equal(state.audits[0].actorUserId, 99);
+    assert.equal(state.audits[0].targetUserId, 10);
+    assert.equal(state.audits[0].action, "REMOVE");
+    assert.equal(state.audits[0].oldRoleId, 1);
+    assert.equal(state.audits[0].oldRoleName, "HR Manager");
+    assert.equal(state.audits[0].newRoleId, null);
+    assert.equal(state.audits[0].newRoleName, null);
+    assert.ok(state.audits[0].changedAt instanceof Date);
+    assert.deepEqual(state.assignments, []);
+});
+
+test("assignment rolls back when writing its audit record fails", async () => {
+    state.failAuditInsert = true;
+
+    const response = await sendRoleChange(
+        "POST",
+        "/api/v1/users/10/roles",
+        { roleId: 2 }
+    );
+
+    assert.equal(response.status, 500);
+    assert.deepEqual(state.assignments, []);
+    assert.deepEqual(state.audits, []);
+});
+
+test("update rolls back when writing its audit record fails", async () => {
+    state.assignments = [{ userId: 10, roleId: 1 }];
+    state.failAuditInsert = true;
+
+    const response = await sendRoleChange(
+        "PUT",
+        "/api/v1/users/10/roles/1",
+        { newRoleId: 2 }
+    );
+
+    assert.equal(response.status, 500);
+    assert.deepEqual(state.assignments, [{ userId: 10, roleId: 1 }]);
+    assert.deepEqual(state.audits, []);
+});
+
+test("removal rolls back when writing its audit record fails", async () => {
+    state.assignments = [{ userId: 10, roleId: 1 }];
+    state.failAuditInsert = true;
+
+    const response = await sendRoleChange(
+        "DELETE",
+        "/api/v1/users/10/roles/1"
+    );
+
+    assert.equal(response.status, 500);
+    assert.deepEqual(state.assignments, [{ userId: 10, roleId: 1 }]);
+    assert.deepEqual(state.audits, []);
+});
+
+for (const [method, path, body] of [
+    ["POST", "/api/v1/users/10/roles", { roleId: 2 }],
+    ["PUT", "/api/v1/users/10/roles/1", { newRoleId: 2 }],
+    ["DELETE", "/api/v1/users/10/roles/1", undefined]
+]) {
+    for (const [identity, status, code] of [
+        [null, 401, "UNAUTHENTICATED"],
+        ["non-admin", 403, "FORBIDDEN"]
+    ]) {
+        test(`${identity || "unauthenticated"} ${method} request cannot create an audit record`, async () => {
+            const response = await sendRoleChange(method, path, body, identity);
+
+            assert.equal(response.status, status);
+            assert.equal((await response.json()).error.code, code);
+            assert.deepEqual(state.assignments, []);
+            assert.deepEqual(state.audits, []);
+        });
+    }
+}
