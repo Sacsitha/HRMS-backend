@@ -87,6 +87,7 @@ model User {
   userId         Int                @id @default(autoincrement()) @map("user_id")
   email          String?            @unique @db.VarChar(150)
   passwordHash   String?            @map("password_hash") @db.Text
+  // Count failed passwords and persist a lock expiry so lockouts survive process restarts.
   loginFailedAttempts Int                    @default(0) @map("login_failed_attempts")
   loginLockedUntil    DateTime?              @map("login_locked_until") @db.Timestamp(0)
   employee       Employee?

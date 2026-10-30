@@ -682,6 +682,7 @@ test("login endpoint sets cookie attributes and rejects invalid credentials", as
 test("authentication rate limiter blocks excess requests and recovers after its window", () => {
     const originalNow = Date.now;
     let now = 1_000;
+    // Advance a fake clock to test expiry deterministically without waiting for a real window.
     Date.now = () => now;
     const rateLimit = createRateLimiter({ limit: 2, windowMs: 1_000 });
 
@@ -723,6 +724,7 @@ test("failed login attempts lock the account and allow recovery after the lockou
         employee: { employeeId: 23, phone: "+15550100100" }
     };
     let challengeCreated = false;
+    // These Prisma stubs model the persisted attempt counter and lock timestamp.
     prisma.user.findUnique = async () => ({ ...account });
     prisma.user.update = async ({ data }) => {
         if (data.loginFailedAttempts && data.loginFailedAttempts.increment) {

@@ -101,10 +101,12 @@ async function login(req, res) {
         });
 
         const requestTime = new Date();
+        // Return the same credential error for locked, missing, and invalid accounts to limit account discovery.
         if (user && user.loginLockedUntil && user.loginLockedUntil > requestTime) {
             return res.status(401).json(INVALID_LOGIN_RESPONSE);
         }
 
+        // Expired lockouts recover on the next login attempt without requiring an administrator action.
         if (user && user.loginLockedUntil && user.loginLockedUntil <= requestTime) {
             await prisma.user.update({
                 where: { userId: user.userId },
@@ -118,12 +120,14 @@ async function login(req, res) {
             || !await verifyPassword(password, user.passwordHash)
         ) {
             if (user) {
+                // Increment in the database so concurrent failed attempts are not lost.
                 const updatedUser = await prisma.user.update({
                     where: { userId: user.userId },
                     data: { loginFailedAttempts: { increment: 1 } },
                     select: { loginFailedAttempts: true }
                 });
                 if (updatedUser.loginFailedAttempts >= LOGIN_MAX_ATTEMPTS) {
+                    // Set lockout only once the persisted failure count reaches the configured threshold.
                     await prisma.user.updateMany({
                         where: {
                             userId: user.userId,
