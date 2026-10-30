@@ -7,14 +7,14 @@ const {
     updateOwnProfile
 } = require("../controllers/employeeController");
 const authenticate = require("../middleware/authenticate");
-const authorizeRole = require("../middleware/authorizeRole");
+const authorizePermission = require("../middleware/authorizePermission");
 
 const router = express.Router();
 
 router.post("/register", registerEmployee);
 router.get("/me", authenticate, getOwnProfile);
 router.patch("/me", authenticate, updateOwnProfile);
-router.get("/", authenticate, authorizeRole("System Admin"), listEmployees);
-router.patch("/:employeeId", authenticate, authorizeRole("System Admin"), updateEmployee);
+router.get("/", authenticate, authorizePermission("employees:read"), listEmployees);
+router.patch("/:employeeId", authenticate, authorizePermission("employees:update"), updateEmployee);
 
 module.exports = router;

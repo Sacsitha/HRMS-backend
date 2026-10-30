@@ -1,12 +1,16 @@
 const prisma = require("../config/prisma");
 
-function authorizeRole(roleName) {
+function authorizeRole(...roleNames) {
+    if (roleNames.length === 0 || roleNames.some((roleName) => typeof roleName !== "string" || !roleName)) {
+        throw new TypeError("At least one valid role name is required.");
+    }
+
     return async function roleAuthorization(req, res, next) {
         try {
             const assignment = await prisma.userRole.findFirst({
                 where: {
                     userId: req.auth.userId,
-                    role: { roleName }
+                    role: { roleName: { in: roleNames } }
                 },
                 select: { userId: true }
             });

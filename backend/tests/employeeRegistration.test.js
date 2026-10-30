@@ -19,7 +19,6 @@ const {
 const { login, verifyOtp, hashOtp, OTP_TTL_MS, OTP_MAX_ATTEMPTS } = require("../src/controllers/authController");
 const otpDelivery = require("../src/utils/otpDelivery");
 const authenticate = require("../src/middleware/authenticate");
-const authorizeRole = require("../src/middleware/authorizeRole");
 const { SESSION_COOKIE_NAME } = require("../src/config/session");
 const { hashSessionId } = require("../src/utils/session");
 const { hashPassword, verifyPassword } = require("../src/utils/password");
@@ -372,12 +371,14 @@ test("database-backed sessions preserve role authorization", async () => {
     const originalCount = prisma.employee.count;
     let roleLookupCalls = 0;
     let employeeQueryCalls = 0;
-    let hasAdminRole = false;
+    let activeRole = "Employee";
+    const roleQueries = [];
 
     prisma.session.findUnique = async () => ({ userId: 7, expiresAt: new Date(Date.now() + 60_000) });
-    prisma.userRole.findFirst = async () => {
+    prisma.userRole.findFirst = async (args) => {
         roleLookupCalls += 1;
-        return hasAdminRole ? { userId: 7 } : null;
+        roleQueries.push(args.where.role.roleName.in);
+        return args.where.role.roleName.in.includes(activeRole) ? { userId: 7 } : null;
     };
     prisma.employee.findMany = async () => {
         employeeQueryCalls += 1;
@@ -395,13 +396,40 @@ test("database-backed sessions preserve role authorization", async () => {
         assert.equal(denied.status, 403);
         assert.equal(roleLookupCalls, 1);
         assert.equal(employeeQueryCalls, 0);
-        hasAdminRole = true;
-        const allowed = await fetch(`${baseUrl}/api/employees`, {
-            headers: { Cookie: `${SESSION_COOKIE_NAME}=active-session` }
+
+        for (const role of ["HR Manager", "HR Officer", "System Admin"]) {
+            activeRole = role;
+            const allowed = await fetch(`${baseUrl}/api/employees`, {
+                headers: { Cookie: `${SESSION_COOKIE_NAME}=active-session` }
+            });
+            assert.equal(allowed.status, 200, `${role} should be able to list employees`);
+
+            const updateAllowed = await fetch(`${baseUrl}/api/employees/23`, {
+                method: "PATCH",
+                headers: {
+                    Cookie: `${SESSION_COOKIE_NAME}=active-session`,
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({})
+            });
+            assert.equal(updateAllowed.status, 400, `${role} should pass authorization for employee updates`);
+        }
+
+        activeRole = "Department Manager";
+        const restricted = await fetch(`${baseUrl}/api/employees/23`, {
+            method: "PATCH",
+            headers: {
+                Cookie: `${SESSION_COOKIE_NAME}=active-session`,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ fullName: "Updated" })
         });
-        assert.equal(allowed.status, 200);
-        assert.equal(roleLookupCalls, 2);
-        assert.equal(employeeQueryCalls, 1);
+        assert.equal(restricted.status, 403);
+        assert.equal(roleLookupCalls, 8);
+        assert.equal(employeeQueryCalls, 3);
+        assert.ok(roleQueries.every((roles) => roles.includes("System Admin")));
+        assert.ok(roleQueries.every((roles) => roles.includes("HR Manager")));
+        assert.ok(roleQueries.every((roles) => roles.includes("HR Officer")));
     } finally {
         await new Promise((resolve) => server.close(resolve));
         prisma.session.findUnique = originalSessionLookup;
