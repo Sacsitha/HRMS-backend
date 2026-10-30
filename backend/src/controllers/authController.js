@@ -11,6 +11,9 @@ const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_MAX_SENDS = 3;
 const OTP_SEND_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+const INVALID_LOGIN_RESPONSE = { error: "Unable to sign in with the supplied credentials." };
 
 function hashOtp(challengeHash, channel, otp) {
     return createHmac("sha256", getJwtSecret())
@@ -86,6 +89,8 @@ async function login(req, res) {
                 userId: true,
                 email: true,
                 passwordHash: true,
+                loginFailedAttempts: true,
+                loginLockedUntil: true,
                 employee: {
                     select: {
                         employeeId: true,
@@ -95,18 +100,49 @@ async function login(req, res) {
             }
         });
 
+        const requestTime = new Date();
+        if (user && user.loginLockedUntil && user.loginLockedUntil > requestTime) {
+            return res.status(401).json(INVALID_LOGIN_RESPONSE);
+        }
+
+        if (user && user.loginLockedUntil && user.loginLockedUntil <= requestTime) {
+            await prisma.user.update({
+                where: { userId: user.userId },
+                data: { loginFailedAttempts: 0, loginLockedUntil: null }
+            });
+        }
+
         if (
             !user
             || !user.employee
             || !await verifyPassword(password, user.passwordHash)
         ) {
-            return res.status(401).json({ error: "Invalid email or password." });
+            if (user) {
+                const updatedUser = await prisma.user.update({
+                    where: { userId: user.userId },
+                    data: { loginFailedAttempts: { increment: 1 } },
+                    select: { loginFailedAttempts: true }
+                });
+                if (updatedUser.loginFailedAttempts >= LOGIN_MAX_ATTEMPTS) {
+                    await prisma.user.updateMany({
+                        where: {
+                            userId: user.userId,
+                            loginFailedAttempts: { gte: LOGIN_MAX_ATTEMPTS }
+                        },
+                        data: { loginLockedUntil: new Date(Date.now() + LOGIN_LOCKOUT_MS) }
+                    });
+                }
+            }
+            return res.status(401).json(INVALID_LOGIN_RESPONSE);
         }
 
+        await prisma.user.update({
+            where: { userId: user.userId },
+            data: { loginFailedAttempts: 0, loginLockedUntil: null }
+        });
+
         if (!isValidMobileNumber(user.employee.phone)) {
-            return res.status(409).json({
-                error: "A valid mobile number in international format is required to complete sign-in."
-            });
+            return res.status(401).json(INVALID_LOGIN_RESPONSE);
         }
 
         const challengeId = randomBytes(32).toString("hex");
@@ -287,5 +323,7 @@ module.exports = {
     OTP_TTL_MS,
     OTP_MAX_ATTEMPTS,
     OTP_MAX_SENDS,
-    OTP_SEND_WINDOW_MS
+    OTP_SEND_WINDOW_MS,
+    LOGIN_MAX_ATTEMPTS,
+    LOGIN_LOCKOUT_MS
 };

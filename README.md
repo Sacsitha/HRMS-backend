@@ -44,7 +44,7 @@ Content-Type: application/json
 
 ### Login and profile retrieval
 
-Apply the secure session and OTP challenge migrations from `backend` with `npm run db:deploy`. Configure an SMTP sender (`SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM`, plus optional `SMTP_USER`/`SMTP_PASSWORD` and `SMTP_SECURE`) and Twilio SMS credentials (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER`) in `backend/.env`. Employee phone numbers must use E.164 format, such as `+15550100100`.
+Apply the secure session, OTP challenge, and authentication protection migrations from `backend` with `npm run db:deploy`. Configure an SMTP sender (`SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM`, plus optional `SMTP_USER`/`SMTP_PASSWORD` and `SMTP_SECURE`) and Twilio SMS credentials (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER`) in `backend/.env`. Employee phone numbers must use E.164 format, such as `+15550100100`.
 
 Start authentication with the employee account:
 
@@ -60,7 +60,7 @@ Content-Type: application/json
 }
 ```
 
-The API sends separate six-digit, five-minute verification codes to the account email and employee mobile number, then returns a `challengeId`. Both codes are required to complete sign-in. The login is limited to three code requests in 15 minutes. Challenges store only keyed hashes of the codes, allow at most five incorrect attempts, and can be consumed only once. If either delivery channel is unavailable, the challenge is invalidated and no login session is issued.
+The API sends separate six-digit, five-minute verification codes to the account email and employee mobile number, then returns a `challengeId`. Both codes are required to complete sign-in. Login and OTP verification are each limited to 10 requests per IP address in 15 minutes; login also permits three code requests per account in that period. Five failed password attempts lock the account for 15 minutes. The lock expires automatically, and successful password verification clears the failure count. Credential and account-state failures return the same generic response. Challenges store only keyed hashes of the codes, allow at most five incorrect attempts, and can be consumed only once. If either delivery channel is unavailable, the challenge is invalidated and no login session is issued. IP rate-limit counters are in process memory, so multi-instance deployments should use a shared rate-limit store.
 
 Complete sign-in with both pieces of the verification step:
 

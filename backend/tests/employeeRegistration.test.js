@@ -16,9 +16,18 @@ const {
     validateProfileUpdate,
     validateRegistration
 } = require("../src/controllers/employeeController");
-const { login, verifyOtp, hashOtp, OTP_TTL_MS, OTP_MAX_ATTEMPTS } = require("../src/controllers/authController");
+const {
+    login,
+    verifyOtp,
+    hashOtp,
+    OTP_TTL_MS,
+    OTP_MAX_ATTEMPTS,
+    LOGIN_MAX_ATTEMPTS,
+    LOGIN_LOCKOUT_MS
+} = require("../src/controllers/authController");
 const otpDelivery = require("../src/utils/otpDelivery");
 const authenticate = require("../src/middleware/authenticate");
+const { createRateLimiter } = require("../src/middleware/rateLimit");
 const { SESSION_COOKIE_NAME } = require("../src/config/session");
 const { hashSessionId } = require("../src/utils/session");
 const { hashPassword, verifyPassword } = require("../src/utils/password");
@@ -42,6 +51,11 @@ function createResponse() {
         },
         clearCookie(name, options) {
             this.clearedCookie = { name, options };
+            return this;
+        },
+        set(name, value) {
+            this.headers = this.headers || {};
+            this.headers[name] = value;
             return this;
         }
     };
@@ -538,6 +552,7 @@ test("rejects expired JWT bearer tokens", async () => {
 
 test("login creates a short-lived hashed OTP challenge and sends codes to both channels", async () => {
     const originalUserLookup = prisma.user.findUnique;
+    const originalUserUpdate = prisma.user.update;
     const originalChallengeCreate = prisma.otpChallenge.create;
     const originalChallengeDeleteMany = prisma.otpChallenge.deleteMany;
     const originalChallengeCount = prisma.otpChallenge.count;
@@ -550,8 +565,11 @@ test("login creates a short-lived hashed OTP challenge and sends codes to both c
         userId: 7,
         email: "alex@example.com",
         passwordHash,
+        loginFailedAttempts: 0,
+        loginLockedUntil: null,
         employee: { employeeId: 23, phone: "+15550100100" }
     });
+    prisma.user.update = async () => ({ loginFailedAttempts: 0 });
     prisma.otpChallenge.create = async ({ data }) => { savedChallenge = data; return data; };
     prisma.otpChallenge.deleteMany = async () => ({ count: 0 });
     prisma.otpChallenge.count = async () => 0;
@@ -577,6 +595,7 @@ test("login creates a short-lived hashed OTP challenge and sends codes to both c
         assert.deepEqual(deliveries.map(({ channel }) => channel).sort(), ["email", "sms"]);
     } finally {
         prisma.user.findUnique = originalUserLookup;
+        prisma.user.update = originalUserUpdate;
         prisma.otpChallenge.create = originalChallengeCreate;
         prisma.otpChallenge.deleteMany = originalChallengeDeleteMany;
         prisma.otpChallenge.count = originalChallengeCount;
@@ -587,6 +606,7 @@ test("login creates a short-lived hashed OTP challenge and sends codes to both c
 
 test("login endpoint sets cookie attributes and rejects invalid credentials", async () => {
     const originalUserLookup = prisma.user.findUnique;
+    const originalUserUpdate = prisma.user.update;
     const originalChallengeCreate = prisma.otpChallenge.create;
     const originalChallengeDeleteMany = prisma.otpChallenge.deleteMany;
     const originalChallengeCount = prisma.otpChallenge.count;
@@ -598,9 +618,16 @@ test("login endpoint sets cookie attributes and rejects invalid credentials", as
             userId: 7,
             email: "alex@example.com",
             passwordHash,
+            loginFailedAttempts: 0,
+            loginLockedUntil: null,
             employee: { employeeId: 23, phone: "+15550100100" }
         }
         : null;
+    prisma.user.update = async ({ data }) => ({
+        loginFailedAttempts: data.loginFailedAttempts && data.loginFailedAttempts.increment
+            ? data.loginFailedAttempts.increment
+            : 0
+    });
     prisma.otpChallenge.create = async ({ data }) => data;
     prisma.otpChallenge.deleteMany = async () => ({ count: 0 });
     prisma.otpChallenge.count = async () => 0;
@@ -627,16 +654,125 @@ test("login endpoint sets cookie attributes and rejects invalid credentials", as
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ email: "bad-email", password: "a-long-password" })
         });
+        const unknownAccount = await fetch(`${baseUrl}/api/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "unknown@example.com", password: "wrong-password" })
+        });
 
         assert.equal(valid.status, 200);
         assert.equal(body.message, "Verification codes sent to your email and mobile number.");
         assert.match(body.challengeId, /^[a-f0-9]{64}$/);
         assert.equal(valid.headers.get("set-cookie"), null);
         assert.equal(invalidPassword.status, 401);
+        assert.deepEqual(await invalidPassword.json(), await unknownAccount.json());
         assert.equal(invalidInput.status, 400);
     } finally {
         await new Promise((resolve) => server.close(resolve));
         prisma.user.findUnique = originalUserLookup;
+        prisma.user.update = originalUserUpdate;
+        prisma.otpChallenge.create = originalChallengeCreate;
+        prisma.otpChallenge.deleteMany = originalChallengeDeleteMany;
+        prisma.otpChallenge.count = originalChallengeCount;
+        otpDelivery.sendEmailOtp = originalSendEmailOtp;
+        otpDelivery.sendSmsOtp = originalSendSmsOtp;
+    }
+});
+
+test("authentication rate limiter blocks excess requests and recovers after its window", () => {
+    const originalNow = Date.now;
+    let now = 1_000;
+    Date.now = () => now;
+    const rateLimit = createRateLimiter({ limit: 2, windowMs: 1_000 });
+
+    try {
+        let nextCalls = 0;
+        rateLimit({ ip: "192.0.2.1" }, createResponse(), () => { nextCalls += 1; });
+        rateLimit({ ip: "192.0.2.1" }, createResponse(), () => { nextCalls += 1; });
+        const blockedResponse = createResponse();
+        rateLimit({ ip: "192.0.2.1" }, blockedResponse, () => { nextCalls += 1; });
+
+        assert.equal(nextCalls, 2);
+        assert.equal(blockedResponse.statusCode, 429);
+        assert.equal(blockedResponse.headers["Retry-After"], "1");
+
+        now += 1_001;
+        rateLimit({ ip: "192.0.2.1" }, createResponse(), () => { nextCalls += 1; });
+        assert.equal(nextCalls, 3);
+    } finally {
+        Date.now = originalNow;
+    }
+});
+
+test("failed login attempts lock the account and allow recovery after the lockout expires", async () => {
+    const originalUserLookup = prisma.user.findUnique;
+    const originalUserUpdate = prisma.user.update;
+    const originalUserUpdateMany = prisma.user.updateMany;
+    const originalChallengeCreate = prisma.otpChallenge.create;
+    const originalChallengeDeleteMany = prisma.otpChallenge.deleteMany;
+    const originalChallengeCount = prisma.otpChallenge.count;
+    const originalSendEmailOtp = otpDelivery.sendEmailOtp;
+    const originalSendSmsOtp = otpDelivery.sendSmsOtp;
+    const passwordHash = await hashPassword("a-long-password");
+    const account = {
+        userId: 7,
+        email: "alex@example.com",
+        passwordHash,
+        loginFailedAttempts: 0,
+        loginLockedUntil: null,
+        employee: { employeeId: 23, phone: "+15550100100" }
+    };
+    let challengeCreated = false;
+    prisma.user.findUnique = async () => ({ ...account });
+    prisma.user.update = async ({ data }) => {
+        if (data.loginFailedAttempts && data.loginFailedAttempts.increment) {
+            account.loginFailedAttempts += data.loginFailedAttempts.increment;
+        } else {
+            account.loginFailedAttempts = data.loginFailedAttempts;
+            account.loginLockedUntil = data.loginLockedUntil;
+        }
+        return { loginFailedAttempts: account.loginFailedAttempts };
+    };
+    prisma.user.updateMany = async ({ data }) => {
+        account.loginLockedUntil = data.loginLockedUntil;
+        return { count: 1 };
+    };
+    prisma.otpChallenge.create = async ({ data }) => {
+        challengeCreated = true;
+        return data;
+    };
+    prisma.otpChallenge.deleteMany = async () => ({ count: 0 });
+    prisma.otpChallenge.count = async () => 0;
+    otpDelivery.sendEmailOtp = async () => {};
+    otpDelivery.sendSmsOtp = async () => {};
+
+    try {
+        for (let attempt = 1; attempt <= LOGIN_MAX_ATTEMPTS; attempt += 1) {
+            const response = createResponse();
+            await login({ body: { email: account.email, password: "wrong-password" } }, response);
+            assert.equal(response.statusCode, 401);
+            assert.equal(account.loginFailedAttempts, attempt);
+        }
+        assert.ok(account.loginLockedUntil > new Date());
+        assert.equal(account.loginLockedUntil.getTime() <= Date.now() + LOGIN_LOCKOUT_MS, true);
+
+        const lockedResponse = createResponse();
+        await login({ body: { email: account.email, password: "a-long-password" } }, lockedResponse);
+        assert.equal(lockedResponse.statusCode, 401);
+        assert.deepEqual(lockedResponse.body, { error: "Unable to sign in with the supplied credentials." });
+        assert.equal(challengeCreated, false);
+
+        account.loginLockedUntil = new Date(Date.now() - 1);
+        const recoveredResponse = createResponse();
+        await login({ body: { email: account.email, password: "a-long-password" } }, recoveredResponse);
+        assert.equal(recoveredResponse.statusCode, 200);
+        assert.equal(account.loginFailedAttempts, 0);
+        assert.equal(account.loginLockedUntil, null);
+        assert.equal(challengeCreated, true);
+    } finally {
+        prisma.user.findUnique = originalUserLookup;
+        prisma.user.update = originalUserUpdate;
+        prisma.user.updateMany = originalUserUpdateMany;
         prisma.otpChallenge.create = originalChallengeCreate;
         prisma.otpChallenge.deleteMany = originalChallengeDeleteMany;
         prisma.otpChallenge.count = originalChallengeCount;
