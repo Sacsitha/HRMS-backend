@@ -43,7 +43,7 @@ Content-Type: application/json
 
 ### Login and profile retrieval
 
-Log in with the employee account to obtain a one-hour signed bearer token:
+Apply the authentication migration from `backend` with `npm run db:deploy`. Log in with the employee account to obtain a one-hour signed bearer token:
 
 ```http
 POST /api/auth/login
@@ -65,6 +65,15 @@ Authorization: Bearer <token>
 ```
 
 The profile query is scoped to the user ID in the verified token, not an employee ID supplied by the caller. Missing or invalid tokens return `401`; an authenticated account without an employee profile returns `404`. The response contains employee name, email, phone, and employee ID only.
+
+Log out with the current bearer token:
+
+```http
+POST /api/auth/logout
+Authorization: Bearer <token>
+```
+
+Logout records a hash of the token until its expiry, so the token is rejected by protected APIs after logout. Expired revocation records are cleaned up during subsequent logout requests. A successful logout returns `200`; missing, invalid, expired, or already revoked tokens return `401`.
 
 ### Updating an employee profile
 

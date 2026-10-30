@@ -60,4 +60,28 @@ async function login(req, res) {
     }
 }
 
-module.exports = { login };
+async function logout(req, res) {
+    try {
+        await prisma.revokedToken.deleteMany({
+            where: { expiresAt: { lte: new Date() } }
+        });
+        await prisma.revokedToken.upsert({
+            where: { tokenHash: req.auth.tokenHash },
+            create: {
+                tokenHash: req.auth.tokenHash,
+                expiresAt: req.auth.expiresAt
+            },
+            update: { expiresAt: req.auth.expiresAt }
+        });
+
+        return res.status(200).json({ message: "Logged out successfully." });
+    } catch (error) {
+        console.error(
+            "Unable to log out:",
+            error && (error.code || error.name) ? error.code || error.name : "Unknown error"
+        );
+        return res.status(500).json({ error: "Unable to log out." });
+    }
+}
+
+module.exports = { login, logout };

@@ -358,8 +358,10 @@ test("employee directory and cross-record updates require the System Admin role"
     const originalRoleLookup = prisma.userRole.findFirst;
     const originalFindMany = prisma.employee.findMany;
     const originalCount = prisma.employee.count;
+    const originalRevokedTokenLookup = prisma.revokedToken.findUnique;
     let roleLookupCalls = 0;
     let employeeQueryCalls = 0;
+    prisma.revokedToken.findUnique = async () => null;
     prisma.userRole.findFirst = async (args) => {
         roleLookupCalls += 1;
         assert.deepEqual(args.where, { userId: 7, role: { roleName: "System Admin" } });
@@ -431,10 +433,11 @@ test("employee directory and cross-record updates require the System Admin role"
         prisma.userRole.findFirst = originalRoleLookup;
         prisma.employee.findMany = originalFindMany;
         prisma.employee.count = originalCount;
+        prisma.revokedToken.findUnique = originalRevokedTokenLookup;
     }
 });
 
-test("requires a valid bearer token for profile authentication", () => {
+test("requires a valid bearer token for profile authentication", async () => {
     for (const authorization of [undefined, "Bearer invalid-token"]) {
         const response = createResponse();
         let nextCalled = false;
@@ -442,7 +445,7 @@ test("requires a valid bearer token for profile authentication", () => {
             get: () => authorization
         };
 
-        authenticate(req, response, () => {
+        await authenticate(req, response, () => {
             nextCalled = true;
         });
 
@@ -481,8 +484,116 @@ test("logs in linked employee accounts and returns a signed one-hour token", asy
     }
 });
 
+test("login API accepts valid credentials and rejects invalid credentials and input", async () => {
+    const originalFindUnique = prisma.user.findUnique;
+    const passwordHash = await hashPassword("a-long-password");
+
+    prisma.user.findUnique = async ({ where }) => where.email === "alex@example.com"
+        ? {
+            userId: 7,
+            email: "alex@example.com",
+            passwordHash,
+            employee: { employeeId: 23 }
+        }
+        : null;
+
+    const server = app.listen(0, "127.0.0.1");
+
+    try {
+        await once(server, "listening");
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        const validResponse = await fetch(`${baseUrl}/api/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "ALEX@example.com", password: "a-long-password" })
+        });
+        const validBody = await validResponse.json();
+        const invalidPasswordResponse = await fetch(`${baseUrl}/api/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "alex@example.com", password: "wrong-password" })
+        });
+        const unknownAccountResponse = await fetch(`${baseUrl}/api/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "unknown@example.com", password: "a-long-password" })
+        });
+        const invalidInputResponse = await fetch(`${baseUrl}/api/auth/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "not-an-email", password: "a-long-password" })
+        });
+
+        assert.equal(validResponse.status, 200);
+        assert.equal(validBody.tokenType, "Bearer");
+        assert.equal(validBody.expiresIn, 3600);
+        assert.equal(invalidPasswordResponse.status, 401);
+        assert.deepEqual(await invalidPasswordResponse.json(), { error: "Invalid email or password." });
+        assert.equal(unknownAccountResponse.status, 401);
+        assert.deepEqual(await unknownAccountResponse.json(), { error: "Invalid email or password." });
+        assert.equal(invalidInputResponse.status, 400);
+        assert.deepEqual(await invalidInputResponse.json(), {
+            error: "A valid email and password are required."
+        });
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+        prisma.user.findUnique = originalFindUnique;
+    }
+});
+
+test("logout API revokes the bearer token for subsequent protected requests", async () => {
+    const originalRevokedTokenLookup = prisma.revokedToken.findUnique;
+    const originalRevokedTokenUpsert = prisma.revokedToken.upsert;
+    const originalRevokedTokenDeleteMany = prisma.revokedToken.deleteMany;
+    const revokedTokens = new Map();
+    prisma.revokedToken.findUnique = async ({ where }) => revokedTokens.get(where.tokenHash) || null;
+    prisma.revokedToken.upsert = async ({ where, create }) => {
+        revokedTokens.set(where.tokenHash, create);
+        return create;
+    };
+    prisma.revokedToken.deleteMany = async () => ({ count: 0 });
+
+    const token = jwt.sign(
+        { sub: "7" },
+        process.env.JWT_SECRET,
+        { algorithm: "HS256", expiresIn: "1h" }
+    );
+    const server = app.listen(0, "127.0.0.1");
+
+    try {
+        await once(server, "listening");
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        const missingTokenResponse = await fetch(`${baseUrl}/api/auth/logout`, {
+            method: "POST"
+        });
+        const logoutResponse = await fetch(`${baseUrl}/api/auth/logout`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` }
+        });
+        const protectedResponse = await fetch(`${baseUrl}/api/employees/me`, {
+            headers: { Authorization: `Bearer ${token}` }
+        });
+        const repeatedLogoutResponse = await fetch(`${baseUrl}/api/auth/logout`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` }
+        });
+
+        assert.equal(missingTokenResponse.status, 401);
+        assert.equal(logoutResponse.status, 200);
+        assert.deepEqual(await logoutResponse.json(), { message: "Logged out successfully." });
+        assert.equal(protectedResponse.status, 401);
+        assert.equal(repeatedLogoutResponse.status, 401);
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+        prisma.revokedToken.findUnique = originalRevokedTokenLookup;
+        prisma.revokedToken.upsert = originalRevokedTokenUpsert;
+        prisma.revokedToken.deleteMany = originalRevokedTokenDeleteMany;
+    }
+});
+
 test("uses the authenticated user ID, not a requested employee ID, to retrieve the profile", async () => {
     const originalFindUnique = prisma.employee.findUnique;
+    const originalRevokedTokenLookup = prisma.revokedToken.findUnique;
     let query;
 
     prisma.employee.findUnique = async (args) => {
@@ -494,6 +605,7 @@ test("uses the authenticated user ID, not a requested employee ID, to retrieve t
             phone: null
         };
     };
+    prisma.revokedToken.findUnique = async () => null;
 
     try {
         const token = jwt.sign(
@@ -508,7 +620,7 @@ test("uses the authenticated user ID, not a requested employee ID, to retrieve t
         };
         let nextCalled = false;
 
-        authenticate(req, response, () => {
+        await authenticate(req, response, () => {
             nextCalled = true;
         });
         assert.equal(nextCalled, true);
@@ -521,11 +633,14 @@ test("uses the authenticated user ID, not a requested employee ID, to retrieve t
         assert.equal("userId" in response.body.employee, false);
     } finally {
         prisma.employee.findUnique = originalFindUnique;
+        prisma.revokedToken.findUnique = originalRevokedTokenLookup;
     }
 });
 
 test("profile endpoint rejects anonymous access and ignores another requested employee ID", async () => {
     const originalFindUnique = prisma.employee.findUnique;
+    const originalRevokedTokenLookup = prisma.revokedToken.findUnique;
+    prisma.revokedToken.findUnique = async () => null;
     let query;
 
     prisma.employee.findUnique = async (args) => {
@@ -572,6 +687,7 @@ test("profile endpoint rejects anonymous access and ignores another requested em
     } finally {
         await new Promise((resolve) => server.close(resolve));
         prisma.employee.findUnique = originalFindUnique;
+        prisma.revokedToken.findUnique = originalRevokedTokenLookup;
     }
 });
 
