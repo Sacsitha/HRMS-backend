@@ -91,6 +91,7 @@ model User {
   profileAudits  EmployeeProfileAudit[]
   conversations ChatConversation[]
   roles          UserRole[]
+  sessions       Session[]
 
   @@map("users")
 }
@@ -113,6 +114,18 @@ model RevokedToken {
 
   @@index([expiresAt])
   @@map("revoked_tokens")
+}
+
+model Session {
+  sessionHash String   @id @map("session_hash") @db.Char(64)
+  userId      Int      @map("user_id")
+  expiresAt   DateTime @map("expires_at") @db.Timestamp(0)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  user        User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@index([userId])
+  @@map("sessions")
 }
 
 model EmployeeProfileAudit {

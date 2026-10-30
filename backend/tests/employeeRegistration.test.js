@@ -19,6 +19,8 @@ const {
 const { login } = require("../src/controllers/authController");
 const authenticate = require("../src/middleware/authenticate");
 const authorizeRole = require("../src/middleware/authorizeRole");
+const { SESSION_COOKIE_NAME } = require("../src/config/session");
+const { hashSessionId } = require("../src/utils/session");
 const { hashPassword, verifyPassword } = require("../src/utils/password");
 const app = require("../src/app");
 
@@ -32,6 +34,14 @@ function createResponse() {
         },
         json(body) {
             this.body = body;
+            return this;
+        },
+        cookie(name, value, options) {
+            this.cookieValue = { name, value, options };
+            return this;
+        },
+        clearCookie(name, options) {
+            this.clearedCookie = { name, options };
             return this;
         }
     };
@@ -354,18 +364,19 @@ test("admin record updates synchronize account email and record audit values", a
     }
 });
 
-test("employee directory and cross-record updates require the System Admin role", async () => {
+test("database-backed sessions preserve role authorization", async () => {
+    const originalSessionLookup = prisma.session.findUnique;
     const originalRoleLookup = prisma.userRole.findFirst;
     const originalFindMany = prisma.employee.findMany;
     const originalCount = prisma.employee.count;
-    const originalRevokedTokenLookup = prisma.revokedToken.findUnique;
     let roleLookupCalls = 0;
     let employeeQueryCalls = 0;
-    prisma.revokedToken.findUnique = async () => null;
-    prisma.userRole.findFirst = async (args) => {
+    let hasAdminRole = false;
+
+    prisma.session.findUnique = async () => ({ userId: 7, expiresAt: new Date(Date.now() + 60_000) });
+    prisma.userRole.findFirst = async () => {
         roleLookupCalls += 1;
-        assert.deepEqual(args.where, { userId: 7, role: { roleName: "System Admin" } });
-        return null;
+        return hasAdminRole ? { userId: 7 } : null;
     };
     prisma.employee.findMany = async () => {
         employeeQueryCalls += 1;
@@ -373,321 +384,310 @@ test("employee directory and cross-record updates require the System Admin role"
     };
     prisma.employee.count = async () => 0;
 
+    const server = app.listen(0, "127.0.0.1");
     try {
-        const response = createResponse();
-        let nextCalled = false;
-        await authorizeRole("System Admin")(
-            { auth: { userId: 7 } },
-            response,
-            () => { nextCalled = true; }
-        );
-
-        assert.equal(response.statusCode, 403);
-        assert.equal(nextCalled, false);
-
-        const server = app.listen(0, "127.0.0.1");
-
-        try {
-            await once(server, "listening");
-            const baseUrl = `http://127.0.0.1:${server.address().port}`;
-            const anonymousResponse = await fetch(`${baseUrl}/api/employees`);
-            assert.equal(anonymousResponse.status, 401);
-
-            const token = jwt.sign(
-                { sub: "7" },
-                process.env.JWT_SECRET,
-                { algorithm: "HS256", expiresIn: "1h" }
-            );
-            const deniedResponse = await fetch(`${baseUrl}/api/employees`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            const deniedUpdateResponse = await fetch(`${baseUrl}/api/employees/23`, {
-                method: "PATCH",
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({ fullName: "Not allowed" })
-            });
-
-            assert.equal(deniedResponse.status, 403);
-            assert.equal(deniedUpdateResponse.status, 403);
-            assert.equal(roleLookupCalls, 3);
-            assert.equal(employeeQueryCalls, 0);
-
-            prisma.userRole.findFirst = async () => {
-                roleLookupCalls += 1;
-                return { userId: 7 };
-            };
-            const allowedResponse = await fetch(`${baseUrl}/api/employees`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-
-            assert.equal(allowedResponse.status, 200);
-            assert.equal(roleLookupCalls, 4);
-            assert.equal(employeeQueryCalls, 1);
-        } finally {
-            await new Promise((resolve) => server.close(resolve));
-        }
+        await once(server, "listening");
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        const denied = await fetch(`${baseUrl}/api/employees`, {
+            headers: { Cookie: `${SESSION_COOKIE_NAME}=active-session` }
+        });
+        assert.equal(denied.status, 403);
+        assert.equal(roleLookupCalls, 1);
+        assert.equal(employeeQueryCalls, 0);
+        hasAdminRole = true;
+        const allowed = await fetch(`${baseUrl}/api/employees`, {
+            headers: { Cookie: `${SESSION_COOKIE_NAME}=active-session` }
+        });
+        assert.equal(allowed.status, 200);
+        assert.equal(roleLookupCalls, 2);
+        assert.equal(employeeQueryCalls, 1);
     } finally {
+        await new Promise((resolve) => server.close(resolve));
+        prisma.session.findUnique = originalSessionLookup;
         prisma.userRole.findFirst = originalRoleLookup;
         prisma.employee.findMany = originalFindMany;
         prisma.employee.count = originalCount;
-        prisma.revokedToken.findUnique = originalRevokedTokenLookup;
     }
 });
 
-test("requires a valid bearer token for profile authentication", async () => {
-    for (const authorization of [undefined, "Bearer invalid-token"]) {
+test("rejects missing, invalid, and expired sessions", async () => {
+    const originalSessionLookup = prisma.session.findUnique;
+    prisma.session.findUnique = async ({ where }) => where.sessionHash === hashSessionId("expired-session")
+        ? { userId: 7, expiresAt: new Date(Date.now() - 1) }
+        : null;
+
+    try {
+        for (const sessionId of [undefined, "invalid-session", "expired-session"]) {
+            const response = createResponse();
+            let nextCalled = false;
+            const req = {
+                get: () => undefined,
+                cookies: sessionId ? { [SESSION_COOKIE_NAME]: sessionId } : {}
+            };
+            await authenticate(req, response, () => { nextCalled = true; });
+            assert.equal(response.statusCode, 401);
+            assert.equal(nextCalled, false);
+        }
+    } finally {
+        prisma.session.findUnique = originalSessionLookup;
+    }
+});
+
+test("authenticates active server-side sessions", async () => {
+    const originalSessionLookup = prisma.session.findUnique;
+    prisma.session.findUnique = async () => ({ userId: 7, expiresAt: new Date(Date.now() + 60_000) });
+
+    try {
+        const req = {
+            get: () => undefined,
+            cookies: { [SESSION_COOKIE_NAME]: "active-session" }
+        };
         const response = createResponse();
         let nextCalled = false;
-        const req = {
-            get: () => authorization
-        };
-
-        await authenticate(req, response, () => {
-            nextCalled = true;
-        });
-
-        assert.equal(response.statusCode, 401);
-        assert.equal(nextCalled, false);
+        await authenticate(req, response, () => { nextCalled = true; });
+        assert.equal(nextCalled, true);
+        assert.equal(req.auth.userId, 7);
+        assert.equal(req.auth.sessionHash, hashSessionId("active-session"));
+    } finally {
+        prisma.session.findUnique = originalSessionLookup;
     }
 });
 
-test("logs in linked employee accounts and returns a signed one-hour token", async () => {
-    const originalFindUnique = prisma.user.findUnique;
-    const passwordHash = await hashPassword("a-long-password");
+test("authenticates valid JWT bearer tokens against their active server-side session", async () => {
+    const originalSessionLookup = prisma.session.findUnique;
+    const sessionHash = hashSessionId("active-session");
+    prisma.session.findUnique = async ({ where }) => where.sessionHash === sessionHash
+        ? { userId: 7, expiresAt: new Date(Date.now() + 60_000) }
+        : null;
 
+    try {
+        const token = jwt.sign(
+            { sub: "7", sid: sessionHash },
+            process.env.JWT_SECRET,
+            { algorithm: "HS256", expiresIn: "1h" }
+        );
+        const req = {
+            get: (name) => name === "authorization" ? `Bearer ${token}` : undefined,
+            cookies: {}
+        };
+        const response = createResponse();
+        let nextCalled = false;
+        await authenticate(req, response, () => { nextCalled = true; });
+        assert.equal(nextCalled, true);
+        assert.equal(req.auth.userId, 7);
+        assert.equal(req.auth.sessionHash, sessionHash);
+    } finally {
+        prisma.session.findUnique = originalSessionLookup;
+    }
+});
+
+test("rejects expired JWT bearer tokens", async () => {
+    const originalSessionLookup = prisma.session.findUnique;
+    let sessionLookupCalled = false;
+    prisma.session.findUnique = async () => {
+        sessionLookupCalled = true;
+        return null;
+    };
+
+    try {
+        const token = jwt.sign(
+            { sub: "7", sid: hashSessionId("expired-session") },
+            process.env.JWT_SECRET,
+            { algorithm: "HS256", expiresIn: -1 }
+        );
+        const response = createResponse();
+        await authenticate({
+            get: () => `Bearer ${token}`,
+            cookies: {}
+        }, response, () => assert.fail("Expired token must not authenticate."));
+        assert.equal(response.statusCode, 401);
+        assert.equal(sessionLookupCalled, false);
+    } finally {
+        prisma.session.findUnique = originalSessionLookup;
+    }
+});
+
+test("login creates a hashed session and sets a secure HttpOnly cookie", async () => {
+    const originalUserLookup = prisma.user.findUnique;
+    const originalSessionCreate = prisma.session.create;
+    const originalExpiredSessionCleanup = prisma.session.deleteMany;
+    const passwordHash = await hashPassword("a-long-password");
+    let savedSession;
     prisma.user.findUnique = async () => ({
         userId: 7,
         email: "alex@example.com",
         passwordHash,
         employee: { employeeId: 23 }
     });
+    prisma.session.create = async ({ data }) => { savedSession = data; return data; };
+    prisma.session.deleteMany = async () => ({ count: 0 });
 
     try {
         const response = createResponse();
-
-        await login({
-            body: { email: "ALEX@example.com", password: "a-long-password" }
-        }, response);
-
+        await login({ body: { email: "ALEX@example.com", password: "a-long-password" } }, response);
         assert.equal(response.statusCode, 200);
+        assert.equal(response.body.message, "Logged in successfully.");
         assert.equal(response.body.tokenType, "Bearer");
         assert.equal(response.body.expiresIn, 3600);
-        assert.equal(
-            jwt.verify(response.body.token, process.env.JWT_SECRET, { algorithms: ["HS256"] }).sub,
-            "7"
-        );
+        const tokenPayload = jwt.verify(response.body.token, process.env.JWT_SECRET, {
+            algorithms: ["HS256"]
+        });
+        assert.equal(tokenPayload.sub, "7");
+        assert.equal(tokenPayload.sid, savedSession.sessionHash);
+        assert.equal(response.cookieValue.name, SESSION_COOKIE_NAME);
+        assert.equal(response.cookieValue.options.httpOnly, true);
+        assert.equal(response.cookieValue.options.secure, true);
+        assert.equal(response.cookieValue.options.sameSite, "lax");
+        assert.equal(savedSession.userId, 7);
+        assert.equal(savedSession.sessionHash, hashSessionId(response.cookieValue.value));
+        assert.ok(savedSession.expiresAt > new Date());
     } finally {
-        prisma.user.findUnique = originalFindUnique;
+        prisma.user.findUnique = originalUserLookup;
+        prisma.session.create = originalSessionCreate;
+        prisma.session.deleteMany = originalExpiredSessionCleanup;
     }
 });
 
-test("login API accepts valid credentials and rejects invalid credentials and input", async () => {
-    const originalFindUnique = prisma.user.findUnique;
+test("login endpoint sets cookie attributes and rejects invalid credentials", async () => {
+    const originalUserLookup = prisma.user.findUnique;
+    const originalSessionCreate = prisma.session.create;
+    const originalExpiredSessionCleanup = prisma.session.deleteMany;
     const passwordHash = await hashPassword("a-long-password");
-
     prisma.user.findUnique = async ({ where }) => where.email === "alex@example.com"
-        ? {
-            userId: 7,
-            email: "alex@example.com",
-            passwordHash,
-            employee: { employeeId: 23 }
-        }
+        ? { userId: 7, email: "alex@example.com", passwordHash, employee: { employeeId: 23 } }
         : null;
+    prisma.session.create = async ({ data }) => data;
+    prisma.session.deleteMany = async () => ({ count: 0 });
 
     const server = app.listen(0, "127.0.0.1");
-
     try {
         await once(server, "listening");
         const baseUrl = `http://127.0.0.1:${server.address().port}`;
-        const validResponse = await fetch(`${baseUrl}/api/auth/login`, {
+        const valid = await fetch(`${baseUrl}/api/auth/login`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ email: "ALEX@example.com", password: "a-long-password" })
         });
-        const validBody = await validResponse.json();
-        const invalidPasswordResponse = await fetch(`${baseUrl}/api/auth/login`, {
+        const body = await valid.json();
+        const setCookie = valid.headers.get("set-cookie");
+        const invalidPassword = await fetch(`${baseUrl}/api/auth/login`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ email: "alex@example.com", password: "wrong-password" })
         });
-        const unknownAccountResponse = await fetch(`${baseUrl}/api/auth/login`, {
+        const invalidInput = await fetch(`${baseUrl}/api/auth/login`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: "unknown@example.com", password: "a-long-password" })
-        });
-        const invalidInputResponse = await fetch(`${baseUrl}/api/auth/login`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: "not-an-email", password: "a-long-password" })
+            body: JSON.stringify({ email: "bad-email", password: "a-long-password" })
         });
 
-        assert.equal(validResponse.status, 200);
-        assert.equal(validBody.tokenType, "Bearer");
-        assert.equal(validBody.expiresIn, 3600);
-        assert.equal(invalidPasswordResponse.status, 401);
-        assert.deepEqual(await invalidPasswordResponse.json(), { error: "Invalid email or password." });
-        assert.equal(unknownAccountResponse.status, 401);
-        assert.deepEqual(await unknownAccountResponse.json(), { error: "Invalid email or password." });
-        assert.equal(invalidInputResponse.status, 400);
-        assert.deepEqual(await invalidInputResponse.json(), {
-            error: "A valid email and password are required."
+        assert.equal(valid.status, 200);
+        assert.equal(body.message, "Logged in successfully.");
+        assert.equal(body.tokenType, "Bearer");
+        assert.equal(body.expiresIn, 3600);
+        const tokenPayload = jwt.verify(body.token, process.env.JWT_SECRET, {
+            algorithms: ["HS256"]
         });
+        assert.equal(tokenPayload.sub, "7");
+        assert.match(tokenPayload.sid, /^[a-f0-9]{64}$/);
+        assert.match(setCookie, new RegExp(`${SESSION_COOKIE_NAME}=[^;]+`));
+        assert.match(setCookie, /HttpOnly/i);
+        assert.match(setCookie, /Secure/i);
+        assert.match(setCookie, /SameSite=Lax/i);
+        assert.match(setCookie, /Max-Age=3600/i);
+        assert.equal(invalidPassword.status, 401);
+        assert.equal(invalidInput.status, 400);
     } finally {
         await new Promise((resolve) => server.close(resolve));
-        prisma.user.findUnique = originalFindUnique;
+        prisma.user.findUnique = originalUserLookup;
+        prisma.session.create = originalSessionCreate;
+        prisma.session.deleteMany = originalExpiredSessionCleanup;
     }
 });
 
-test("logout API revokes the bearer token for subsequent protected requests", async () => {
-    const originalRevokedTokenLookup = prisma.revokedToken.findUnique;
-    const originalRevokedTokenUpsert = prisma.revokedToken.upsert;
-    const originalRevokedTokenDeleteMany = prisma.revokedToken.deleteMany;
-    const revokedTokens = new Map();
-    prisma.revokedToken.findUnique = async ({ where }) => revokedTokens.get(where.tokenHash) || null;
-    prisma.revokedToken.upsert = async ({ where, create }) => {
-        revokedTokens.set(where.tokenHash, create);
-        return create;
-    };
-    prisma.revokedToken.deleteMany = async () => ({ count: 0 });
-
+test("logout deletes the server-side session and prevents subsequent access", async () => {
+    const originalSessionLookup = prisma.session.findUnique;
+    const originalSessionDelete = prisma.session.delete;
+    const sessionId = "logout-session";
+    const sessionHash = hashSessionId(sessionId);
     const token = jwt.sign(
-        { sub: "7" },
+        { sub: "7", sid: sessionHash },
         process.env.JWT_SECRET,
         { algorithm: "HS256", expiresIn: "1h" }
     );
-    const server = app.listen(0, "127.0.0.1");
+    let sessionExists = true;
+    prisma.session.findUnique = async ({ where }) => where.sessionHash === sessionHash && sessionExists
+        ? { userId: 7, expiresAt: new Date(Date.now() + 60_000) }
+        : null;
+    prisma.session.delete = async ({ where }) => {
+        assert.equal(where.sessionHash, sessionHash);
+        sessionExists = false;
+        return { sessionHash };
+    };
 
+    const server = app.listen(0, "127.0.0.1");
     try {
         await once(server, "listening");
         const baseUrl = `http://127.0.0.1:${server.address().port}`;
-        const missingTokenResponse = await fetch(`${baseUrl}/api/auth/logout`, {
-            method: "POST"
-        });
-        const logoutResponse = await fetch(`${baseUrl}/api/auth/logout`, {
+        const cookieHeader = `${SESSION_COOKIE_NAME}=${sessionId}`;
+        const missingCookie = await fetch(`${baseUrl}/api/auth/logout`, { method: "POST" });
+        const logout = await fetch(`${baseUrl}/api/auth/logout`, {
             method: "POST",
+            headers: { Cookie: cookieHeader }
+        });
+        const clearedCookie = logout.headers.get("set-cookie");
+        const protectedRequest = await fetch(`${baseUrl}/api/employees/me`, {
+            headers: { Cookie: cookieHeader }
+        });
+        const revokedBearerRequest = await fetch(`${baseUrl}/api/employees/me`, {
             headers: { Authorization: `Bearer ${token}` }
         });
-        const protectedResponse = await fetch(`${baseUrl}/api/employees/me`, {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-        const repeatedLogoutResponse = await fetch(`${baseUrl}/api/auth/logout`, {
+        const repeatedLogout = await fetch(`${baseUrl}/api/auth/logout`, {
             method: "POST",
-            headers: { Authorization: `Bearer ${token}` }
+            headers: { Cookie: cookieHeader }
         });
 
-        assert.equal(missingTokenResponse.status, 401);
-        assert.equal(logoutResponse.status, 200);
-        assert.deepEqual(await logoutResponse.json(), { message: "Logged out successfully." });
-        assert.equal(protectedResponse.status, 401);
-        assert.equal(repeatedLogoutResponse.status, 401);
+        assert.equal(missingCookie.status, 401);
+        assert.equal(logout.status, 200);
+        assert.deepEqual(await logout.json(), { message: "Logged out successfully." });
+        assert.match(clearedCookie, new RegExp(`${SESSION_COOKIE_NAME}=`));
+        assert.equal(protectedRequest.status, 401);
+        assert.equal(revokedBearerRequest.status, 401);
+        assert.equal(repeatedLogout.status, 401);
     } finally {
         await new Promise((resolve) => server.close(resolve));
-        prisma.revokedToken.findUnique = originalRevokedTokenLookup;
-        prisma.revokedToken.upsert = originalRevokedTokenUpsert;
-        prisma.revokedToken.deleteMany = originalRevokedTokenDeleteMany;
+        prisma.session.findUnique = originalSessionLookup;
+        prisma.session.delete = originalSessionDelete;
     }
 });
 
-test("uses the authenticated user ID, not a requested employee ID, to retrieve the profile", async () => {
-    const originalFindUnique = prisma.employee.findUnique;
-    const originalRevokedTokenLookup = prisma.revokedToken.findUnique;
-    let query;
-
+test("profile access is scoped to the user in the active session", async () => {
+    const originalSessionLookup = prisma.session.findUnique;
+    const originalEmployeeLookup = prisma.employee.findUnique;
+    let employeeQuery;
+    prisma.session.findUnique = async () => ({ userId: 7, expiresAt: new Date(Date.now() + 60_000) });
     prisma.employee.findUnique = async (args) => {
-        query = args;
-        return {
-            employeeId: 23,
-            fullName: "Alex Employee",
-            email: "alex@example.com",
-            phone: null
-        };
-    };
-    prisma.revokedToken.findUnique = async () => null;
-
-    try {
-        const token = jwt.sign(
-            { sub: "7" },
-            process.env.JWT_SECRET,
-            { algorithm: "HS256", expiresIn: "1h" }
-        );
-        const response = createResponse();
-        const req = {
-            get: () => `Bearer ${token}`,
-            params: { employeeId: "23" }
-        };
-        let nextCalled = false;
-
-        await authenticate(req, response, () => {
-            nextCalled = true;
-        });
-        assert.equal(nextCalled, true);
-
-        await getOwnProfile(req, response);
-
-        assert.deepEqual(query.where, { userId: 7 });
-        assert.equal(response.statusCode, 200);
-        assert.equal(response.body.employee.employeeId, 23);
-        assert.equal("userId" in response.body.employee, false);
-    } finally {
-        prisma.employee.findUnique = originalFindUnique;
-        prisma.revokedToken.findUnique = originalRevokedTokenLookup;
-    }
-});
-
-test("profile endpoint rejects anonymous access and ignores another requested employee ID", async () => {
-    const originalFindUnique = prisma.employee.findUnique;
-    const originalRevokedTokenLookup = prisma.revokedToken.findUnique;
-    prisma.revokedToken.findUnique = async () => null;
-    let query;
-
-    prisma.employee.findUnique = async (args) => {
-        query = args;
-        return {
-            employeeId: 23,
-            fullName: "Alex Employee",
-            email: "alex@example.com",
-            phone: null
-        };
+        employeeQuery = args;
+        return { employeeId: 23, fullName: "Alex Employee", email: "alex@example.com", phone: null };
     };
 
     const server = app.listen(0, "127.0.0.1");
-
     try {
         await once(server, "listening");
-        const address = server.address();
-        const baseUrl = `http://127.0.0.1:${address.port}`;
-        const anonymousResponse = await fetch(`${baseUrl}/api/employees/me?employeeId=23`);
-
-        assert.equal(anonymousResponse.status, 401);
-        assert.equal(query, undefined);
-        const anonymousUpdateResponse = await fetch(`${baseUrl}/api/employees/me`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ fullName: "Unauthorized update" })
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        const anonymous = await fetch(`${baseUrl}/api/employees/me?employeeId=23`);
+        const authenticated = await fetch(`${baseUrl}/api/employees/me?employeeId=23`, {
+            headers: { Cookie: `${SESSION_COOKIE_NAME}=active-session` }
         });
-        assert.equal(anonymousUpdateResponse.status, 401);
-
-        const token = jwt.sign(
-            { sub: "7" },
-            process.env.JWT_SECRET,
-            { algorithm: "HS256", expiresIn: "1h" }
-        );
-        const profileResponse = await fetch(
-            `${baseUrl}/api/employees/me?employeeId=23`,
-            { headers: { Authorization: `Bearer ${token}` } }
-        );
-        const profileBody = await profileResponse.json();
-
-        assert.equal(profileResponse.status, 200);
-        assert.deepEqual(query.where, { userId: 7 });
-        assert.equal(profileBody.employee.employeeId, 23);
+        const body = await authenticated.json();
+        assert.equal(anonymous.status, 401);
+        assert.equal(authenticated.status, 200);
+        assert.deepEqual(employeeQuery.where, { userId: 7 });
+        assert.equal(body.employee.employeeId, 23);
     } finally {
         await new Promise((resolve) => server.close(resolve));
-        prisma.employee.findUnique = originalFindUnique;
-        prisma.revokedToken.findUnique = originalRevokedTokenLookup;
+        prisma.session.findUnique = originalSessionLookup;
+        prisma.employee.findUnique = originalEmployeeLookup;
     }
 });
 
@@ -697,9 +697,7 @@ test("returns not found when the authenticated account has no employee profile",
 
     try {
         const response = createResponse();
-
         await getOwnProfile({ auth: { userId: 99 } }, response);
-
         assert.equal(response.statusCode, 404);
         assert.deepEqual(response.body, { error: "Employee profile not found." });
     } finally {

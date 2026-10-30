@@ -9,7 +9,8 @@ Set `DATABASE_URL` in `backend/.env` to your PostgreSQL connection string. A tem
 DATABASE_URL="postgresql://postgres:your_password@localhost:5432/hrms_db?schema=public"
 ```
 
-Set `JWT_SECRET` in `backend/.env` to a private random value of at least 32 bytes. Do not commit the real secret.
+Set `CORS_ORIGIN` in `backend/.env` to the exact origin of the trusted browser client (for example, `http://localhost:3000`) so cross-origin requests can include the session cookie.
+Set `JWT_SECRET` to a private random value of at least 32 bytes. Keep it secret and do not commit the real value.
 
 Create the `hrms_db` database, then run these commands from `backend`:
 
@@ -43,7 +44,7 @@ Content-Type: application/json
 
 ### Login and profile retrieval
 
-Apply the authentication migration from `backend` with `npm run db:deploy`. Log in with the employee account to obtain a one-hour signed bearer token:
+Apply the secure session migration from `backend` with `npm run db:deploy`. Log in with the employee account:
 
 ```http
 POST /api/auth/login
@@ -52,28 +53,37 @@ Content-Type: application/json
 
 ```json
 {
- "email": "alex@example.com",
- "password": "a-long-password"
+  "email": "alex@example.com",
+  "password": "a-long-password"
 }
 ```
 
-Use the returned token to retrieve the signed-in employee's own profile:
+A successful login sets an opaque, one-hour `hrms_session` cookie and returns a one-hour JWT bearer token. The cookie is `HttpOnly`, `Secure`, and `SameSite=Lax`; only a SHA-256 hash of its random identifier is stored in the `sessions` table. The JWT is signed with `JWT_SECRET` and references that same server-side session, so both credentials expire together and logout invalidates both. Configure `CORS_ORIGIN` to the exact browser-client origin and send credentialed requests (for example, `fetch(url, { credentials: "include" })`) when using the cookie cross-origin.
+
+Use the returned JWT as a bearer token when preferred:
 
 ```http
 GET /api/employees/me
 Authorization: Bearer <token>
 ```
 
-The profile query is scoped to the user ID in the verified token, not an employee ID supplied by the caller. Missing or invalid tokens return `401`; an authenticated account without an employee profile returns `404`. The response contains employee name, email, phone, and employee ID only.
+Use the cookie to retrieve the signed-in employee's own profile:
 
-Log out with the current bearer token:
+```http
+GET /api/employees/me
+Cookie: hrms_session=<browser-managed>
+```
+
+The profile query is scoped to the user ID in the active server-side session, not an employee ID supplied by the caller. Missing, invalid, and expired sessions or tokens return `401`; an authenticated account without an employee profile returns `404`. The response contains employee name, email, phone, and employee ID only.
+
+Log out with the current cookie:
 
 ```http
 POST /api/auth/logout
-Authorization: Bearer <token>
+Cookie: hrms_session=<browser-managed>
 ```
 
-Logout records a hash of the token until its expiry, so the token is rejected by protected APIs after logout. Expired revocation records are cleaned up during subsequent logout requests. A successful logout returns `200`; missing, invalid, expired, or already revoked tokens return `401`.
+Logout deletes the session record immediately and clears the cookie. This also invalidates JWTs associated with the session. Expired session records are cleaned up during successful logins. A successful logout returns `200`; missing, invalid, expired, or already logged-out sessions return `401`.
 
 ### Updating an employee profile
 
@@ -81,7 +91,7 @@ Update the authenticated employee's own profile with:
 
 ```http
 PATCH /api/employees/me
-Authorization: Bearer <token>
+Cookie: hrms_session=<browser-managed>
 Content-Type: application/json
 ```
 
@@ -92,7 +102,7 @@ Content-Type: application/json
 }
 ```
 
-Only `fullName` and `phone` are editable. `fullName` must be a non-empty string of up to 150 characters; `phone` may be a string of up to 20 characters or `null` to clear it. Unknown or protected fields (including email, user ID, and password) are rejected with `400`. Updates are restricted to the user in the bearer token; successful changes and their before/after values are recorded transactionally in `employee_profile_audits`. Requests that make no actual changes return `200` without adding an audit record. Apply the profile audit migration with `npm run db:deploy` from `backend`.
+Only `fullName` and `phone` are editable. `fullName` must be a non-empty string of up to 150 characters; `phone` may be a string of up to 20 characters or `null` to clear it. Unknown or protected fields (including email, user ID, and password) are rejected with `400`. Updates are restricted to the user in the active session cookie; successful changes and their before/after values are recorded transactionally in `employee_profile_audits`. Requests that make no actual changes return `200` without adding an audit record. Apply the profile audit migration with `npm run db:deploy` from `backend`.
 
 The schema includes the supplied recruitment, screening, policy, and chat tables. `departments`, `job_positions`, `employees`, `users`, and `roles` were initially minimal referenced models. Employee name, email, phone, and linked account fields were added for registration; name/email and user credentials remain nullable in the schema to preserve any pre-existing minimal rows, while the registration API requires and supplies them.
 
@@ -114,9 +124,9 @@ List employee records with:
 
 ```http
 GET /api/employees?search=alex&page=1&limit=20
-Authorization: Bearer <token>
+Cookie: hrms_session=<browser-managed>
 ```
 
 `search` matches name, email, or phone case-insensitively. Optional `fullName`, `email`, and `phone` filters apply additional case-insensitive substring filters. `page` defaults to `1`; `limit` defaults to `20` and must be between `1` and `100`. The response contains employee ID, name, email, and phone, with pagination metadata.
 
-Administrators can update a record using `PATCH /api/employees/:employeeId` and a JSON object containing one or more of `fullName`, `email`, and `phone`. Email must be valid and unique, and is synchronized to the linked login account when one exists. Phone may be `null` to clear it. Protected fields such as employee ID, user ID, and password are rejected. Successful changes are audited transactionally with the administrator's user ID and before/after values. Requests without a valid bearer token receive `401`; authenticated users without the `System Admin` role receive `403`.
+Administrators can update a record using `PATCH /api/employees/:employeeId` and a JSON object containing one or more of `fullName`, `email`, and `phone`. Email must be valid and unique, and is synchronized to the linked login account when one exists. Phone may be `null` to clear it. Protected fields such as employee ID, user ID, and password are rejected. Successful changes are audited transactionally with the administrator's user ID and before/after values. Requests without a valid active session cookie receive `401`; authenticated users without the `System Admin` role receive `403`.
