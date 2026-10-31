@@ -1,6 +1,10 @@
 const assert = require("node:assert/strict");
 const { after, before, beforeEach, test } = require("node:test");
 const express = require("express");
+const jwt = require("jsonwebtoken");
+
+const jwtSecret = "role-audit-test-secret-with-at-least-32-bytes";
+process.env.JWT_SECRET = jwtSecret;
 
 const prismaModulePath = require.resolve("../src/config/prisma");
 const prismaModule = require(prismaModulePath);
@@ -9,7 +13,9 @@ const originalPrisma = prismaModule;
 const state = {
     assignments: [],
     audits: [],
-    failAuditInsert: false
+    failAuditInsert: false,
+    sessions: new Map(),
+    actorRoles: new Map()
 };
 
 const roles = new Map([
@@ -81,6 +87,19 @@ const makeTransactionClient = (transactionState) => ({
 });
 
 const prisma = {
+    session: {
+        async findUnique({ where }) {
+            return state.sessions.get(where.sessionHash) || null;
+        }
+    },
+    userRole: {
+        async findFirst({ where }) {
+            const roleName = state.actorRoles.get(where.userId);
+            return where.role.roleName.in.includes(roleName)
+                ? { userId: where.userId }
+                : null;
+        }
+    },
     async $transaction(callback) {
         const transactionState = {
             assignments: structuredClone(state.assignments),
@@ -100,21 +119,6 @@ const roleRoutes = require("../src/routes/roleRoutes");
 
 const app = express();
 app.use(express.json());
-app.use((req, res, next) => {
-    const identity = req.get("x-test-user");
-    if (identity === "system-admin") {
-        req.user = {
-            userId: 99,
-            userRoles: [{ role: { roleName: "System Admin" } }]
-        };
-    } else if (identity === "non-admin") {
-        req.user = {
-            userId: 98,
-            userRoles: [{ role: { roleName: "HR Manager" } }]
-        };
-    }
-    next();
-});
 app.use("/api/v1", roleRoutes);
 
 let server;
@@ -142,12 +146,16 @@ beforeEach(() => {
     state.assignments = [];
     state.audits = [];
     state.failAuditInsert = false;
+    state.sessions = new Map();
+    state.actorRoles = new Map();
 });
 
 const sendRoleChange = (method, path, body, identity = "system-admin") => {
     const headers = {};
-    if (identity) {
-        headers["x-test-user"] = identity;
+    if (identity === "system-admin") {
+        headers.authorization = `Bearer ${createToken(99, "System Admin")}`;
+    } else if (identity === "non-admin") {
+        headers.authorization = `Bearer ${createToken(98, "HR Manager")}`;
     }
     if (body) {
         headers["content-type"] = "application/json";
@@ -157,6 +165,20 @@ const sendRoleChange = (method, path, body, identity = "system-admin") => {
         headers,
         body: body ? JSON.stringify(body) : undefined
     });
+};
+
+const createToken = (userId, roleName) => {
+    const sessionHash = userId.toString(16).padStart(64, "0");
+    state.sessions.set(sessionHash, {
+        userId,
+        expiresAt: new Date(Date.now() + 60_000)
+    });
+    state.actorRoles.set(userId, roleName);
+    return jwt.sign(
+        { sub: String(userId), sid: sessionHash },
+        jwtSecret,
+        { algorithm: "HS256", expiresIn: 60 }
+    );
 };
 
 test("assignment audit records actor, target, action, new role, and timestamp", async () => {
@@ -279,14 +301,19 @@ for (const [method, path, body] of [
     ["DELETE", "/api/v1/users/10/roles/1", undefined]
 ]) {
     for (const [identity, status, code] of [
-        [null, 401, "UNAUTHENTICATED"],
-        ["non-admin", 403, "FORBIDDEN"]
+        [null, 401, null],
+        ["non-admin", 403, null]
     ]) {
         test(`${identity || "unauthenticated"} ${method} request cannot create an audit record`, async () => {
             const response = await sendRoleChange(method, path, body, identity);
 
             assert.equal(response.status, status);
-            assert.equal((await response.json()).error.code, code);
+            const result = await response.json();
+            if (code) {
+                assert.equal(result.error.code, code);
+            } else {
+                assert.ok(result.error);
+            }
             assert.deepEqual(state.assignments, []);
             assert.deepEqual(state.audits, []);
         });

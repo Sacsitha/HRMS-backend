@@ -14,7 +14,11 @@ const parsePositiveInteger = (value) => {
 };
 
 const getActorUserId = (req) => {
-    const authenticatedUser = req.user;
+    if (req.auth && req.auth.userId !== undefined) {
+        return parsePositiveInteger(req.auth.userId);
+    }
+
+    const authenticatedUser = req.user || {};
     const userId = authenticatedUser.userId === undefined
         ? authenticatedUser.id === undefined
             ? authenticatedUser.sub

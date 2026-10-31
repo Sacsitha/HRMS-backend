@@ -8,21 +8,27 @@ const {
     getUserRoles,
     removeUserRole
 } = require("../controllers/roleController");
-const { isSystemAdmin } = require("../middleware/roleMiddleware");
+const authenticate = require("../middleware/authenticate");
+const authorizeRole = require("../middleware/authorizeRole");
+
+const requireSystemAdmin = [
+    authenticate,
+    authorizeRole("System Admin")
+];
 
 // Get all available roles
-router.get("/roles", getAllRoles);
+router.get("/roles", authenticate, getAllRoles);
 
 // Assign a role to a user
-router.post("/users/:userId/roles", isSystemAdmin, assignUserRole);
+router.post("/users/:userId/roles", ...requireSystemAdmin, assignUserRole);
 
 // Replace an assigned role with another role
-router.put("/users/:userId/roles/:roleId", isSystemAdmin, updateUserRole);
+router.put("/users/:userId/roles/:roleId", ...requireSystemAdmin, updateUserRole);
 
 // Get roles assigned to a user
-router.get("/users/:userId/roles", getUserRoles);
+router.get("/users/:userId/roles", authenticate, getUserRoles);
 
 // Remove a role from a user
-router.delete("/users/:userId/roles/:roleId", isSystemAdmin, removeUserRole);
+router.delete("/users/:userId/roles/:roleId", ...requireSystemAdmin, removeUserRole);
 
 module.exports = router;
