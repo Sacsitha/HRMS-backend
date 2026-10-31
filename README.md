@@ -46,3 +46,114 @@ The repository does not include account provisioning; login requires an existing
 Available count metrics return zero when their tables have no rows. Database query failures return HTTP 500 with error code `INTERNAL_SERVER_ERROR`. Apply the additive `0004_leave_requests` migration only after checking the target database and Prisma migration history. The supplied Leave model relates requests to leave types; `employeeId` is stored as an integer without an Employee relation or foreign key.
 
 Dashboard tests use a mocked Prisma client; they do not verify the schema or migration against a live database.
+
+## Reports
+
+All report endpoints use `GET` and require a valid session-backed JWT:
+
+| Endpoint | Allowed roles | Available fields |
+|---|---|---|
+| `/api/v1/reports/employees` | HR Manager, System Admin | Employee IDs (existing response retained) |
+| `/api/v1/reports/vacancies` | HR Manager, System Admin, Recruiter | Vacancy, department, position, title, status, publication date |
+| `/api/v1/reports/applications` | HR Manager, System Admin, Recruiter | Application, candidate and vacancy IDs, status, application date |
+| `/api/v1/reports/leave-requests` | HR Manager, System Admin | Leave type, dates, duration, status, creation date |
+
+Example requests:
+
+```http
+GET /api/v1/reports/employees
+GET /api/v1/reports/vacancies?status=Open&departmentId=4&from=2025-03-01&to=2025-03-31
+GET /api/v1/reports/applications?status=Submitted&departmentId=4&from=2025-03-01&to=2025-03-31
+GET /api/v1/reports/leave-requests?status=APPROVED&from=2025-04-01&to=2025-04-30
+Authorization: Bearer <session-backed JWT>
+```
+
+The employee report accepts no filters because the current Employee model has no department, status, or date fields. Vacancy filters support `status` (`Draft`, `Open`, `Closed`), `departmentId`, and inclusive `from`/`to` dates on `publishedAt`. Application filters support the actual application statuses, `departmentId` through the related vacancy, and inclusive dates on `applicationDate`. Leave filters support `PENDING`, `APPROVED`, or `REJECTED` and inclusive `from`/`to` dates; a leave request is included when its date range overlaps the requested interval. Employee identifiers and personal leave reasons are omitted from leave results because there is no Employee–LeaveRequest relation.
+
+Vacancy, application, and leave responses contain `total`, their records array, and `byStatus` counts. Example:
+
+```json
+{
+  "success": true,
+  "message": "Vacancy report retrieved successfully",
+  "data": {
+    "total": 1,
+    "vacancies": [
+      {
+        "vacancyId": 8,
+        "departmentId": 4,
+        "positionId": null,
+        "jobTitle": "Analyst",
+        "status": "Open",
+        "publishedAt": "2025-03-31T23:59:59.999Z"
+      }
+    ],
+    "byStatus": { "Draft": 0, "Open": 1, "Closed": 0 }
+  }
+}
+```
+
+The employee response retains its existing `data: { total, employees }` shape. Empty reports return a total of zero, an empty records array, and zero counts for each supported status.
+
+Employee response:
+
+```json
+{
+  "success": true,
+  "message": "Employee report retrieved successfully",
+  "data": { "total": 1, "employees": [{ "employeeId": 8 }] }
+}
+```
+
+Job application and leave request responses use the same `total`, records-array, and `byStatus` structure:
+
+```json
+{
+  "success": true,
+  "message": "Job application report retrieved successfully",
+  "data": {
+    "total": 1,
+    "applications": [
+      {
+        "applicationId": 3,
+        "candidateId": 11,
+        "vacancyId": 8,
+        "applicationDate": "2025-03-01T00:00:00.000Z",
+        "status": "Submitted"
+      }
+    ],
+    "byStatus": {
+      "Submitted": 1,
+      "Screening": 0,
+      "Shortlisted": 0,
+      "Interview": 0,
+      "Rejected": 0,
+      "Selected": 0
+    }
+  }
+}
+```
+
+```json
+{
+  "success": true,
+  "message": "Leave request report retrieved successfully",
+  "data": {
+    "total": 1,
+    "leaveRequests": [
+      {
+        "id": 2,
+        "leaveTypeId": 1,
+        "startDate": "2025-04-01T00:00:00.000Z",
+        "endDate": "2025-04-02T00:00:00.000Z",
+        "totalDays": 2,
+        "status": "APPROVED",
+        "createdAt": "2025-03-20T12:00:00.000Z"
+      }
+    ],
+    "byStatus": { "PENDING": 0, "APPROVED": 1, "REJECTED": 0 }
+  }
+}
+```
+
+Invalid or unsupported filters return HTTP 400 with `error.code` `INVALID_FILTERS`. Missing/invalid authentication returns HTTP 401; authenticated users without the required role receive HTTP 403. Database errors return HTTP 500 with `error.code` `INTERNAL_SERVER_ERROR`.
