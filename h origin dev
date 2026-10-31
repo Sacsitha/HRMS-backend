@@ -1,0 +1,13 @@
+[33mcommit 091bc57c69b7dfd6e6e6cf9b423d04b6d3f87fed[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mdev[m[33m)[m
+Author: Sacsitha <sacsitha@gmail.com>
+Date:   Thu Oct 29 21:31:02 2026 +0530
+
+    Revert "Merge recruitment and candidate application features"
+    
+    This reverts commit c513596d56fdff12d0fc61bb84f235bb1c32a90a, reversing
+    changes made to 349b39c38e612cac20bb82eed013dc03888e1c81.
+
+ backend/src/app.js                               |   3 [31m-[m
+ backend/src/controllers/applicationController.js | 195 [31m-----------------------[m
+ backend/src/routes/applicationRoutes.js          |   9 [31m--[m
+ 3 files changed, 207 deletions(-)
