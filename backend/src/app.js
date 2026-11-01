@@ -3,6 +3,7 @@ const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const healthRoutes = require("./routes/health.routes");
 const performanceGoalRoutes = require("./routes/performanceGoal.routes");
+const performanceEvaluationRoutes = require("./routes/performanceEvaluation.routes");
 const errorHandler = require("./middleware/errorHandler");
 
 const app = express();
@@ -12,6 +13,7 @@ app.use(cors());
 app.use(cookieParser());
 app.use("/", healthRoutes);
 app.use("/api/v1/performance-goals", performanceGoalRoutes);
+app.use("/api/v1/performance-evaluations", performanceEvaluationRoutes);
 app.use(errorHandler);
 
 module.exports = app;
