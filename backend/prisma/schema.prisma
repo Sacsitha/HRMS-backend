@@ -73,6 +73,7 @@ model Role {
   roleName    String  @map("role_name") @db.VarChar(100)
   description String? @db.Text
 
+  @@unique([roleName])
   @@map("roles")
 }
 
@@ -96,6 +97,8 @@ model JobVacancy {
   position      JobPosition?   @relation(fields: [positionId], references: [positionId], onDelete: SetNull)
   applications  JobApplication[]
 
+  @@index([departmentId])
+  @@index([positionId])
   @@map("job_vacancies")
 }
 
@@ -107,6 +110,7 @@ model Candidate {
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamp(0)
   applications   JobApplication[]
 
+  @@index([email])
   @@map("candidates")
 }
 
@@ -122,6 +126,8 @@ model JobApplication {
   interviews      Interview[]
   screenings      ResumeScreening[]
 
+  @@index([candidateId])
+  @@index([vacancyId])
   @@map("job_applications")
 }
 
@@ -135,6 +141,8 @@ model Interview {
   application           JobApplication @relation(fields: [applicationId], references: [applicationId], onDelete: Restrict)
   interviewer           Employee? @relation(fields: [interviewerEmployeeId], references: [employeeId], onDelete: SetNull)
 
+  @@index([applicationId])
+  @@index([interviewerEmployeeId])
   @@map("interviews")
 }
 
@@ -149,6 +157,7 @@ model ResumeScreening {
   application    JobApplication    @relation(fields: [applicationId], references: [applicationId], onDelete: Restrict)
   reviews        ScreeningReview[]
 
+  @@index([applicationId])
   @@map("resume_screenings")
 }
 
@@ -162,6 +171,8 @@ model ScreeningReview {
   screening           ResumeScreening @relation(fields: [screeningId], references: [screeningId], onDelete: Restrict)
   reviewer            Employee       @relation(fields: [reviewerEmployeeId], references: [employeeId], onDelete: Restrict)
 
+  @@index([screeningId])
+  @@index([reviewerEmployeeId])
   @@map("screening_reviews")
 }
 
@@ -184,6 +195,7 @@ model ChatConversation {
   user           User         @relation(fields: [userId], references: [userId], onDelete: Restrict)
   messages       ChatMessage[]
 
+  @@index([userId])
   @@map("chat_conversations")
 }
 
@@ -196,6 +208,7 @@ model ChatMessage {
   conversation   ChatConversation       @relation(fields: [conversationId], references: [conversationId], onDelete: Cascade)
   policyRefs     ChatMessagePolicyRef[]
 
+  @@index([conversationId])
   @@map("chat_messages")
 }
 
@@ -206,5 +219,6 @@ model ChatMessagePolicyRef {
   policy    PolicyDocument @relation(fields: [policyId], references: [policyId], onDelete: Restrict)
 
   @@id([messageId, policyId])
+  @@index([policyId])
   @@map("chat_message_policy_refs")
 }
