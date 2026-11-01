@@ -104,6 +104,58 @@ Cookie: hrms_session=<browser-managed>
 
 Logout deletes the session record immediately and clears the cookie. This also invalidates JWTs associated with the session. Expired session records are cleaned up during successful logins. A successful logout returns `200`; missing, invalid, expired, or already logged-out sessions return `401`.
 
+### Changing or resetting a password
+
+Apply the password-security migration from `backend` with `npm run db:deploy`, regenerate Prisma with `npm run db:generate`, and configure `PASSWORD_RESET_URL` to the browser application's reset-password page along with the SMTP settings described above.
+
+Change a password while authenticated:
+
+```http
+POST /api/auth/change-password
+Cookie: hrms_session=<browser-managed>
+Content-Type: application/json
+```
+
+```json
+{
+  "currentPassword": "a-long-password",
+  "newPassword": "a-different-long-password"
+}
+```
+
+The current password must be correct, and the new password must be 8-128 characters. On success, other sessions are revoked while the current session remains active. Wrong current passwords return `401`; invalid input returns `400`.
+
+Request a forgotten-password link:
+
+```http
+POST /api/auth/password-reset/request
+Content-Type: application/json
+```
+
+```json
+{
+  "email": "alex@example.com"
+}
+```
+
+The API always returns the same `202` response for valid email addresses, whether or not an account exists. For an eligible account, the API emails a cryptographically random, single-use token in the URL fragment; only its SHA-256 hash is stored. Links expire after 15 minutes, issuing a new link invalidates earlier unused links, and requests are limited to three per account in 15 minutes as well as ten per IP for both reset endpoints.
+
+Complete the reset with the emailed token:
+
+```http
+POST /api/auth/password-reset/confirm
+Content-Type: application/json
+```
+
+```json
+{
+  "token": "<token from the reset link>",
+  "newPassword": "a-different-long-password"
+}
+```
+
+Expired or already-used tokens are rejected. Successful resets revoke all active sessions and clear password-login lockout state. Password changes, reset requests, failures, throttling, and delivery failures are recorded in `security_audits`; neither passwords nor reset tokens are recorded. The backend repository does not include browser UI; the configured page should read the `token` from the URL fragment (for example, `#token=...`) and submit it to the confirmation endpoint. Fragments are not sent in HTTP requests or referrer headers.
+
 ### Updating an employee profile
 
 Update the authenticated employee's own profile with:
