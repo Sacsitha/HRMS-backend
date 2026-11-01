@@ -104,6 +104,24 @@ Cookie: hrms_session=<browser-managed>
 
 Logout deletes the session record immediately and clears the cookie. This also invalidates JWTs associated with the session. Expired session records are cleaned up during successful logins. A successful logout returns `200`; missing, invalid, expired, or already logged-out sessions return `401`.
 
+### Departments, positions, and employment history
+
+Apply the HR management migration with `npm run db:deploy` from `backend`, then regenerate the client with `npm run db:generate`. `System Admin`, `HR Manager`, and `HR Officer` can manage departments and positions; only `System Admin` and `HR Manager` can offboard or reactivate employees. Department names are unique without regard to case. Position names are unique without regard to case within a department.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` / `POST` | `/api/departments` | List or create departments |
+| `PATCH` / `DELETE` | `/api/departments/:departmentId` | Rename or delete a department |
+| `GET` / `POST` | `/api/positions` | List or create positions (`?departmentId=` filters the list) |
+| `PATCH` / `DELETE` | `/api/positions/:positionId` | Update or delete a position |
+| `GET` / `POST` | `/api/employees/:employeeId/employment-history` | View history or record a transfer/status period |
+| `POST` | `/api/employees/:employeeId/offboard` | Deactivate an employee |
+| `POST` | `/api/employees/:employeeId/reactivate` | Reactivate with a new employment period |
+
+Create a position with `{"name":"Analyst","departmentId":1}`. Position assignment and history creation require the position to belong to the selected department. Department/position deletion returns `409` if current employees, historical records, or vacancies reference the target. Positions with assignments/history cannot be moved to another department.
+
+Employment-history writes accept `startDate` as `YYYY-MM-DD`, `departmentId`, optional `positionId`, and optional `employmentStatus` (`Active` or `Leave`). Each record is append-only and snapshots the department/position names for historical display. A new period closes the prior open period on the previous calendar day; ranges are inclusive, and any overlap with retained history is rejected. PostgreSQL transaction advisory locks serialize concurrent changes for the same employee. Offboarding accepts `{"effectiveDate":"YYYY-MM-DD"}` (not a future date), closes the open record on that inclusive date as `Terminated`, deactivates the employee, revokes sessions and pending OTP challenges, and records an audit event. Reactivation starts a new `Active` period; it does not erase the offboarding history. Inactive employee accounts cannot start or complete sign-in.
+
 ### Changing or resetting a password
 
 Apply the password-security migration from `backend` with `npm run db:deploy`, regenerate Prisma with `npm run db:generate`, and configure `PASSWORD_RESET_URL` to the browser application's reset-password page along with the SMTP settings described above.
@@ -155,6 +173,12 @@ Content-Type: application/json
 ```
 
 Expired or already-used tokens are rejected. Successful resets revoke all active sessions and clear password-login lockout state. Password changes, reset requests, failures, throttling, and delivery failures are recorded in `security_audits`; neither passwords nor reset tokens are recorded. The backend repository does not include browser UI; the configured page should read the `token` from the URL fragment (for example, `#token=...`) and submit it to the confirmation endpoint. Fragments are not sent in HTTP requests or referrer headers.
+
+### Emergency contacts and employee documents
+
+Employees can manage their own emergency contacts and documents; HR roles can manage these records for any employee. Contact endpoints are `GET`/`POST /api/employees/:employeeId/emergency-contacts` and `PATCH`/`DELETE /api/employees/:employeeId/emergency-contacts/:contactId`. Contact updates are validated and audited.
+
+Private document endpoints are `GET`/`POST /api/employees/:employeeId/documents`, `GET /api/employees/:employeeId/documents/:documentId`, and `DELETE /api/employees/:employeeId/documents/:documentId`. Upload a raw file body with `Content-Type: application/pdf`, `image/jpeg`, or `image/png`, and provide its display filename in `X-File-Name`. The API enforces a 10 MiB size cap and checks the file signature against the declared type. Documents are stored under `EMPLOYEE_DOCUMENT_DIRECTORY` (default `backend/private-employee-documents`), are never served statically, and are retrieved only after employee-access authorization. Deployments must use private persistent storage, restrict filesystem access to the application, and back it up according to HR retention requirements. File upload, retrieval, deletion, and contact changes are auditable. This backend repository does not include the requested HR screens.
 
 ### Updating an employee profile
 

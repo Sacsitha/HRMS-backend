@@ -838,6 +838,8 @@ test("correct OTP is consumed once and establishes the existing secure session",
     const originalTransaction = prisma.$transaction;
     const originalChallengeLookup = prisma.otpChallenge.findUnique;
     const originalChallengeUpdate = prisma.otpChallenge.updateMany;
+    const originalEmployeeLookup = prisma.employee.findUnique;
+    const originalExecuteRaw = prisma.$executeRaw;
     const originalSessionCreate = prisma.session.create;
     const originalExpiredSessionCleanup = prisma.session.deleteMany;
     const challengeId = "b".repeat(64);
@@ -858,6 +860,8 @@ test("correct OTP is consumed once and establishes the existing secure session",
         return { count: 1 };
     };
     prisma.$transaction = async (callback) => callback(prisma);
+    prisma.employee.findUnique = async () => ({ employeeId: 23, isActive: true });
+    prisma.$executeRaw = async () => 1;
     prisma.session.create = async ({ data }) => data;
     prisma.session.deleteMany = async () => ({ count: 0 });
 
@@ -883,6 +887,8 @@ test("correct OTP is consumed once and establishes the existing secure session",
         prisma.$transaction = originalTransaction;
         prisma.otpChallenge.findUnique = originalChallengeLookup;
         prisma.otpChallenge.updateMany = originalChallengeUpdate;
+        prisma.employee.findUnique = originalEmployeeLookup;
+        prisma.$executeRaw = originalExecuteRaw;
         prisma.session.create = originalSessionCreate;
         prisma.session.deleteMany = originalExpiredSessionCleanup;
     }

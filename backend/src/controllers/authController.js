@@ -97,7 +97,8 @@ async function login(req, res) {
                 employee: {
                     select: {
                         employeeId: true,
-                        phone: true
+                        phone: true,
+                        isActive: true
                     }
                 }
             }
@@ -120,6 +121,7 @@ async function login(req, res) {
         if (
             !user
             || !user.employee
+            || user.employee.isActive === false
             || !await verifyPassword(password, user.passwordHash)
         ) {
             if (user) {
@@ -270,6 +272,21 @@ async function verifyOtp(req, res) {
         }
 
         const authenticatedSession = await prisma.$transaction(async (transaction) => {
+            const employee = await transaction.employee.findUnique({
+                where: { userId: challenge.userId },
+                select: { employeeId: true, isActive: true }
+            });
+            if (!employee || employee.isActive === false) {
+                return null;
+            }
+            await transaction.$executeRaw`SELECT pg_advisory_xact_lock(${employee.employeeId})`;
+            const currentEmployee = await transaction.employee.findUnique({
+                where: { userId: challenge.userId },
+                select: { isActive: true }
+            });
+            if (!currentEmployee || currentEmployee.isActive === false) {
+                return null;
+            }
             const consumed = await transaction.otpChallenge.updateMany({
                 where: {
                     challengeHash,

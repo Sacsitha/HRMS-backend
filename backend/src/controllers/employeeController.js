@@ -282,7 +282,7 @@ async function updateOwnProfile(req, res) {
 }
 
 function validateEmployeeListQuery(query) {
-    const allowedFields = ["page", "limit", "search", "fullName", "email", "phone"];
+    const allowedFields = ["page", "limit", "search", "fullName", "email", "phone", "departmentId", "isActive"];
     const unsupportedFields = Object.keys(query).filter((field) => !allowedFields.includes(field));
 
     if (unsupportedFields.length > 0) {
@@ -306,6 +306,21 @@ function validateEmployeeListQuery(query) {
         if (query[field] !== undefined) {
             if (typeof query[field] !== "string" || !query[field].trim()) {
                 return { error: `${field} filter must be a non-empty string.` };
+            }
+
+            if (query.departmentId !== undefined) {
+                const departmentId = Number(query.departmentId);
+                if (!Number.isSafeInteger(departmentId) || departmentId < 1) {
+                    return { error: "departmentId must be a positive integer." };
+                }
+                filters.departmentId = departmentId;
+            }
+
+            if (query.isActive !== undefined) {
+                if (query.isActive !== "true" && query.isActive !== "false") {
+                    return { error: "isActive must be true or false." };
+                }
+                filters.isActive = query.isActive === "true";
             }
 
             filters[field] = { contains: query[field].trim(), mode: "insensitive" };
@@ -358,7 +373,10 @@ async function listEmployees(req, res) {
                     employeeId: true,
                     fullName: true,
                     email: true,
-                    phone: true
+                    phone: true,
+                    isActive: true,
+                    department: { select: { departmentId: true, name: true } },
+                    position: { select: { positionId: true, name: true } }
                 }
             }),
             prisma.employee.count({ where })

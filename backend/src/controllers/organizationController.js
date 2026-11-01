@@ -1,0 +1,684 @@
+const prisma = require("../config/prisma");
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const EMPLOYMENT_STATUSES = new Set(["Active", "Leave"]);
+
+function isObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseId(value) {
+    const id = Number(value);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function parseDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return null;
+    }
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value
+        ? null
+        : parsed;
+}
+
+function normalizeName(value, field) {
+    if (typeof value !== "string") {
+        return { error: `${field} must be a non-empty string of 100 characters or fewer.` };
+    }
+    const name = value.trim();
+    if (!name || name.length > 100) {
+        return { error: `${field} must be a non-empty string of 100 characters or fewer.` };
+    }
+    return { value: name };
+}
+
+async function writeAudit(transaction, userId, action, entityType, entityId, details = {}) {
+    await transaction.securityAudit.create({
+        data: { userId, action, entityType, entityId, details }
+    });
+}
+
+async function listDepartments(req, res) {
+    try {
+        const departments = await prisma.department.findMany({
+            orderBy: { name: "asc" },
+            select: {
+                departmentId: true,
+                name: true,
+                _count: { select: { employees: true, positions: true, vacancies: true } }
+            }
+        });
+        return res.status(200).json({ departments });
+    } catch (error) {
+        console.error("Unable to list departments:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to list departments." });
+    }
+}
+
+async function createDepartment(req, res) {
+    if (!isObject(req.body)) {
+        return res.status(400).json({ error: "Request body must be a JSON object." });
+    }
+    const name = normalizeName(req.body.name, "name");
+    if (name.error) {
+        return res.status(400).json({ error: name.error });
+    }
+
+    try {
+        const duplicate = await prisma.department.findFirst({
+            where: { name: { equals: name.value, mode: "insensitive" } },
+            select: { departmentId: true }
+        });
+        if (duplicate) {
+            return res.status(409).json({ error: "A department with this name already exists." });
+        }
+        const department = await prisma.$transaction(async (transaction) => {
+            const created = await transaction.department.create({ data: { name: name.value } });
+            await writeAudit(
+                transaction,
+                req.auth.userId,
+                "department_created",
+                "department",
+                created.departmentId,
+                { name: created.name }
+            );
+            return created;
+        });
+        return res.status(201).json({ department });
+    } catch (error) {
+        if (error && error.code === "P2002") {
+            return res.status(409).json({ error: "A department with this name already exists." });
+        }
+        console.error("Unable to create department:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to create department." });
+    }
+}
+
+async function updateDepartment(req, res) {
+    const departmentId = parseId(req.params.departmentId);
+    if (!departmentId || !isObject(req.body)) {
+        return res.status(400).json({ error: "A valid department ID and JSON body are required." });
+    }
+    const fields = Object.keys(req.body);
+    if (fields.length !== 1 || fields[0] !== "name") {
+        return res.status(400).json({ error: "Only the name field may be updated." });
+    }
+    const name = normalizeName(req.body.name, "name");
+    if (name.error) {
+        return res.status(400).json({ error: name.error });
+    }
+
+    try {
+        const existing = await prisma.department.findUnique({ where: { departmentId } });
+        if (!existing) {
+            return res.status(404).json({ error: "Department not found." });
+        }
+        const duplicate = await prisma.department.findFirst({
+            where: {
+                departmentId: { not: departmentId },
+                name: { equals: name.value, mode: "insensitive" }
+            },
+            select: { departmentId: true }
+        });
+        if (duplicate) {
+            return res.status(409).json({ error: "A department with this name already exists." });
+        }
+        const department = await prisma.$transaction(async (transaction) => {
+            const updated = await transaction.department.update({
+                where: { departmentId },
+                data: { name: name.value }
+            });
+            await writeAudit(
+                transaction,
+                req.auth.userId,
+                "department_updated",
+                "department",
+                departmentId,
+                { oldName: existing.name, newName: name.value }
+            );
+            return updated;
+        });
+        return res.status(200).json({ department });
+    } catch (error) {
+        if (error && error.code === "P2002") {
+            return res.status(409).json({ error: "A department with this name already exists." });
+        }
+        console.error("Unable to update department:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to update department." });
+    }
+}
+
+async function deleteDepartment(req, res) {
+    const departmentId = parseId(req.params.departmentId);
+    if (!departmentId) {
+        return res.status(400).json({ error: "A valid department ID is required." });
+    }
+    try {
+        const department = await prisma.department.findUnique({ where: { departmentId } });
+        if (!department) {
+            return res.status(404).json({ error: "Department not found." });
+        }
+        const [employeeCount, positionCount, vacancyCount] = await Promise.all([
+            prisma.employee.count({ where: { departmentId } }),
+            prisma.jobPosition.count({ where: { departmentId } }),
+            prisma.jobVacancy.count({ where: { departmentId } })
+        ]);
+        if (employeeCount || positionCount || vacancyCount) {
+            return res.status(409).json({
+                error: "Department cannot be deleted while employees, positions, or vacancies are assigned."
+            });
+        }
+        await prisma.$transaction(async (transaction) => {
+            await transaction.department.delete({ where: { departmentId } });
+            await writeAudit(
+                transaction,
+                req.auth.userId,
+                "department_deleted",
+                "department",
+                departmentId,
+                { name: department.name }
+            );
+        });
+        return res.status(204).end();
+    } catch (error) {
+        if (error && error.code === "P2003") {
+            return res.status(409).json({ error: "Department is referenced by other records and cannot be deleted." });
+        }
+        console.error("Unable to delete department:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to delete department." });
+    }
+}
+
+async function listPositions(req, res) {
+    const departmentId = req.query.departmentId === undefined ? null : parseId(req.query.departmentId);
+    if (req.query.departmentId !== undefined && !departmentId) {
+        return res.status(400).json({ error: "departmentId must be a positive integer." });
+    }
+    const unsupported = Object.keys(req.query).filter((key) => key !== "departmentId");
+    if (unsupported.length) {
+        return res.status(400).json({
+            error: `These query parameters are not supported: ${unsupported.join(", ")}.`
+        });
+    }
+    try {
+        const positions = await prisma.jobPosition.findMany({
+            ...(departmentId ? { where: { departmentId } } : {}),
+            orderBy: [{ departmentId: "asc" }, { name: "asc" }],
+            select: {
+                positionId: true,
+                name: true,
+                departmentId: true,
+                department: { select: { departmentId: true, name: true } },
+                _count: { select: { employees: true, vacancies: true } }
+            }
+        });
+        return res.status(200).json({ positions });
+    } catch (error) {
+        console.error("Unable to list positions:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to list positions." });
+    }
+}
+
+function validatePositionBody(body, partial = false) {
+    if (!isObject(body)) {
+        return { error: "Request body must be a JSON object." };
+    }
+    const allowed = ["name", "departmentId"];
+    const unsupported = Object.keys(body).filter((field) => !allowed.includes(field));
+    if (unsupported.length || Object.keys(body).length === 0) {
+        return { error: unsupported.length ? `Unsupported fields: ${unsupported.join(", ")}.` : "At least one field is required." };
+    }
+    if (!partial && (!Object.hasOwn(body, "name") || !Object.hasOwn(body, "departmentId"))) {
+        return { error: "name and departmentId are required." };
+    }
+    const value = {};
+    if (Object.hasOwn(body, "name")) {
+        const name = normalizeName(body.name, "name");
+        if (name.error) return name;
+        value.name = name.value;
+    }
+    if (Object.hasOwn(body, "departmentId")) {
+        const departmentId = parseId(body.departmentId);
+        if (!departmentId) return { error: "departmentId must be a positive integer." };
+        value.departmentId = departmentId;
+    }
+    return { value };
+}
+
+async function createPosition(req, res) {
+    const validation = validatePositionBody(req.body);
+    if (validation.error) return res.status(400).json({ error: validation.error });
+    const { name, departmentId } = validation.value;
+    try {
+        const department = await prisma.department.findUnique({
+            where: { departmentId },
+            select: { departmentId: true }
+        });
+        if (!department) {
+            return res.status(400).json({ error: "departmentId does not identify an existing department." });
+        }
+        const duplicate = await prisma.jobPosition.findFirst({
+            where: { departmentId, name: { equals: name, mode: "insensitive" } },
+            select: { positionId: true }
+        });
+        if (duplicate) {
+            return res.status(409).json({ error: "A position with this name already exists in the department." });
+        }
+        const position = await prisma.$transaction(async (transaction) => {
+            const created = await transaction.jobPosition.create({
+                data: { name, departmentId },
+                include: { department: { select: { departmentId: true, name: true } } }
+            });
+            await writeAudit(
+                transaction,
+                req.auth.userId,
+                "position_created",
+                "job_position",
+                created.positionId,
+                { name: created.name, departmentId }
+            );
+            return created;
+        });
+        return res.status(201).json({ position });
+    } catch (error) {
+        if (error && error.code === "P2002") {
+            return res.status(409).json({ error: "A position with this name already exists in the department." });
+        }
+        console.error("Unable to create position:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to create position." });
+    }
+}
+
+async function updatePosition(req, res) {
+    const positionId = parseId(req.params.positionId);
+    const validation = validatePositionBody(req.body, true);
+    if (!positionId || validation.error) {
+        return res.status(400).json({ error: validation.error || "A valid position ID is required." });
+    }
+    const values = validation.value;
+    try {
+        const existing = await prisma.jobPosition.findUnique({ where: { positionId } });
+        if (!existing) return res.status(404).json({ error: "Position not found." });
+        if (values.departmentId !== undefined && values.departmentId !== existing.departmentId) {
+            const [employeeCount, employmentCount, vacancyCount] = await Promise.all([
+                prisma.employee.count({ where: { positionId } }),
+                prisma.employmentRecord.count({ where: { positionId } }),
+                prisma.jobVacancy.count({ where: { positionId } })
+            ]);
+            if (employeeCount || employmentCount || vacancyCount) {
+                return res.status(409).json({
+                    error: "A position assigned to employees, employment history, or vacancies cannot be moved."
+                });
+            }
+            const department = await prisma.department.findUnique({
+                where: { departmentId: values.departmentId },
+                select: { departmentId: true }
+            });
+            if (!department) {
+                return res.status(400).json({ error: "departmentId does not identify an existing department." });
+            }
+        }
+        const departmentId = values.departmentId === undefined ? existing.departmentId : values.departmentId;
+        const name = values.name === undefined ? existing.name : values.name;
+        const duplicate = await prisma.jobPosition.findFirst({
+            where: {
+                positionId: { not: positionId },
+                departmentId,
+                name: { equals: name, mode: "insensitive" }
+            },
+            select: { positionId: true }
+        });
+        if (duplicate) {
+            return res.status(409).json({ error: "A position with this name already exists in the department." });
+        }
+        const position = await prisma.$transaction(async (transaction) => {
+            const updated = await transaction.jobPosition.update({
+                where: { positionId },
+                data: { name, departmentId },
+                include: { department: { select: { departmentId: true, name: true } } }
+            });
+            await writeAudit(
+                transaction,
+                req.auth.userId,
+                "position_updated",
+                "job_position",
+                positionId,
+                { oldName: existing.name, name, oldDepartmentId: existing.departmentId, departmentId }
+            );
+            return updated;
+        });
+        return res.status(200).json({ position });
+    } catch (error) {
+        if (error && (error.code === "P2002" || error.code === "P2003")) {
+            return res.status(409).json({ error: "Position name or department conflicts with existing assignments." });
+        }
+        console.error("Unable to update position:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to update position." });
+    }
+}
+
+async function deletePosition(req, res) {
+    const positionId = parseId(req.params.positionId);
+    if (!positionId) return res.status(400).json({ error: "A valid position ID is required." });
+    try {
+        const position = await prisma.jobPosition.findUnique({ where: { positionId } });
+        if (!position) return res.status(404).json({ error: "Position not found." });
+        const [employeeCount, employmentCount, vacancyCount] = await Promise.all([
+            prisma.employee.count({ where: { positionId } }),
+            prisma.employmentRecord.count({ where: { positionId } }),
+            prisma.jobVacancy.count({ where: { positionId } })
+        ]);
+        if (employeeCount || employmentCount || vacancyCount) {
+            return res.status(409).json({
+                error: "Position cannot be deleted while employees, employment history, or vacancies reference it."
+            });
+        }
+        await prisma.$transaction(async (transaction) => {
+            await transaction.jobPosition.delete({ where: { positionId } });
+            await writeAudit(
+                transaction,
+                req.auth.userId,
+                "position_deleted",
+                "job_position",
+                positionId,
+                { name: position.name, departmentId: position.departmentId }
+            );
+        });
+        return res.status(204).end();
+    } catch (error) {
+        if (error && error.code === "P2003") {
+            return res.status(409).json({ error: "Position is referenced by other records and cannot be deleted." });
+        }
+        console.error("Unable to delete position:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to delete position." });
+    }
+}
+
+function validateEmploymentInput(body, { reactivation = false } = {}) {
+    if (!isObject(body)) return { error: "Request body must be a JSON object." };
+    const fields = ["startDate", "departmentId", "positionId", "employmentStatus"];
+    const allowedFields = reactivation ? fields.filter((field) => field !== "employmentStatus") : fields;
+    const unsupported = Object.keys(body).filter((field) => !allowedFields.includes(field));
+    if (unsupported.length) return { error: `Unsupported fields: ${unsupported.join(", ")}.` };
+    if (!Object.hasOwn(body, "startDate") || !Object.hasOwn(body, "departmentId")) {
+        return { error: "startDate and departmentId are required." };
+    }
+    const startDate = parseDate(body.startDate);
+    if (!startDate) return { error: "startDate must be a valid YYYY-MM-DD date." };
+    const departmentId = parseId(body.departmentId);
+    if (!departmentId) return { error: "departmentId must be a positive integer." };
+    const positionId = body.positionId === undefined || body.positionId === null
+        ? null
+        : parseId(body.positionId);
+    if (body.positionId !== undefined && body.positionId !== null && !positionId) {
+        return { error: "positionId must be a positive integer or null." };
+    }
+    const employmentStatus = reactivation
+        ? "Active"
+        : body.employmentStatus === undefined ? "Active" : body.employmentStatus;
+    if (!EMPLOYMENT_STATUSES.has(employmentStatus)) {
+        return { error: "employmentStatus must be Active or Leave." };
+    }
+    return { value: { startDate, departmentId, positionId, employmentStatus } };
+}
+
+function intervalsOverlap(startDate, endDate, record) {
+    return startDate <= (record.endDate || new Date("9999-12-31T00:00:00.000Z"))
+        && (endDate === null || record.startDate <= endDate)
+        && (record.endDate === null || record.endDate >= startDate);
+}
+
+async function lockEmployeeHistory(transaction, employeeId) {
+    await transaction.$executeRaw`SELECT pg_advisory_xact_lock(${employeeId})`;
+}
+
+async function addEmploymentRecord(transaction, employee, values, actorUserId, allowInactive = false) {
+    await lockEmployeeHistory(transaction, employee.employeeId);
+    const currentEmployee = await transaction.employee.findUnique({
+        where: { employeeId: employee.employeeId },
+        select: { isActive: true }
+    });
+    if (!currentEmployee) {
+        return { error: "Employee not found.", status: 404 };
+    }
+    if (allowInactive && currentEmployee.isActive) {
+        return { error: "Employee is already active.", status: 409 };
+    }
+    if (!allowInactive && !currentEmployee.isActive) {
+        return { error: "Employment history cannot be changed for an inactive employee.", status: 409 };
+    }
+    const department = await transaction.department.findUnique({
+        where: { departmentId: values.departmentId },
+        select: { departmentId: true, name: true }
+    });
+    if (!department) return { error: "departmentId does not identify an existing department.", status: 400 };
+    let positionName = null;
+    if (values.positionId) {
+        const position = await transaction.jobPosition.findFirst({
+            where: { positionId: values.positionId, departmentId: values.departmentId },
+            select: { positionId: true, name: true }
+        });
+        if (!position) {
+            return { error: "positionId must identify a position in the selected department.", status: 400 };
+        }
+        positionName = position.name;
+    }
+
+    const records = await transaction.employmentRecord.findMany({
+        where: { employeeId: employee.employeeId },
+        select: {
+            employmentRecordId: true,
+            startDate: true,
+            endDate: true,
+            employmentStatus: true
+        },
+        orderBy: { startDate: "asc" }
+    });
+    const current = records.find((record) => record.endDate === null);
+    if (current && current.startDate >= values.startDate) {
+        return { error: "A new employment period must start after the current period begins.", status: 409 };
+    }
+    if (records.some((record) => record !== current && intervalsOverlap(values.startDate, null, record))) {
+        return { error: "Employment date ranges cannot overlap; end dates are inclusive.", status: 409 };
+    }
+    if (current) {
+        await transaction.employmentRecord.update({
+            where: { employmentRecordId: current.employmentRecordId },
+            data: {
+                endDate: new Date(values.startDate.getTime() - DAY_MS)
+            }
+        });
+    }
+    const created = await transaction.employmentRecord.create({
+        data: {
+            employeeId: employee.employeeId,
+            departmentId: values.departmentId,
+            departmentName: department.name,
+            positionId: values.positionId,
+            positionName,
+            employmentStatus: values.employmentStatus,
+            startDate: values.startDate,
+            createdByUserId: actorUserId
+        },
+        include: {
+            department: { select: { departmentId: true, name: true } },
+            position: { select: { positionId: true, name: true } }
+        }
+    });
+    await transaction.employee.update({
+        where: { employeeId: employee.employeeId },
+        data: {
+            departmentId: values.departmentId,
+            positionId: values.positionId,
+            ...(allowInactive ? { isActive: true } : {})
+        }
+    });
+    await writeAudit(
+        transaction,
+        actorUserId,
+        allowInactive ? "employee_reactivated" : "employment_record_created",
+        "employee",
+        employee.employeeId,
+        {
+            employmentRecordId: created.employmentRecordId,
+            departmentId: values.departmentId,
+            positionId: values.positionId,
+            employmentStatus: values.employmentStatus,
+            startDate: values.startDate.toISOString().slice(0, 10)
+        }
+    );
+    return { record: created };
+}
+
+async function listEmploymentHistory(req, res) {
+    const employeeId = parseId(req.params.employeeId);
+    if (!employeeId) return res.status(400).json({ error: "A valid employee ID is required." });
+    try {
+        const records = await prisma.employmentRecord.findMany({
+            where: { employeeId },
+            orderBy: [{ startDate: "desc" }, { employmentRecordId: "desc" }],
+            include: {
+                department: { select: { departmentId: true, name: true } },
+                position: { select: { positionId: true, name: true } }
+            }
+        });
+        return res.status(200).json({ employmentHistory: records });
+    } catch (error) {
+        console.error("Unable to list employment history:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to list employment history." });
+    }
+}
+
+async function createEmploymentRecord(req, res) {
+    const employeeId = parseId(req.params.employeeId);
+    const validation = validateEmploymentInput(req.body);
+    if (!employeeId || validation.error) {
+        return res.status(400).json({ error: validation.error || "A valid employee ID is required." });
+    }
+    try {
+        const result = await prisma.$transaction(async (transaction) => {
+            const employee = await transaction.employee.findUnique({
+                where: { employeeId },
+                select: { employeeId: true, isActive: true }
+            });
+            if (!employee) return { error: "Employee not found.", status: 404 };
+            return addEmploymentRecord(transaction, employee, validation.value, req.auth.userId);
+        });
+        if (result.error) return res.status(result.status).json({ error: result.error });
+        return res.status(201).json({ employmentRecord: result.record });
+    } catch (error) {
+        console.error("Unable to create employment record:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to create employment record." });
+    }
+}
+
+async function offboardEmployee(req, res) {
+    const employeeId = parseId(req.params.employeeId);
+    if (!isObject(req.body) || Object.keys(req.body).some((field) => field !== "effectiveDate")) {
+        return res.status(400).json({ error: "Only an effectiveDate field is supported." });
+    }
+    const effectiveDate = req.body && parseDate(req.body.effectiveDate);
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    if (!employeeId || !effectiveDate || effectiveDate > today) {
+        return res.status(400).json({ error: "A valid employee ID and effectiveDate no later than today are required." });
+    }
+    try {
+        const result = await prisma.$transaction(async (transaction) => {
+            await lockEmployeeHistory(transaction, employeeId);
+            const employee = await transaction.employee.findUnique({
+                where: { employeeId },
+                select: { employeeId: true, userId: true, isActive: true }
+            });
+            if (!employee) return { error: "Employee not found.", status: 404 };
+            if (!employee.isActive) return { error: "Employee is already inactive.", status: 409 };
+            const current = await transaction.employmentRecord.findFirst({
+                where: { employeeId, endDate: null },
+                orderBy: { startDate: "desc" }
+            });
+            if (current && current.startDate > effectiveDate) {
+                return { error: "Offboarding date cannot precede the current employment period.", status: 409 };
+            }
+            if (current) {
+                await transaction.employmentRecord.update({
+                    where: { employmentRecordId: current.employmentRecordId },
+                    data: { endDate: effectiveDate, employmentStatus: "Terminated" }
+                });
+            }
+            await transaction.employee.update({
+                where: { employeeId },
+                data: { isActive: false }
+            });
+            if (employee.userId) {
+                await transaction.session.deleteMany({ where: { userId: employee.userId } });
+                await transaction.otpChallenge.updateMany({
+                    where: { userId: employee.userId, consumedAt: null },
+                    data: { consumedAt: new Date() }
+                });
+            }
+            await writeAudit(
+                transaction,
+                req.auth.userId,
+                "employee_offboarded",
+                "employee",
+                employeeId,
+                { effectiveDate: effectiveDate.toISOString().slice(0, 10) }
+            );
+            return { employeeId, isActive: false };
+        });
+        if (result.error) return res.status(result.status).json({ error: result.error });
+        return res.status(200).json({ message: "Employee offboarded successfully.", employee: result });
+    } catch (error) {
+        console.error("Unable to offboard employee:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to offboard employee." });
+    }
+}
+
+async function reactivateEmployee(req, res) {
+    const employeeId = parseId(req.params.employeeId);
+    const validation = validateEmploymentInput(req.body, { reactivation: true });
+    if (!employeeId || validation.error) {
+        return res.status(400).json({ error: validation.error || "A valid employee ID is required." });
+    }
+    try {
+        const result = await prisma.$transaction(async (transaction) => {
+            const employee = await transaction.employee.findUnique({
+                where: { employeeId },
+                select: { employeeId: true, isActive: true }
+            });
+            if (!employee) return { error: "Employee not found.", status: 404 };
+            if (employee.isActive) return { error: "Employee is already active.", status: 409 };
+            return addEmploymentRecord(
+                transaction,
+                employee,
+                validation.value,
+                req.auth.userId,
+                true
+            );
+        });
+        if (result.error) return res.status(result.status).json({ error: result.error });
+        return res.status(200).json({
+            message: "Employee reactivated successfully.",
+            employmentRecord: result.record
+        });
+    } catch (error) {
+        console.error("Unable to reactivate employee:", error && (error.code || error.name) || "Unknown error");
+        return res.status(500).json({ error: "Unable to reactivate employee." });
+    }
+}
+
+module.exports = {
+    listDepartments,
+    createDepartment,
+    updateDepartment,
+    deleteDepartment,
+    listPositions,
+    createPosition,
+    updatePosition,
+    deletePosition,
+    listEmploymentHistory,
+    createEmploymentRecord,
+    offboardEmployee,
+    reactivateEmployee
+};
