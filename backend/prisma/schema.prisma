@@ -65,6 +65,7 @@ model Employee {
   interviews       Interview[]
   screeningReviews ScreeningReview[]
     performanceGoals PerformanceGoal[]
+     evaluations      PerformanceEvaluation[]
 
   @@map("employees")
 }
@@ -233,4 +234,31 @@ model PerformanceGoal {
   employee    Employee   @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
 
   @@map("performance_goals")
+}
+
+enum EvaluationStatus {
+  Draft
+  Submitted
+}
+
+model PerformanceEvaluation {
+  evaluationId       Int              @id @default(autoincrement()) @map("evaluation_id")
+  employeeId         Int              @map("employee_id")
+  periodLabel        String           @map("period_label") @db.VarChar(50)
+  workQuality        Int              @map("work_quality")
+  productivity       Int
+  teamwork           Int
+  communication      Int
+  overallRating      Decimal          @map("overall_rating") @db.Decimal(3, 2)
+  strengths          String?          @db.Text
+  improvementAreas   String?          @map("improvement_areas") @db.Text
+  status             EvaluationStatus @default(Draft)
+  evaluatedBy        Int?             @map("evaluated_by")
+  submittedAt        DateTime?        @map("submitted_at") @db.Timestamp(0)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamp(0)
+  employee           Employee         @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+
+  @@unique([employeeId, periodLabel])
+  @@map("performance_evaluations")
 }
