@@ -5,8 +5,8 @@ const attendanceController = require('../controllers/attendance.controller');
 
 router.use(tempAuth);
 
-router.post('/checkin',          attendanceController.checkIn);
-router.put('/checkout',          attendanceController.checkOut);
+router.post('/checkin',          requireManager, attendanceController.checkIn);
+router.put('/checkout',          requireManager, attendanceController.checkOut);
 router.get('/my',                attendanceController.getMyAttendance);
 router.get('/employee/:id',      requireManager, attendanceController.getEmployeeAttendance);
 router.get('/report',            requireManager, attendanceController.getAttendanceReport);

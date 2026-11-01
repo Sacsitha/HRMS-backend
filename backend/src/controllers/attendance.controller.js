@@ -2,14 +2,18 @@ const attendanceService = require('../services/attendance.service');
 
 const checkIn = async (req, res, next) => {
   try {
-    const record = await attendanceService.checkIn(req.user.id);
+    const { employeeId } = req.body;
+    if (!employeeId) return res.status(400).json({ success: false, message: 'employeeId is required', error: { code: 'MISSING_EMPLOYEE_ID' } });
+    const record = await attendanceService.checkIn(parseInt(employeeId));
     res.status(201).json({ success: true, message: 'Checked in successfully', data: record });
   } catch (err) { next(err); }
 };
 
 const checkOut = async (req, res, next) => {
   try {
-    const record = await attendanceService.checkOut(req.user.id);
+    const { employeeId } = req.body;
+    if (!employeeId) return res.status(400).json({ success: false, message: 'employeeId is required', error: { code: 'MISSING_EMPLOYEE_ID' } });
+    const record = await attendanceService.checkOut(parseInt(employeeId));
     res.status(200).json({ success: true, message: 'Checked out successfully', data: record });
   } catch (err) { next(err); }
 };
