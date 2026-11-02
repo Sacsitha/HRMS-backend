@@ -51,13 +51,13 @@ const getDashboardSummary = async (req, res) => {
                 headcount: {
                     totalEmployees,
                     activeEmployees: unavailableMetric(
-                        "Employee status is not stored in the current database schema."
+                        "The Employee model has no status field in the current database schema, so active employee counts cannot be calculated."
                     ),
                     inactiveEmployees: unavailableMetric(
-                        "Employee status is not stored in the current database schema."
+                        "The Employee model has no status field in the current database schema, so inactive employee counts cannot be calculated."
                     ),
                     byDepartment: unavailableMetric(
-                        "Employees are not linked to departments in the current database schema."
+                        "The Employee model has no department relation in the current database schema; Department is related to JobVacancy, not Employee."
                     )
                 },
                 leave: {

@@ -187,12 +187,22 @@ test("returns real-schema headcount, grouped recruitment, and unavailable metric
     assert.equal(result.data.headcount.totalEmployees, 24);
     assert.equal(result.data.headcount.activeEmployees.available, false);
     assert.equal(result.data.headcount.activeEmployees.value, null);
+    assert.equal(
+        result.data.headcount.activeEmployees.reason,
+        "The Employee model has no status field in the current database schema, so active employee counts cannot be calculated."
+    );
     assert.equal(result.data.headcount.inactiveEmployees.available, false);
     assert.equal(result.data.headcount.inactiveEmployees.value, null);
-    assert.ok(result.data.headcount.inactiveEmployees.reason);
+    assert.equal(
+        result.data.headcount.inactiveEmployees.reason,
+        "The Employee model has no status field in the current database schema, so inactive employee counts cannot be calculated."
+    );
     assert.equal(result.data.headcount.byDepartment.available, false);
     assert.equal(result.data.headcount.byDepartment.value, null);
-    assert.ok(result.data.headcount.byDepartment.reason);
+    assert.equal(
+        result.data.headcount.byDepartment.reason,
+        "The Employee model has no department relation in the current database schema; Department is related to JobVacancy, not Employee."
+    );
     assert.deepEqual(result.data.leave, {
         total: 14,
         pending: 5,
