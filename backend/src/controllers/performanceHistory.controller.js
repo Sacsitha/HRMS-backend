@@ -15,6 +15,57 @@ const getPaging = (query) => {
   return { page, limit };
 };
 
+const parseDate = (value, name) => {
+  const date = new Date(value);
+  if (typeof value !== "string" || Number.isNaN(date.getTime())) {
+    throw new AppError(`${name} must be a valid date (YYYY-MM-DD)`, 400, "INVALID_QUERY");
+  }
+  return date;
+};
+
+// Builds the "where" object for evaluations from the filter query parameters:
+// from, to (submission date), periodLabel, evaluationId and includeDrafts
+const buildEvaluationFilters = (employeeId, query) => {
+  const where = { employeeId };
+
+  // Drafts are hidden unless includeDrafts=true is sent
+  if (query.includeDrafts !== undefined && !["true", "false"].includes(query.includeDrafts)) {
+    throw new AppError("includeDrafts must be true or false", 400, "INVALID_QUERY");
+  }
+  if (query.includeDrafts !== "true") {
+    where.status = "Submitted";
+  }
+
+  if (query.evaluationId !== undefined) {
+    const evaluationId = Number(query.evaluationId);
+    if (!Number.isInteger(evaluationId) || evaluationId <= 0) {
+      throw new AppError("evaluationId must be a positive integer", 400, "INVALID_QUERY");
+    }
+    where.evaluationId = evaluationId;
+  }
+
+  if (query.periodLabel !== undefined) {
+    where.periodLabel = String(query.periodLabel);
+  }
+
+  if (query.from !== undefined || query.to !== undefined) {
+    const range = {};
+    if (query.from !== undefined) range.gte = parseDate(query.from, "from");
+    if (query.to !== undefined) {
+      const to = parseDate(query.to, "to");
+      // Include the whole "to" day
+      to.setUTCHours(23, 59, 59, 999);
+      range.lte = to;
+    }
+    if (range.gte && range.lte && range.gte > range.lte) {
+      throw new AppError("from cannot be after to", 400, "INVALID_QUERY");
+    }
+    where.createdAt = range;
+  }
+
+  return where;
+};
+
 // HISTORY: previous evaluations of one employee (newest first), with a summary of goals and feedbacks
 const getEmployeeHistory = async (req, res, next) => {
   try {
@@ -24,16 +75,14 @@ const getEmployeeHistory = async (req, res, next) => {
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
 
     const { page, limit } = getPaging(req.query);
-
-    // Only submitted evaluations are part of the history. Drafts are not finished yet.
-    const where = { employeeId, status: "Submitted" };
+    const where = buildEvaluationFilters(employeeId, req.query);
 
     const [items, total, ratingSummary, goalGroups, feedbackGroups] = await Promise.all([
       prisma.performanceEvaluation.findMany({
         where,
         skip: (page - 1) * limit,
         take: limit,
-        orderBy: [{ submittedAt: "desc" }, { evaluationId: "desc" }],
+        orderBy: [{ createdAt: "desc" }, { evaluationId: "desc" }],
         include: { feedbacks: { orderBy: { createdAt: "desc" } } },
       }),
       prisma.performanceEvaluation.count({ where }),
