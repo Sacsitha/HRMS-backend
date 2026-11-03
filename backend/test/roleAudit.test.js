@@ -295,6 +295,73 @@ test("removal rolls back when writing its audit record fails", async () => {
     assert.deepEqual(state.audits, []);
 });
 
+
+
+test("rejects role assignment when user does not exist", async () => {
+    const response = await sendRoleChange(
+        "POST",
+        "/api/v1/users/11/roles",
+        { roleId: 2 }
+    );
+
+    assert.equal(response.status, 404);
+
+    const result = await response.json();
+    assert.equal(result.error.code, "USER_NOT_FOUND");
+
+    assert.deepEqual(state.assignments, []);
+    assert.deepEqual(state.audits, []);
+});
+
+test("rejects role assignment when role does not exist", async () => {
+    const response = await sendRoleChange(
+        "POST",
+        "/api/v1/users/10/roles",
+        { roleId: 99 }
+    );
+
+    assert.equal(response.status, 404);
+
+    const result = await response.json();
+    assert.equal(result.error.code, "ROLE_NOT_FOUND");
+
+    assert.deepEqual(state.assignments, []);
+    assert.deepEqual(state.audits, []);
+});
+
+test("rejects duplicate role assignment", async () => {
+    state.assignments = [{ userId: 10, roleId: 2 }];
+
+    const response = await sendRoleChange(
+        "POST",
+        "/api/v1/users/10/roles",
+        { roleId: 2 }
+    );
+
+    assert.equal(response.status, 409);
+
+    const result = await response.json();
+    assert.equal(result.error.code, "ROLE_ALREADY_ASSIGNED");
+
+    assert.equal(state.assignments.length, 1);
+    assert.deepEqual(state.audits, []);
+});
+
+test("rejects updating a role to the same role", async () => {
+    const response = await sendRoleChange(
+        "PUT",
+        "/api/v1/users/10/roles/1",
+        { newRoleId: 1 }
+    );
+
+    assert.equal(response.status, 400);
+
+    const result = await response.json();
+    assert.equal(result.error.code, "UNCHANGED_ROLE");
+
+    assert.deepEqual(state.audits, []);
+});
+
 for (const [method, path, body] of [
     ["POST", "/api/v1/users/10/roles", { roleId: 2 }],
     ["PUT", "/api/v1/users/10/roles/1", { newRoleId: 2 }],
