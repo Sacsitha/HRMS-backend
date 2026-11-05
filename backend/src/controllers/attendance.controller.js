@@ -1,46 +1,65 @@
 const attendanceService = require('../services/attendance.service');
+const {
+  assertCanManageEmployee,
+  getEmployeePrincipal,
+  getManagerPrincipal
+} = require('../utils/leaveAttendancePrincipal');
+const {
+  parseMonthAndYear,
+  parsePositiveInteger
+} = require('../utils/leaveAttendanceValidation');
 
 const checkIn = async (req, res, next) => {
   try {
-    const { employeeId } = req.body;
-    if (!employeeId) return res.status(400).json({ success: false, message: 'employeeId is required', error: { code: 'MISSING_EMPLOYEE_ID' } });
-    const record = await attendanceService.checkIn(parseInt(employeeId));
+    const principal = getManagerPrincipal(req);
+    const employeeId = req.body && req.body.employeeId;
+    const id = parsePositiveInteger(employeeId, 'employeeId');
+    assertCanManageEmployee(principal, id);
+    const record = await attendanceService.checkIn(id);
     res.status(201).json({ success: true, message: 'Checked in successfully', data: record });
   } catch (err) { next(err); }
 };
 
 const checkOut = async (req, res, next) => {
   try {
-    const { employeeId } = req.body;
-    if (!employeeId) return res.status(400).json({ success: false, message: 'employeeId is required', error: { code: 'MISSING_EMPLOYEE_ID' } });
-    const record = await attendanceService.checkOut(parseInt(employeeId));
+    const principal = getManagerPrincipal(req);
+    const employeeId = req.body && req.body.employeeId;
+    const id = parsePositiveInteger(employeeId, 'employeeId');
+    assertCanManageEmployee(principal, id);
+    const record = await attendanceService.checkOut(id);
     res.status(200).json({ success: true, message: 'Checked out successfully', data: record });
   } catch (err) { next(err); }
 };
 
 const getMyAttendance = async (req, res, next) => {
   try {
-    const month = parseInt(req.query.month) || new Date().getMonth() + 1;
-    const year  = parseInt(req.query.year)  || new Date().getFullYear();
-    const records = await attendanceService.getMyAttendance(req.user.id, month, year);
+    const principal = getEmployeePrincipal(req);
+    const { month, year } = parseMonthAndYear(req.query);
+    const records = await attendanceService.getMyAttendance(principal.employeeId, month, year);
     res.status(200).json({ success: true, message: 'Attendance retrieved', data: records });
   } catch (err) { next(err); }
 };
 
 const getEmployeeAttendance = async (req, res, next) => {
   try {
-    const month = parseInt(req.query.month) || new Date().getMonth() + 1;
-    const year  = parseInt(req.query.year)  || new Date().getFullYear();
-    const records = await attendanceService.getEmployeeAttendance(parseInt(req.params.id), month, year);
+    const principal = getManagerPrincipal(req);
+    const employeeId = parsePositiveInteger(req.params.id, 'id');
+    assertCanManageEmployee(principal, employeeId);
+    const { month, year } = parseMonthAndYear(req.query);
+    const records = await attendanceService.getEmployeeAttendance(employeeId, month, year);
     res.status(200).json({ success: true, message: 'Employee attendance retrieved', data: records });
   } catch (err) { next(err); }
 };
 
 const getAttendanceReport = async (req, res, next) => {
   try {
-    const month = parseInt(req.query.month) || new Date().getMonth() + 1;
-    const year  = parseInt(req.query.year)  || new Date().getFullYear();
-    const records = await attendanceService.getAttendanceReport(month, year);
+    const principal = getManagerPrincipal(req);
+    const { month, year } = parseMonthAndYear(req.query);
+    const records = await attendanceService.getAttendanceReport(
+      month,
+      year,
+      principal.managedEmployeeIds
+    );
     res.status(200).json({ success: true, message: 'Attendance report retrieved', data: records });
   } catch (err) { next(err); }
 };

@@ -1,14 +1,14 @@
 const express    = require('express');
 const router     = express.Router();
-const { tempAuth, requireManager } = require('../middleware/tempAuth');
+const authenticationUnavailable = require('../middleware/authenticationUnavailable');
 const attendanceController = require('../controllers/attendance.controller');
 
-router.use(tempAuth);
+router.use(authenticationUnavailable);
 
-router.post('/checkin',          requireManager, attendanceController.checkIn);
-router.put('/checkout',          requireManager, attendanceController.checkOut);
+router.post('/checkin',          attendanceController.checkIn);
+router.put('/checkout',           attendanceController.checkOut);
 router.get('/my',                attendanceController.getMyAttendance);
-router.get('/employee/:id',      requireManager, attendanceController.getEmployeeAttendance);
-router.get('/report',            requireManager, attendanceController.getAttendanceReport);
+router.get('/employee/:id',      attendanceController.getEmployeeAttendance);
+router.get('/report',            attendanceController.getAttendanceReport);
 
 module.exports = router;

@@ -1,14 +1,14 @@
 const express    = require('express');
 const router     = express.Router();
-const { tempAuth, requireManager } = require('../middleware/tempAuth');
+const authenticationUnavailable = require('../middleware/authenticationUnavailable');
 const leaveTypeController = require('../controllers/leaveType.controller');
 
-router.use(tempAuth);
+router.use(authenticationUnavailable);
 
 router.get('/',      leaveTypeController.getAllLeaveTypes);
 router.get('/:id',   leaveTypeController.getLeaveTypeById);
-router.post('/',     requireManager, leaveTypeController.createLeaveType);
-router.put('/:id',   requireManager, leaveTypeController.updateLeaveType);
-router.delete('/:id',requireManager, leaveTypeController.deleteLeaveType);
+router.post('/',     leaveTypeController.createLeaveType);
+router.put('/:id',   leaveTypeController.updateLeaveType);
+router.delete('/:id',leaveTypeController.deleteLeaveType);
 
 module.exports = router;

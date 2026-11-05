@@ -1,130 +1,205 @@
 const prisma = require('../config/prisma');
+const { createError } = require('../utils/leaveAttendanceErrors');
+const {
+  calculateInclusiveDays,
+  parseIsoDate,
+  parsePositiveInteger
+} = require('../utils/leaveAttendanceValidation');
+
+const requireEmployee = async (employeeId) => {
+  const id = parsePositiveInteger(employeeId, 'employeeId');
+  const employee = await prisma.employee.findUnique({ where: { employeeId: id } });
+  if (!employee) {
+    throw createError('Employee not found', 404, 'NOT_FOUND');
+  }
+  return id;
+};
+
+const normalizeManagedEmployeeIds = (ids) => {
+  if (!Array.isArray(ids)) {
+    throw createError('Verified manager scope is not configured', 503, 'AUTHORIZATION_NOT_CONFIGURED');
+  }
+  return [...new Set(ids.map((id) => parsePositiveInteger(id, 'managedEmployeeId')))];
+};
+
+const requireManagedEmployee = (employeeIds, employeeId) => {
+  const id = parsePositiveInteger(employeeId, 'employeeId');
+  if (!employeeIds.includes(id)) {
+    throw createError('You are not authorized to manage this employee', 403, 'FORBIDDEN');
+  }
+};
+
+const getStoredDuration = (request) => {
+  try {
+    return calculateInclusiveDays(request.startDate, request.endDate);
+  } catch {
+    throw createError('Stored leave request has an invalid date range', 500, 'INVALID_LEAVE_RECORD');
+  }
+};
 
 const applyLeave = async (employeeId, data) => {
-  // Overlap check
-  const overlap = await prisma.leaveRequest.findFirst({
-    where: {
-      employeeId,
-      status: { not: 'REJECTED' },
-      startDate: { lte: new Date(data.endDate) },
-      endDate:   { gte: new Date(data.startDate) }
+  const id = await requireEmployee(employeeId);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw createError('Request body must be an object', 400, 'INVALID_INPUT');
+  }
+
+  const leaveTypeId = parsePositiveInteger(data.leaveTypeId, 'leaveTypeId');
+  const startDate = parseIsoDate(data.startDate, 'startDate');
+  const endDate = parseIsoDate(data.endDate, 'endDate');
+  const totalDays = calculateInclusiveDays(startDate, endDate);
+  const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
+
+  if (!reason || reason.length > 2000) {
+    throw createError('reason must be a non-empty string of at most 2000 characters', 400, 'INVALID_INPUT');
+  }
+
+  try {
+    return await prisma.$transaction(async (transaction) => {
+      const leaveType = await transaction.leaveType.findUnique({ where: { leaveTypeId } });
+      if (!leaveType || !leaveType.isActive) {
+        throw createError('Active leave type not found', 404, 'NOT_FOUND');
+      }
+
+      const overlap = await transaction.leaveRequest.findFirst({
+        where: {
+          employeeId: id,
+          status: { not: 'REJECTED' },
+          startDate: { lte: endDate },
+          endDate: { gte: startDate }
+        }
+      });
+      if (overlap) {
+        throw createError('Leave dates overlap with an existing request', 409, 'LEAVE_DATE_CONFLICT');
+      }
+
+      return transaction.leaveRequest.create({
+        data: {
+          employeeId: id,
+          leaveTypeId,
+          startDate,
+          endDate,
+          totalDays,
+          reason,
+          status: 'PENDING'
+        },
+        include: { leaveType: true }
+      });
+    }, { isolationLevel: 'Serializable' });
+  } catch (error) {
+    if (error.code === 'P2034') {
+      throw createError('Leave request conflicts with another concurrent change', 409, 'LEAVE_DATE_CONFLICT');
     }
-  });
-  if (overlap) throw new Error('Leave dates overlap with an existing request');
-
-  // Calculate total days
-  const start     = new Date(data.startDate);
-  const end       = new Date(data.endDate);
-  const totalDays = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1;
-
-  return await prisma.leaveRequest.create({
-    data: {
-      employeeId,
-      leaveTypeId: data.leaveTypeId,
-      startDate:   new Date(data.startDate),
-      endDate:     new Date(data.endDate),
-      totalDays,
-      reason:      data.reason,
-      status:      'PENDING'
-    },
-    include: { leaveType: true }
-  });
+    throw error;
+  }
 };
 
 const getMyLeaves = async (employeeId) => {
-  return await prisma.leaveRequest.findMany({
-    where: { employeeId },
+  const id = await requireEmployee(employeeId);
+  return prisma.leaveRequest.findMany({
+    where: { employeeId: id },
     include: { leaveType: true },
     orderBy: { createdAt: 'desc' }
   });
 };
 
 const getLeaveBalance = async (employeeId) => {
-  const leaveTypes = await prisma.leaveType.findMany({
-    where: { isActive: true }
-  });
-
+  const id = await requireEmployee(employeeId);
+  const leaveTypes = await prisma.leaveType.findMany({ where: { isActive: true } });
   const approved = await prisma.leaveRequest.findMany({
-    where: { employeeId, status: 'APPROVED' }
+    where: { employeeId: id, status: 'APPROVED' },
+    select: { leaveTypeId: true, startDate: true, endDate: true }
   });
 
-  return leaveTypes.map((lt) => {
+  return leaveTypes.map((leaveType) => {
     const used = approved
-      .filter((r) => r.leaveTypeId === lt.leaveTypeId)
-      .reduce((sum, r) => sum + r.totalDays, 0);
+      .filter((request) => request.leaveTypeId === leaveType.leaveTypeId)
+      .reduce((sum, request) => sum + getStoredDuration(request), 0);
+
     return {
-      leaveType:  lt.name,
-      maxDays:    lt.maxDays,
+      leaveType: leaveType.name,
+      maxDays: leaveType.maxDays,
       used,
-      remaining:  lt.maxDays - used
+      remaining: leaveType.maxDays - used
     };
   });
 };
 
 const cancelLeave = async (employeeId, leaveRequestId) => {
-  const request = await prisma.leaveRequest.findUnique({
-    where: { id: leaveRequestId }
-  });
+  const id = await requireEmployee(employeeId);
+  const requestId = parsePositiveInteger(leaveRequestId, 'leaveRequestId');
+  const request = await prisma.leaveRequest.findUnique({ where: { id: requestId } });
 
-  if (!request) throw new Error('Leave request not found');
-  if (request.employeeId !== employeeId) throw new Error('Unauthorized');
-  if (request.status !== 'PENDING') throw new Error('Only pending requests can be cancelled');
+  if (!request) throw createError('Leave request not found', 404, 'NOT_FOUND');
+  if (request.employeeId !== id) throw createError('Unauthorized', 403, 'FORBIDDEN');
+  if (request.status !== 'PENDING') {
+    throw createError('Only pending requests can be cancelled', 409, 'INVALID_LEAVE_STATE');
+  }
 
-  return await prisma.leaveRequest.delete({
-    where: { id: leaveRequestId }
+  const result = await prisma.leaveRequest.deleteMany({
+    where: { id: requestId, employeeId: id, status: 'PENDING' }
   });
+  if (result.count !== 1) {
+    throw createError('Leave request is no longer pending', 409, 'INVALID_LEAVE_STATE');
+  }
 };
 
-const getPendingLeaves = async () => {
-  return await prisma.leaveRequest.findMany({
-    where: { status: 'PENDING' },
+const getPendingLeaves = async (managedEmployeeIds) => {
+  const employeeIds = normalizeManagedEmployeeIds(managedEmployeeIds);
+  return prisma.leaveRequest.findMany({
+    where: { status: 'PENDING', employeeId: { in: employeeIds } },
     include: { leaveType: true },
     orderBy: { createdAt: 'asc' }
   });
 };
 
-const getAllLeaves = async () => {
-  return await prisma.leaveRequest.findMany({
+const getAllLeaves = async (managedEmployeeIds) => {
+  const employeeIds = normalizeManagedEmployeeIds(managedEmployeeIds);
+  return prisma.leaveRequest.findMany({
+    where: { employeeId: { in: employeeIds } },
     include: { leaveType: true },
     orderBy: { createdAt: 'desc' }
   });
 };
 
-const approveLeave = async (leaveRequestId, managerId) => {
-  const request = await prisma.leaveRequest.findUnique({
-    where: { id: leaveRequestId }
-  });
-  if (!request) throw new Error('Leave request not found');
-  if (request.status !== 'PENDING') throw new Error('Request is not pending');
+const reviewLeave = async (leaveRequestId, reviewerEmployeeId, managedEmployeeIds, status) => {
+  const requestId = parsePositiveInteger(leaveRequestId, 'leaveRequestId');
+  const reviewerId = parsePositiveInteger(reviewerEmployeeId, 'reviewerEmployeeId');
+  const employeeIds = normalizeManagedEmployeeIds(managedEmployeeIds);
+  const request = await prisma.leaveRequest.findUnique({ where: { id: requestId } });
 
-  return await prisma.leaveRequest.update({
-    where: { id: leaveRequestId },
+  if (!request) throw createError('Leave request not found', 404, 'NOT_FOUND');
+  requireManagedEmployee(employeeIds, request.employeeId);
+  if (request.status !== 'PENDING') {
+    throw createError('Request is not pending', 409, 'INVALID_LEAVE_STATE');
+  }
+
+  const totalDays = getStoredDuration(request);
+  const result = await prisma.leaveRequest.updateMany({
+    where: { id: requestId, status: 'PENDING', employeeId: request.employeeId },
     data: {
-      status:     'APPROVED',
-      reviewedBy: managerId,
+      status,
+      totalDays,
+      reviewedBy: reviewerId,
       reviewedAt: new Date()
-    },
+    }
+  });
+  if (result.count !== 1) {
+    throw createError('Request is no longer pending', 409, 'INVALID_LEAVE_STATE');
+  }
+
+  return prisma.leaveRequest.findUnique({
+    where: { id: requestId },
     include: { leaveType: true }
   });
 };
 
-const rejectLeave = async (leaveRequestId, managerId) => {
-  const request = await prisma.leaveRequest.findUnique({
-    where: { id: leaveRequestId }
-  });
-  if (!request) throw new Error('Leave request not found');
-  if (request.status !== 'PENDING') throw new Error('Request is not pending');
+const approveLeave = (leaveRequestId, reviewerEmployeeId, managedEmployeeIds) => (
+  reviewLeave(leaveRequestId, reviewerEmployeeId, managedEmployeeIds, 'APPROVED')
+);
 
-  return await prisma.leaveRequest.update({
-    where: { id: leaveRequestId },
-    data: {
-      status:     'REJECTED',
-      reviewedBy: managerId,
-      reviewedAt: new Date()
-    },
-    include: { leaveType: true }
-  });
-};
+const rejectLeave = (leaveRequestId, reviewerEmployeeId, managedEmployeeIds) => (
+  reviewLeave(leaveRequestId, reviewerEmployeeId, managedEmployeeIds, 'REJECTED')
+);
 
 module.exports = {
   applyLeave,

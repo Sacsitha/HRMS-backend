@@ -64,6 +64,9 @@ model Employee {
   employeeId       Int              @id @default(autoincrement()) @map("employee_id")
   interviews       Interview[]
   screeningReviews ScreeningReview[]
+  leaveRequests    LeaveRequest[]   @relation("LeaveRequestEmployee")
+  reviewedLeaves   LeaveRequest[]   @relation("LeaveRequestReviewer")
+  attendance       Attendance[]
 
   @@map("employees")
 }
@@ -245,8 +248,11 @@ model LeaveRequest {
   createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamp(0)
   updatedAt   DateTime    @updatedAt @map("updated_at")
 
-  leaveType LeaveType @relation(fields: [leaveTypeId], references: [leaveTypeId], onDelete: Restrict)
+  employee  Employee   @relation("LeaveRequestEmployee", fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  leaveType LeaveType  @relation(fields: [leaveTypeId], references: [leaveTypeId], onDelete: Restrict)
+  reviewer  Employee?  @relation("LeaveRequestReviewer", fields: [reviewedBy], references: [employeeId], onDelete: SetNull)
 
+  @@index([employeeId, status])
   @@map("leave_requests")
 }
 
@@ -260,6 +266,7 @@ model Attendance {
   status      String    @default("PRESENT") @db.VarChar(20)
   notes       String?   @db.Text
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
+  employee    Employee  @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
 
   @@unique([employeeId, date])
   @@map("attendance")
