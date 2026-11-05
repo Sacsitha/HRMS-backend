@@ -1,0 +1,77 @@
+const nodemailer = require("nodemailer");
+const twilio = require("twilio");
+
+async function sendEmailOtp(email, code) {
+    const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
+
+    if (!SMTP_HOST || !SMTP_PORT || !SMTP_FROM || Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)) {
+        throw new Error("SMTP delivery is not configured.");
+    }
+
+    const transport = nodemailer.createTransport({
+        host: SMTP_HOST,
+        port: Number(SMTP_PORT),
+        secure: process.env.SMTP_SECURE === "true",
+        ...(SMTP_USER ? { auth: { user: SMTP_USER, pass: SMTP_PASSWORD } } : {})
+    });
+
+    await transport.sendMail({
+        from: SMTP_FROM,
+        to: email,
+        subject: "Your HRMS sign-in verification code",
+        text: `Your HRMS sign-in code is ${code}. It expires in 5 minutes.`
+    });
+}
+
+async function sendSmsOtp(phone, code) {
+    const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } = process.env;
+
+    if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM_NUMBER) {
+        throw new Error("SMS delivery is not configured.");
+    }
+
+    const client = twilio(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN);
+    await client.messages.create({
+        body: `Your HRMS sign-in code is ${code}. It expires in 5 minutes.`,
+        from: TWILIO_FROM_NUMBER,
+        to: phone
+    });
+}
+
+async function sendPasswordResetEmail(email, token) {
+    const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
+    const resetUrl = process.env.PASSWORD_RESET_URL;
+
+    if (
+        !SMTP_HOST
+        || !SMTP_PORT
+        || !SMTP_FROM
+        || Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)
+        || !resetUrl
+    ) {
+        throw new Error("Password reset email delivery is not configured.");
+    }
+
+    const url = new URL(resetUrl);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+        throw new Error("Password reset URL must use HTTP or HTTPS.");
+    }
+    const fragment = new URLSearchParams(url.hash.slice(1));
+    fragment.set("token", token);
+    url.hash = fragment.toString();
+    const transport = nodemailer.createTransport({
+        host: SMTP_HOST,
+        port: Number(SMTP_PORT),
+        secure: process.env.SMTP_SECURE === "true",
+        ...(SMTP_USER ? { auth: { user: SMTP_USER, pass: SMTP_PASSWORD } } : {})
+    });
+
+    await transport.sendMail({
+        from: SMTP_FROM,
+        to: email,
+        subject: "Reset your HRMS password",
+        text: `Use this link to reset your HRMS password: ${url.toString()}\nThis link expires in 15 minutes and can be used once.`
+    });
+}
+
+module.exports = { sendEmailOtp, sendSmsOtp, sendPasswordResetEmail };

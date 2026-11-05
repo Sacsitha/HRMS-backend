@@ -1,0 +1,44 @@
+const prisma = require("../config/prisma");
+
+const HR_ROLES = ["System Admin", "HR Manager", "HR Officer"];
+
+function authorizeEmployeeAccess(req, res, next) {
+    const employeeId = Number(req.params.employeeId);
+    if (!Number.isSafeInteger(employeeId) || employeeId < 1) {
+        return res.status(400).json({ error: "A valid employee ID is required." });
+    }
+
+    return (async () => {
+        try {
+            const [hrAssignment, employee] = await Promise.all([
+                prisma.userRole.findFirst({
+                    where: {
+                        userId: req.auth.userId,
+                        role: { roleName: { in: HR_ROLES } }
+                    },
+                    select: { userId: true }
+                }),
+                prisma.employee.findUnique({
+                    where: { employeeId },
+                    select: { userId: true }
+                })
+            ]);
+
+            if (!employee) {
+                return res.status(404).json({ error: "Employee not found." });
+            }
+            if (hrAssignment || employee.userId === req.auth.userId) {
+                return next();
+            }
+            return res.status(403).json({ error: "You are not authorized to access this employee's records." });
+        } catch (error) {
+            console.error(
+                "Unable to authorize employee access:",
+                error && (error.code || error.name) ? error.code || error.name : "Unknown error"
+            );
+            return res.status(500).json({ error: "Unable to authorize employee access." });
+        }
+    })();
+}
+
+module.exports = authorizeEmployeeAccess;
