@@ -18,7 +18,9 @@ const hideEvaluatorNotes = (req, evaluation) => {
   if (Array.isArray(evaluation)) {
     return evaluation.map((item) => hideEvaluatorNotes(req, item));
   }
-  const { strengths, improvementAreas, ...visible } = evaluation;
+  const visible = { ...evaluation };
+  delete visible.strengths;
+  delete visible.improvementAreas;
   return visible;
 };
 
