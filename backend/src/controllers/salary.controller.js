@@ -1,81 +1,97 @@
 const prisma = require("../config/prisma");
 const AppError = require("../utils/AppError");
+const { toCents } = require("../utils/payrollCalculator");
 
-// தவறான data-ஐ தடுக்கும் function
+const SALARY_FIELDS = new Set([
+  "employeeId",
+  "basicSalary",
+  "allowances",
+  "deductions",
+  "effectiveDate",
+]);
+
+const parseEffectiveDate = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value
+    ? null
+    : date;
+};
+
 const validateSalary = (body, isUpdate = false) => {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return "A salary details object is required";
+  }
+  if (Object.keys(body).some((field) => !SALARY_FIELDS.has(field))) {
+    return "Unknown salary details field";
+  }
+  if (isUpdate && Object.hasOwn(body, "employeeId")) {
+    return "employeeId cannot be changed";
+  }
+  if (isUpdate && Object.keys(body).length === 0) {
+    return "At least one salary field is required";
+  }
   const { employeeId, basicSalary, allowances, deductions, effectiveDate } = body;
 
   if (!isUpdate) {
-    if (!Number.isInteger(employeeId)) return "employeeId must be an integer";
+    if (!Number.isInteger(employeeId) || employeeId <= 0) {
+      return "employeeId must be a positive integer";
+    }
     if (basicSalary === undefined) return "basicSalary is required";
     if (!effectiveDate) return "effectiveDate is required";
   }
 
-  if (basicSalary !== undefined && (typeof basicSalary !== "number" || basicSalary < 0)) {
-    return "basicSalary must be a number, 0 or more";
+  for (const [field, value] of Object.entries({ basicSalary, allowances, deductions })) {
+    if (value !== undefined) {
+      try {
+        toCents(value, field);
+      } catch {
+        return `${field} must be a non-negative amount with at most two decimal places`;
+      }
+    }
   }
-  if (allowances !== undefined && (typeof allowances !== "number" || allowances < 0)) {
-    return "allowances must be a number, 0 or more";
-  }
-  if (deductions !== undefined && (typeof deductions !== "number" || deductions < 0)) {
-    return "deductions must be a number, 0 or more";
-  }
-  if (effectiveDate !== undefined && Number.isNaN(new Date(effectiveDate).getTime())) {
-    return "effectiveDate must be a valid date (YYYY-MM-DD)";
+  if (effectiveDate !== undefined && !parseEffectiveDate(effectiveDate)) {
+    return "effectiveDate must be a real date in YYYY-MM-DD format";
   }
   return null;
 };
 
 const parseId = (value) => {
   const id = Number(value);
-  if (!Number.isInteger(id) || id <= 0) {
+  if (!Number.isSafeInteger(id) || id <= 0) {
     throw new AppError("Invalid salary id", 400, "INVALID_ID");
   }
   return id;
 };
 
-// CREATE
 const createSalary = async (req, res, next) => {
   try {
     const message = validateSalary(req.body);
     if (message) throw new AppError(message, 422, "VALIDATION_ERROR");
-
-    const { employeeId, basicSalary, allowances = 0, deductions = 0, effectiveDate } = req.body;
-
-    const employee = await prisma.employee.findUnique({ where: { employeeId } });
-    if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
-
-    const salary = await prisma.salaryDetail.create({
-      data: {
-        employeeId,
-        basicSalary,
-        allowances,
-        deductions,
-        effectiveDate: new Date(effectiveDate),
-      },
-    });
-
-    res.status(201).json({
-      success: true,
-      message: "Salary details created successfully",
-      data: salary,
-    });
+    throw new AppError(
+      "Salary changes are unavailable until durable salary audit logging is available",
+      503,
+      "SALARY_AUDIT_UNAVAILABLE"
+    );
   } catch (err) {
-    next(err);
+    return next(err);
   }
 };
 
-// READ all (page, limit, employeeId query parameters)
 const getSalaries = async (req, res, next) => {
   try {
-    const page = Math.max(Number(req.query.page) || 1, 1);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1000000 ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new AppError("page or limit is invalid", 400, "INVALID_QUERY");
+    }
 
     const where = {};
     if (req.query.employeeId !== undefined) {
       const employeeId = Number(req.query.employeeId);
-      if (!Number.isInteger(employeeId)) {
-        throw new AppError("employeeId must be an integer", 400, "INVALID_QUERY");
+      if (!Number.isSafeInteger(employeeId) || employeeId <= 0) {
+        throw new AppError("employeeId must be a positive integer", 400, "INVALID_QUERY");
       }
       where.employeeId = employeeId;
     }
@@ -90,83 +106,60 @@ const getSalaries = async (req, res, next) => {
       prisma.salaryDetail.count({ where }),
     ]);
 
-    res.json({
+    return res.json({
       success: true,
       message: "Salary details retrieved successfully",
       data: { items, page, limit, total },
     });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 };
 
-// READ one
 const getSalaryById = async (req, res, next) => {
   try {
     const id = parseId(req.params.id);
     const salary = await prisma.salaryDetail.findUnique({ where: { salaryId: id } });
     if (!salary) throw new AppError("Salary details not found", 404, "SALARY_NOT_FOUND");
-
-    res.json({
+    return res.json({
       success: true,
       message: "Salary details retrieved successfully",
       data: salary,
     });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 };
 
-// UPDATE (PATCH - மாற்ற வேண்டிய fields மட்டும் அனுப்பலாம்)
 const updateSalary = async (req, res, next) => {
   try {
     const id = parseId(req.params.id);
-
     const message = validateSalary(req.body, true);
     if (message) throw new AppError(message, 422, "VALIDATION_ERROR");
-
     const existing = await prisma.salaryDetail.findUnique({ where: { salaryId: id } });
     if (!existing) throw new AppError("Salary details not found", 404, "SALARY_NOT_FOUND");
-
-    const { basicSalary, allowances, deductions, effectiveDate } = req.body;
-
-    const updated = await prisma.salaryDetail.update({
-      where: { salaryId: id },
-      data: {
-        basicSalary,
-        allowances,
-        deductions,
-        effectiveDate: effectiveDate ? new Date(effectiveDate) : undefined,
-      },
-    });
-
-    res.json({
-      success: true,
-      message: "Salary details updated successfully",
-      data: updated,
-    });
+    throw new AppError(
+      "Salary corrections are unavailable until durable salary audit logging is available",
+      503,
+      "SALARY_AUDIT_UNAVAILABLE"
+    );
   } catch (err) {
-    next(err);
+    return next(err);
   }
 };
 
-// DELETE
 const deleteSalary = async (req, res, next) => {
   try {
     const id = parseId(req.params.id);
-
     const existing = await prisma.salaryDetail.findUnique({ where: { salaryId: id } });
     if (!existing) throw new AppError("Salary details not found", 404, "SALARY_NOT_FOUND");
-
-    await prisma.salaryDetail.delete({ where: { salaryId: id } });
-
-    res.json({
-      success: true,
-      message: "Salary details deleted successfully",
-      data: null,
-    });
+    throw new AppError(
+      "Salary records are immutable and cannot be deleted",
+      409,
+      "SALARY_HISTORY_IMMUTABLE"
+    );
   } catch (err) {
-    next(err);
+    return next(err);
   }
 };
 

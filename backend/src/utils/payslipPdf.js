@@ -5,12 +5,15 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
-const money = (value) =>
-  "Rs. " +
-  Number(value).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+const money = (value) => {
+  const text = value && typeof value.toFixed === "function"
+    ? value.toFixed(2)
+    : String(value);
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(text);
+  if (!match) throw new RangeError("Payslip contains an invalid monetary value");
+  const [, sign, whole, fraction = ""] = match;
+  return `Rs. ${sign}${BigInt(whole).toLocaleString("en-US")}.${fraction.padEnd(2, "0")}`;
+};
 
 
 const row = (doc, label, value, x, y, width, bold = false) => {
@@ -22,12 +25,14 @@ const row = (doc, label, value, x, y, width, bold = false) => {
 const buildPayslipPdf = (payslip, res) => {
   const { payroll } = payslip;
   const doc = new PDFDocument({ size: "A4", margin: 50 });
+  const filename = String(payslip.payslipNumber).replace(/[^A-Za-z0-9._-]/g, "_");
 
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader(
     "Content-Disposition",
-    `attachment; filename="${payslip.payslipNumber}.pdf"`
+    `attachment; filename="${filename}.pdf"`
   );
+  doc.on("error", (error) => res.destroy(error));
   doc.pipe(res);
 
  

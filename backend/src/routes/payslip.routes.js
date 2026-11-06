@@ -1,4 +1,5 @@
 const express = require("express");
+const { authorizePayroll } = require("../middleware/payrollAuthorization");
 const {
   createPayslip,
   getPayslips,
@@ -8,9 +9,9 @@ const {
 
 const router = express.Router();
 
-router.post("/", createPayslip);
-router.get("/", getPayslips);
-router.get("/:id", getPayslipById);
-router.get("/:id/download", downloadPayslip);
+router.post("/", authorizePayroll("payslip:create"), createPayslip);
+router.get("/", authorizePayroll("payslip:read"), getPayslips);
+router.get("/:id", authorizePayroll("payslip:read"), getPayslipById);
+router.get("/:id/download", authorizePayroll("payslip:read"), downloadPayslip);
 
 module.exports = router;

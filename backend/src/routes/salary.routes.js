@@ -1,4 +1,5 @@
 const express = require("express");
+const { authorizePayroll } = require("../middleware/payrollAuthorization");
 const {
   createSalary,
   getSalaries,
@@ -9,10 +10,10 @@ const {
 
 const router = express.Router();
 
-router.post("/", createSalary);
-router.get("/", getSalaries);
-router.get("/:id", getSalaryById);
-router.patch("/:id", updateSalary);
-router.delete("/:id", deleteSalary);
+router.post("/", authorizePayroll("salary:write"), createSalary);
+router.get("/", authorizePayroll("salary:read"), getSalaries);
+router.get("/:id", authorizePayroll("salary:read"), getSalaryById);
+router.patch("/:id", authorizePayroll("salary:write"), updateSalary);
+router.delete("/:id", authorizePayroll("salary:write"), deleteSalary);
 
 module.exports = router;
