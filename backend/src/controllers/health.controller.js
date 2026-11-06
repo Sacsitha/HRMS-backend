@@ -1,7 +1,7 @@
+const { getHealthStatus } = require("../services/health.service");
+
 function getHealth(req, res) {
-    res.json({
-        message: "HRMS API is running"
-    });
+    res.json(getHealthStatus());
 }
 
 module.exports = { getHealth };
