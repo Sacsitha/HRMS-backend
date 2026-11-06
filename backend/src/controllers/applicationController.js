@@ -1,3 +1,4 @@
+const { Prisma } = require("@prisma/client");
 const prisma = require("../config/prisma");
 
 const applicationStatuses = [
@@ -8,6 +9,14 @@ const applicationStatuses = [
     "Rejected",
     "Selected"
 ];
+const allowedTransitions = {
+    Submitted: ["Screening", "Rejected"],
+    Screening: ["Shortlisted", "Rejected"],
+    Shortlisted: ["Interview", "Rejected", "Selected"],
+    Interview: ["Rejected", "Selected"],
+    Rejected: [],
+    Selected: []
+};
 const maxPrismaInt = 2147483647;
 const allowedSubmissionFields = new Set([
     "fullName",
@@ -16,6 +25,17 @@ const allowedSubmissionFields = new Set([
     "vacancyId",
     "resumePath"
 ]);
+const applicationListInclude = {
+    candidate: {
+        select: {
+            candidateId: true,
+            fullName: true,
+            email: true,
+            phone: true
+        }
+    },
+    vacancy: true
+};
 
 function sendError(res, status, code, message) {
     return res.status(status).json({
@@ -31,6 +51,10 @@ function handlePrismaError(res, error) {
 
     if (error.code === "P2003") {
         return sendError(res, 400, "INVALID_REFERENCE", "Referenced record does not exist");
+    }
+
+    if (error.code === "P2034") {
+        return sendError(res, 409, "CONCURRENT_MODIFICATION", "The record changed; retry the request");
     }
 
     console.error("Candidate application database operation failed:", error);
@@ -77,14 +101,21 @@ function validateSubmission(body) {
         return "vacancyId must be a positive 32-bit integer";
     }
 
-    if (body.phone !== undefined && body.phone !== null &&
-        (typeof body.phone !== "string" || body.phone.trim().length > 20)) {
-        return "phone must be a string of at most 20 characters or null";
+    if (body.phone !== undefined && body.phone !== null) {
+        const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+        const digits = phone.replace(/\D/g, "");
+        if (typeof body.phone !== "string" ||
+            phone.length > 20 ||
+            !/^[+\d\s().-]+$/.test(phone) ||
+            digits.length < 5) {
+            return "phone must contain 5 to 20 valid phone characters";
+        }
     }
 
     if (body.resumePath !== undefined && body.resumePath !== null &&
-        (typeof body.resumePath !== "string" || body.resumePath.trim().length > 500)) {
-        return "resumePath must be a string of at most 500 characters or null";
+        (typeof body.resumePath !== "string" ||
+            !/^[A-Za-z0-9][A-Za-z0-9_-]{0,499}$/.test(body.resumePath.trim()))) {
+        return "resumePath must be an opaque alphanumeric storage key";
     }
 
     return null;
@@ -104,52 +135,144 @@ async function submitApplication(req, res) {
         : null;
 
     try {
-        const application = await prisma.$transaction(async (transaction) => {
-            const vacancy = await transaction.jobVacancy.findUnique({
-                where: { vacancyId: req.body.vacancyId },
-                select: { vacancyId: true, status: true }
-            });
+        let result;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            try {
+                result = await prisma.$transaction(async (transaction) => {
+                    const vacancy = await transaction.jobVacancy.findUnique({
+                        where: { vacancyId: req.body.vacancyId },
+                        select: { vacancyId: true, status: true }
+                    });
 
-            if (!vacancy) {
-                return { error: "VACANCY_NOT_FOUND" };
-            }
+                    if (!vacancy || vacancy.status !== "Open") {
+                        return { acceptingApplications: false };
+                    }
 
-            if (vacancy.status !== "Open") {
-                return { error: "VACANCY_NOT_OPEN" };
-            }
+                    const candidates = await transaction.candidate.findMany({
+                        where: { email: { equals: email, mode: "insensitive" } },
+                        select: { candidateId: true }
+                    });
 
-            let candidate = await transaction.candidate.findFirst({
-                where: { email: { equals: email, mode: "insensitive" } }
-            });
+                    let candidate;
+                    if (candidates.length > 0) {
+                        candidate = candidates[0];
+                        const existingApplication = await transaction.jobApplication.findFirst({
+                            where: {
+                                candidateId: { in: candidates.map((item) => item.candidateId) },
+                                vacancyId: vacancy.vacancyId
+                            },
+                            select: { applicationId: true }
+                        });
+                        if (existingApplication) {
+                            return { acceptingApplications: true };
+                        }
+                    } else {
+                        candidate = await transaction.candidate.create({
+                            data: { fullName, email, phone },
+                            select: { candidateId: true }
+                        });
+                    }
 
-            if (!candidate) {
-                candidate = await transaction.candidate.create({
-                    data: { fullName, email, phone }
-                });
-            }
-
-            return transaction.jobApplication.create({
-                data: {
-                    candidateId: candidate.candidateId,
-                    vacancyId: vacancy.vacancyId,
-                    resumePath
-                },
-                include: {
-                    candidate: true,
-                    vacancy: true
+                    await transaction.jobApplication.create({
+                        data: {
+                            candidateId: candidate.candidateId,
+                            vacancyId: vacancy.vacancyId,
+                            resumePath
+                        }
+                    });
+                    return { acceptingApplications: true };
+                }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+                break;
+            } catch (error) {
+                if ((error.code !== "P2034" && error.code !== "P2002") || attempt === 2) {
+                    throw error;
                 }
-            });
+            }
+        }
+
+        if (!result.acceptingApplications) {
+            return sendError(
+                res,
+                404,
+                "VACANCY_NOT_FOUND",
+                "Vacancy not found or not accepting applications"
+            );
+        }
+
+        return res.status(201).json({
+            success: true,
+            message: "Application received"
         });
+    } catch (error) {
+        return handlePrismaError(res, error);
+    }
+}
 
-        if (application.error === "VACANCY_NOT_FOUND") {
-            return sendError(res, 404, "NOT_FOUND", "Vacancy not found");
+function parsePagination(query) {
+    const page = query.page === undefined ? 1 : Number(query.page);
+    const pageSize = query.pageSize === undefined ? 50 : Number(query.pageSize);
+    if (!Number.isSafeInteger(page) || page < 1 ||
+        !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+        return null;
+    }
+    return { page, pageSize };
+}
+
+async function getApplications(req, res) {
+    if (Object.keys(req.query).some((field) => !["page", "pageSize", "status"].includes(field))) {
+        return sendError(res, 400, "VALIDATION_ERROR", "Request contains an unsupported query parameter");
+    }
+
+    const pagination = parsePagination(req.query);
+    if (!pagination) {
+        return sendError(res, 400, "VALIDATION_ERROR", "page must be positive and pageSize must be from 1 to 100");
+    }
+
+    const { page, pageSize } = pagination;
+    const where = {};
+    if (req.query.status !== undefined) {
+        if (!applicationStatuses.includes(req.query.status)) {
+            return sendError(res, 400, "VALIDATION_ERROR", "status is not a valid application status");
         }
+        where.status = req.query.status;
+    }
 
-        if (application.error === "VACANCY_NOT_OPEN") {
-            return sendError(res, 409, "VACANCY_NOT_OPEN", "Applications are only accepted for open vacancies");
+    try {
+        const [applications, total] = await prisma.$transaction([
+            prisma.jobApplication.findMany({
+                where,
+                include: applicationListInclude,
+                orderBy: { applicationDate: "desc" },
+                skip: (page - 1) * pageSize,
+                take: pageSize
+            }),
+            prisma.jobApplication.count({ where })
+        ]);
+        return res.status(200).json({
+            success: true,
+            data: applications,
+            pagination: { page, pageSize, total }
+        });
+    } catch (error) {
+        return handlePrismaError(res, error);
+    }
+}
+
+async function getApplicationById(req, res) {
+    const applicationId = parseId(req.params.applicationId);
+    if (!applicationId) {
+        return sendError(res, 400, "VALIDATION_ERROR", "applicationId must be a positive 32-bit integer");
+    }
+
+    try {
+        const application = await prisma.jobApplication.findUnique({
+            where: { applicationId },
+            include: applicationListInclude
+        });
+        if (!application) {
+            return sendError(res, 404, "NOT_FOUND", "Application not found");
         }
-
-        return res.status(201).json({ success: true, data: application });
+        return res.status(200).json({ success: true, data: application });
     } catch (error) {
         return handlePrismaError(res, error);
     }
@@ -174,16 +297,64 @@ async function updateApplicationStatus(req, res) {
     }
 
     try {
-        const application = await prisma.jobApplication.update({
-            where: { applicationId },
-            data: { status: req.body.status },
-            include: {
-                candidate: true,
-                vacancy: true
+        const result = await prisma.$transaction(async (transaction) => {
+            const current = await transaction.jobApplication.findUnique({
+                where: { applicationId },
+                select: { status: true }
+            });
+            if (!current) {
+                return { error: "NOT_FOUND" };
             }
-        });
+            if (current.status !== req.body.status &&
+                !allowedTransitions[current.status].includes(req.body.status)) {
+                return { error: "INVALID_TRANSITION" };
+            }
 
-        return res.status(200).json({ success: true, data: application });
+            if (["Rejected", "Selected"].includes(req.body.status)) {
+                const scheduledInterviews = await transaction.interview.count({
+                    where: {
+                        applicationId,
+                        interviewStatus: "Scheduled"
+                    }
+                });
+                if (scheduledInterviews > 0) {
+                    return { error: "SCHEDULED_INTERVIEW_EXISTS" };
+                }
+            }
+
+            const updated = await transaction.jobApplication.updateMany({
+                where: { applicationId, status: current.status },
+                data: { status: req.body.status }
+            });
+            if (updated.count !== 1) {
+                return { error: "CONCURRENT_MODIFICATION" };
+            }
+
+            return transaction.jobApplication.findUnique({
+                where: { applicationId },
+                include: applicationListInclude
+            });
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+        if (result.error === "NOT_FOUND") {
+            return sendError(res, 404, "NOT_FOUND", "Application not found");
+        }
+        if (result.error === "INVALID_TRANSITION") {
+            return sendError(res, 409, "INVALID_STATUS_TRANSITION", "The requested application status transition is not allowed");
+        }
+        if (result.error === "SCHEDULED_INTERVIEW_EXISTS") {
+            return sendError(
+                res,
+                409,
+                "SCHEDULED_INTERVIEW_EXISTS",
+                "Cancel or complete scheduled interviews before changing the application to a terminal status"
+            );
+        }
+        if (result.error === "CONCURRENT_MODIFICATION") {
+            return sendError(res, 409, "CONCURRENT_MODIFICATION", "The application changed; retry the request");
+        }
+
+        return res.status(200).json({ success: true, data: result });
     } catch (error) {
         return handlePrismaError(res, error);
     }
@@ -191,5 +362,7 @@ async function updateApplicationStatus(req, res) {
 
 module.exports = {
     submitApplication,
+    getApplications,
+    getApplicationById,
     updateApplicationStatus
 };

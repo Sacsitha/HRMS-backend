@@ -7,7 +7,7 @@ const interviewRoutes = require("./routes/interviewRoutes");
 
 const app = express();
 
-app.use(express.json());
+app.use(express.json({ limit: "32kb" }));
 app.use(cors());
 app.use(cookieParser());
 
@@ -32,7 +32,24 @@ app.use((error, req, res, next) => {
         });
     }
 
-    return next(error);
+    if (error.type === "entity.too.large") {
+        return res.status(413).json({
+            success: false,
+            error: {
+                code: "REQUEST_TOO_LARGE",
+                message: "Request body exceeds the 32kb limit"
+            }
+        });
+    }
+
+    console.error("Unhandled API error:", error);
+    return res.status(500).json({
+        success: false,
+        error: {
+            code: "INTERNAL_SERVER_ERROR",
+            message: "An unexpected error occurred"
+        }
+    });
 });
 
 module.exports = app;

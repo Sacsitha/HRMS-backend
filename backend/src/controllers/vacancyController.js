@@ -1,4 +1,6 @@
+const { Prisma } = require("@prisma/client");
 const prisma = require("../config/prisma");
+const { getRecruitmentPrincipal } = require("../middleware/recruitmentAuthorization");
 
 const vacancyStatuses = ["Draft", "Open", "Closed"];
 const maxPrismaInt = 2147483647;
@@ -34,6 +36,9 @@ function handlePrismaError(res, error) {
 
     if (error.code === "P2002") {
         return sendError(res, 409, "CONFLICT", "The request conflicts with an existing record");
+    }
+    if (error.code === "P2034") {
+        return sendError(res, 409, "CONCURRENT_MODIFICATION", "The record changed; retry the request");
     }
 
     console.error("Vacancy database operation failed:", error);
@@ -91,8 +96,9 @@ function validateBody(body, { partial = false } = {}) {
     }
 
     for (const field of ["jobDescription", "requirements"]) {
-        if (field in body && body[field] !== null && typeof body[field] !== "string") {
-            return `${field} must be a string or null`;
+        if (field in body && body[field] !== null &&
+            (typeof body[field] !== "string" || body[field].length > 20000)) {
+            return `${field} must be a string of at most 20000 characters or null`;
         }
     }
 
@@ -103,9 +109,9 @@ function validateBody(body, { partial = false } = {}) {
     return null;
 }
 
-async function validateReferences(data) {
+async function validateReferences(data, client = prisma) {
     if ("departmentId" in data) {
-        const department = await prisma.department.findUnique({
+        const department = await client.department.findUnique({
             where: { departmentId: data.departmentId },
             select: { departmentId: true }
         });
@@ -116,7 +122,7 @@ async function validateReferences(data) {
     }
 
     if ("positionId" in data && data.positionId !== null) {
-        const position = await prisma.jobPosition.findUnique({
+        const position = await client.jobPosition.findUnique({
             where: { positionId: data.positionId },
             select: { positionId: true }
         });
@@ -170,10 +176,6 @@ async function createVacancy(req, res) {
             return sendError(res, 400, "INVALID_REFERENCE", referenceError);
         }
 
-        if (data.status === "Open") {
-            data.publishedAt = new Date();
-        }
-
         const vacancy = await prisma.jobVacancy.create({ data });
         return res.status(201).json({ success: true, data: vacancy });
     } catch (error) {
@@ -182,9 +184,43 @@ async function createVacancy(req, res) {
 }
 
 async function getVacancies(req, res) {
+    if (Object.keys(req.query).some((field) => !["page", "pageSize", "status"].includes(field))) {
+        return sendBadRequest(res, "Request contains an unsupported query parameter");
+    }
+
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const pageSize = req.query.pageSize === undefined ? 50 : Number(req.query.pageSize);
+    const isRecruitmentUser = getRecruitmentPrincipal(req) === true;
+    const requestedStatus = req.query.status;
+
+    if (!Number.isSafeInteger(page) || page < 1 ||
+        !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+        return sendBadRequest(res, "page must be positive and pageSize must be from 1 to 100");
+    }
+
+    if (requestedStatus !== undefined &&
+        (!isRecruitmentUser || !vacancyStatuses.includes(requestedStatus))) {
+        return sendBadRequest(res, "status filtering is available to recruitment users only");
+    }
+
     try {
-        const vacancies = await prisma.jobVacancy.findMany();
-        return res.status(200).json({ success: true, data: vacancies });
+        const where = isRecruitmentUser
+            ? (requestedStatus ? { status: requestedStatus } : {})
+            : { status: "Open" };
+        const [vacancies, total] = await prisma.$transaction([
+            prisma.jobVacancy.findMany({
+                where,
+                orderBy: { vacancyId: "desc" },
+                skip: (page - 1) * pageSize,
+                take: pageSize
+            }),
+            prisma.jobVacancy.count({ where })
+        ]);
+        return res.status(200).json({
+            success: true,
+            data: vacancies,
+            pagination: { page, pageSize, total }
+        });
     } catch (error) {
         return handlePrismaError(res, error);
     }
@@ -202,6 +238,10 @@ async function getVacancyById(req, res) {
         });
 
         if (!vacancy) {
+            return sendError(res, 404, "NOT_FOUND", "Vacancy not found");
+        }
+
+        if (getRecruitmentPrincipal(req) !== true && vacancy.status !== "Open") {
             return sendError(res, 404, "NOT_FOUND", "Vacancy not found");
         }
 
@@ -228,99 +268,154 @@ async function updateVacancy(req, res) {
             data.jobTitle = data.jobTitle.trim();
         }
 
-        const current = await prisma.jobVacancy.findUnique({
-            where: { vacancyId },
-            select: { vacancyId: true, status: true, publishedAt: true }
-        });
-        if (!current) {
+        const vacancy = await prisma.$transaction(async (transaction) => {
+            const current = await transaction.jobVacancy.findUnique({
+                where: { vacancyId },
+                select: { vacancyId: true, status: true, publishedAt: true }
+            });
+            if (!current) {
+                return { error: "NOT_FOUND" };
+            }
+
+            const referenceError = await validateReferences(data, transaction);
+            if (referenceError) {
+                return { error: "INVALID_REFERENCE", message: referenceError };
+            }
+
+            if (data.status) {
+                const transitionError = validateStatusTransition(current.status, data.status);
+                if (transitionError) {
+                    return { error: "INVALID_STATUS_TRANSITION", message: transitionError };
+                }
+            }
+
+            const updateData = { ...data };
+            if (updateData.status === "Open" && !current.publishedAt) {
+                updateData.publishedAt = new Date();
+            }
+            return transaction.jobVacancy.update({
+                where: { vacancyId },
+                data: updateData
+            });
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+        if (vacancy.error === "NOT_FOUND") {
             return sendError(res, 404, "NOT_FOUND", "Vacancy not found");
         }
+        if (vacancy.error === "INVALID_REFERENCE") {
+            return sendError(res, 400, "INVALID_REFERENCE", vacancy.message);
+        }
+        if (vacancy.error === "INVALID_STATUS_TRANSITION") {
+            return sendError(res, 409, "INVALID_STATUS_TRANSITION", vacancy.message);
+        }
 
-        if (data.status) {
-            const transitionError = validateStatusTransition(current.status, data.status);
+        return res.status(200).json({ success: true, data: vacancy });
+    } catch (error) {
+        return handlePrismaError(res, error);
+    }
+}
+
+async function changeVacancyStatus(req, res, nextStatus) {
+    const vacancyId = parseVacancyId(req.params.vacancyId);
+    if (!vacancyId) {
+        return sendBadRequest(res, "vacancyId must be a positive 32-bit integer");
+    }
+
+    try {
+        const result = await prisma.$transaction(async (transaction) => {
+            const current = await transaction.jobVacancy.findUnique({
+                where: { vacancyId },
+                select: { vacancyId: true, status: true, publishedAt: true }
+            });
+            if (!current) {
+                return { error: "NOT_FOUND" };
+            }
+
+            const transitionError = validateStatusTransition(current.status, nextStatus);
             if (transitionError) {
-                return sendError(res, 409, "INVALID_STATUS_TRANSITION", transitionError);
+                return { error: "INVALID_STATUS_TRANSITION", message: transitionError };
             }
+
+            const data = { status: nextStatus };
+            if (nextStatus === "Open") {
+                data.publishedAt = current.publishedAt || new Date();
+            }
+            return transaction.jobVacancy.update({
+                where: { vacancyId },
+                data
+            });
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+        if (result.error === "NOT_FOUND") {
+            return sendError(res, 404, "NOT_FOUND", "Vacancy not found");
+        }
+        if (result.error === "INVALID_STATUS_TRANSITION") {
+            return sendError(res, 409, "INVALID_STATUS_TRANSITION", result.message);
         }
 
-        const referenceError = await validateReferences(data);
-        if (referenceError) {
-            return sendError(res, 400, "INVALID_REFERENCE", referenceError);
-        }
-
-        if (data.status === "Open" && !current.publishedAt) {
-            data.publishedAt = new Date();
-        }
-
-        const vacancy = await prisma.jobVacancy.update({
-            where: { vacancyId },
-            data
-        });
-        return res.status(200).json({ success: true, data: vacancy });
+        return res.status(200).json({ success: true, data: result });
     } catch (error) {
         return handlePrismaError(res, error);
     }
 }
 
-async function publishVacancy(req, res) {
+function publishVacancy(req, res) {
+    return changeVacancyStatus(req, res, "Open");
+}
+
+function closeVacancy(req, res) {
+    return changeVacancyStatus(req, res, "Closed");
+}
+
+async function deleteVacancy(req, res) {
     const vacancyId = parseVacancyId(req.params.vacancyId);
     if (!vacancyId) {
         return sendBadRequest(res, "vacancyId must be a positive 32-bit integer");
     }
 
     try {
-        const current = await prisma.jobVacancy.findUnique({
-            where: { vacancyId },
-            select: { vacancyId: true, status: true, publishedAt: true }
-        });
-        if (!current) {
-            return sendError(res, 404, "NOT_FOUND", "Vacancy not found");
-        }
-
-        const transitionError = validateStatusTransition(current.status, "Open");
-        if (transitionError) {
-            return sendError(res, 409, "INVALID_STATUS_TRANSITION", transitionError);
-        }
-
-        const vacancy = await prisma.jobVacancy.update({
-            where: { vacancyId },
-            data: {
-                status: "Open",
-                publishedAt: current.publishedAt || new Date()
+        const result = await prisma.$transaction(async (transaction) => {
+            const vacancy = await transaction.jobVacancy.findUnique({
+                where: { vacancyId },
+                select: { vacancyId: true }
+            });
+            if (!vacancy) {
+                return { error: "NOT_FOUND" };
             }
-        });
-        return res.status(200).json({ success: true, data: vacancy });
-    } catch (error) {
-        return handlePrismaError(res, error);
-    }
-}
 
-async function closeVacancy(req, res) {
-    const vacancyId = parseVacancyId(req.params.vacancyId);
-    if (!vacancyId) {
-        return sendBadRequest(res, "vacancyId must be a positive 32-bit integer");
-    }
+            const applications = await transaction.jobApplication.count({
+                where: { vacancyId }
+            });
+            if (applications > 0) {
+                return { error: "HAS_APPLICATIONS" };
+            }
 
-    try {
-        const current = await prisma.jobVacancy.findUnique({
-            where: { vacancyId },
-            select: { vacancyId: true, status: true }
-        });
-        if (!current) {
+            await transaction.jobVacancy.delete({ where: { vacancyId } });
+            return { deleted: true };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+        if (result.error === "NOT_FOUND") {
             return sendError(res, 404, "NOT_FOUND", "Vacancy not found");
         }
-
-        const transitionError = validateStatusTransition(current.status, "Closed");
-        if (transitionError) {
-            return sendError(res, 409, "INVALID_STATUS_TRANSITION", transitionError);
+        if (result.error === "HAS_APPLICATIONS") {
+            return sendError(
+                res,
+                409,
+                "VACANCY_HAS_APPLICATIONS",
+                "Vacancies with applications cannot be deleted; close the vacancy instead"
+            );
         }
 
-        const vacancy = await prisma.jobVacancy.update({
-            where: { vacancyId },
-            data: { status: "Closed" }
-        });
-        return res.status(200).json({ success: true, data: vacancy });
+        return res.status(204).end();
     } catch (error) {
+        if (error.code === "P2003") {
+            return sendError(
+                res,
+                409,
+                "VACANCY_HAS_APPLICATIONS",
+                "Vacancies with applications cannot be deleted; close the vacancy instead"
+            );
+        }
         return handlePrismaError(res, error);
     }
 }
@@ -331,5 +426,6 @@ module.exports = {
     getVacancyById,
     updateVacancy,
     publishVacancy,
-    closeVacancy
+    closeVacancy,
+    deleteVacancy
 };
