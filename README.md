@@ -1,7 +1,11 @@
 # HRMS-backend
-Backend API for an AI-powered Human Resource Management System, built with Node.js using an MVC architecture, secure authentication, and REST APIs.
+Backend API for an AI-powered Human Resource Management System, built with Node.js, Express, and Prisma.
 
-## PostgreSQL and Prisma
+## Backend structure
+
+HTTP routes are in `backend/src/routes`, request handling is in `backend/src/controllers`, authentication and authorization checks are in `backend/src/middleware`, shared setup is in `backend/src/config`, and reusable authentication helpers are in `backend/src/utils`.
+
+## Local setup
 
 Set `DATABASE_URL` in `backend/.env` to your PostgreSQL connection string. A template is available in `backend/.env.example`:
 
@@ -9,22 +13,47 @@ Set `DATABASE_URL` in `backend/.env` to your PostgreSQL connection string. A tem
 DATABASE_URL="postgresql://postgres:your_password@localhost:5432/hrms_db?schema=public"
 ```
 
-Set `CORS_ORIGIN` in `backend/.env` to the exact origin of the trusted browser client (for example, `http://localhost:3000`) so cross-origin requests can include the session cookie.
-Set `JWT_SECRET` to a private random value of at least 32 bytes. Keep it secret and do not commit the real value.
+Use Node.js 22 and PostgreSQL. Copy `backend/.env.example` to `backend/.env` and configure the values for your environment. Set `CORS_ORIGIN` to the exact trusted browser-client origin (for example, `http://localhost:3000`) so cross-origin requests can include the session cookie. Set `JWT_SECRET` to a private random value of at least 32 bytes. Configure the SMTP and Twilio values for MFA delivery and `PASSWORD_RESET_URL` for the browser password-reset page. Keep real credentials private, never commit `.env`, and do not use example credentials in production.
 
-Create the `hrms_db` database, then run these commands from `backend`:
+Create the `hrms_db` database. From `backend`, install dependencies, generate the Prisma client, apply the checked-in migrations, seed the built-in roles, and start the API:
 
 ```sh
+npm ci
 npm run db:generate
-npm run db:migrate -- --name init
+npm run db:deploy
 npm run db:seed
+npm run dev
 ```
 
-The Prisma schema is in `backend/prisma/schema.prisma`; the shared Prisma client is exported from `backend/src/config/prisma.js`. Start the API with `npm run dev` or `npm start`.
+The shared Prisma client is exported from `backend/src/config/prisma.js`.
+
+## Database schema, migrations, and seed
+
+The PostgreSQL schema is defined in `backend/prisma/schema.prisma`. It includes full models and relations for departments, positions, employees, users, roles, sessions, OTP challenges, password resets, security and profile audits, employment records, emergency contacts, and employee documents, as well as vacancy, recruitment, screening, policy, and chat models. These tables are not merely minimal placeholders. Some fields remain nullable for compatibility with existing records: for example, employee name, email, and linked user ID, and user email and password hash. Employee registration validates and supplies the required account and profile fields. Relations and indexes in the schema and migrations enforce data integrity and support lookups.
+
+Checked-in migrations are versioned and additive. `npm run db:deploy` applies all pending migrations to an empty or already-migrated database, and `npm run db:seed` inserts or updates the built-in HR roles and is safe to run more than once.
+
+Prisma migrations do not provide automatic down migrations. For a development database, `npx prisma migrate reset` destructively recreates the database from all migrations; run `npm run db:seed` afterwards. For production rollback, create and review a new forward migration that reverses the intended change. Never edit a migration that has already been applied.
+
+To add a migration during development, update the Prisma schema and run `npm run db:migrate -- --name <description>`. Review and commit both the schema and generated migration.
+
+## Validation and CI
+
+From `backend`, run:
+
+```sh
+npm run db:validate
+npm run lint
+npm test
+```
+
+The tests cover API behavior, token edge cases, configuration validation, malformed requests, and unknown routes. A database integration test also checks foreign-key enforcement when `TEST_DATABASE_URL` points to a migrated PostgreSQL database.
+
+GitHub Actions runs on pull requests and pushes to `main` and `dev`. The `backend / checks` workflow validates the Prisma schema, generates the client, applies migrations and verifies the disposable-database reset, seeds roles twice, runs lint and tests, and audits npm dependencies for critical advisories. It uses a fresh PostgreSQL service. Configure branch protection to require the **backend / checks** status check before merging.
 
 ### Employee registration
 
-Apply the committed registration migration from `backend` with `npm run db:deploy`, then start the API. Register an employee and linked account with:
+Register an employee and linked account with:
 
 ```http
 POST /api/employees/register
@@ -44,7 +73,7 @@ Content-Type: application/json
 
 ### Login and profile retrieval
 
-Apply the secure session, OTP challenge, and authentication protection migrations from `backend` with `npm run db:deploy`. Configure an SMTP sender (`SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM`, plus optional `SMTP_USER`/`SMTP_PASSWORD` and `SMTP_SECURE`) and Twilio SMS credentials (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER`) in `backend/.env`. Employee phone numbers must use E.164 format, such as `+15550100100`.
+Configure an SMTP sender (`SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM`, plus optional `SMTP_USER`/`SMTP_PASSWORD` and `SMTP_SECURE`) and Twilio SMS credentials (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER`) in `backend/.env`. Employee phone numbers must use E.164 format, such as `+15550100100`.
 
 Start authentication with the employee account:
 
@@ -106,7 +135,7 @@ Logout deletes the session record immediately and clears the cookie. This also i
 
 ### Departments, positions, and employment history
 
-Apply the HR management migration with `npm run db:deploy` from `backend`, then regenerate the client with `npm run db:generate`. `System Admin`, `HR Manager`, and `HR Officer` can manage departments and positions; only `System Admin` and `HR Manager` can offboard or reactivate employees. Department names are unique without regard to case. Position names are unique without regard to case within a department.
+`System Admin`, `HR Manager`, and `HR Officer` can manage departments and positions; only `System Admin` and `HR Manager` can offboard or reactivate employees. Department names are unique without regard to case. Position names are unique without regard to case within a department.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
@@ -124,7 +153,7 @@ Employment-history writes accept `startDate` as `YYYY-MM-DD`, `departmentId`, op
 
 ### Changing or resetting a password
 
-Apply the password-security migration from `backend` with `npm run db:deploy`, regenerate Prisma with `npm run db:generate`, and configure `PASSWORD_RESET_URL` to the browser application's reset-password page along with the SMTP settings described above.
+Configure `PASSWORD_RESET_URL` to the browser application's reset-password page along with the SMTP settings described above.
 
 Change a password while authenticated:
 
@@ -197,13 +226,11 @@ Content-Type: application/json
 }
 ```
 
-Only `fullName` and `phone` are editable. `fullName` must be a non-empty string of up to 150 characters; `phone` may be a string of up to 20 characters or `null` to clear it. Unknown or protected fields (including email, user ID, and password) are rejected with `400`. Updates are restricted to the user in the active session cookie; successful changes and their before/after values are recorded transactionally in `employee_profile_audits`. Requests that make no actual changes return `200` without adding an audit record. Apply the profile audit migration with `npm run db:deploy` from `backend`.
-
-The schema includes the supplied recruitment, screening, policy, and chat tables. `departments`, `job_positions`, `employees`, `users`, and `roles` were initially minimal referenced models. Employee name, email, phone, and linked account fields were added for registration; name/email and user credentials remain nullable in the schema to preserve any pre-existing minimal rows, while the registration API requires and supplies them.
+Only `fullName` and `phone` are editable. `fullName` must be a non-empty string of up to 150 characters; `phone` may be a string of up to 20 characters or `null` to clear it. Unknown or protected fields (including email, user ID, and password) are rejected with `400`. Updates are restricted to the user in the active session cookie; successful changes and their before/after values are recorded transactionally in `employee_profile_audits`. Requests that make no actual changes return `200` without adding an audit record.
 
 ### Employee directory and administrator updates
 
-Apply the role-assignment migration from `backend` with `npm run db:deploy`, then seed the built-in roles with `npm run db:seed`. Only users assigned the `System Admin` role may list or update other employee records. Assign that role deliberately to a trusted account by inserting its user ID and the seeded role ID into `user_roles`; for example, in PostgreSQL:
+Only users assigned the `System Admin` role may list or update other employee records. Assign that role deliberately to a trusted account by inserting its user ID and the seeded role ID into `user_roles`; for example, in PostgreSQL:
 
 ```sql
 INSERT INTO "user_roles" ("user_id", "role_id")
