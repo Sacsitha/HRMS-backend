@@ -19,6 +19,23 @@ const state = {
     queries: []
 };
 
+const recordsFor = (model) => state[{
+    employee: "employees",
+    jobVacancy: "vacancies",
+    jobApplication: "applications",
+    leaveRequest: "leaveRequests"
+}[model]];
+const groupByStatus = (model) => {
+    const counts = new Map();
+    for (const record of recordsFor(model)) {
+        counts.set(record.status, (counts.get(record.status) || 0) + 1);
+    }
+    return [...counts].map(([status, count]) => ({
+        status,
+        _count: { _all: count }
+    }));
+};
+
 const prismaMock = {
     session: {
         async findUnique({ where }) {
@@ -39,28 +56,49 @@ const prismaMock = {
     employee: {
         async findMany(query) {
             state.queries.push({ model: "employee", query });
-            return state.employees;
+            return state.employees.slice(query.skip, query.skip + query.take);
+        },
+        async count() {
+            return state.employees.length;
         }
     },
 
     jobVacancy: {
         async findMany(query) {
             state.queries.push({ model: "jobVacancy", query });
-            return state.vacancies;
+            return state.vacancies.slice(query.skip, query.skip + query.take);
+        },
+        async count() {
+            return state.vacancies.length;
+        },
+        async groupBy() {
+            return groupByStatus("jobVacancy");
         }
     },
 
     jobApplication: {
         async findMany(query) {
             state.queries.push({ model: "jobApplication", query });
-            return state.applications;
+            return state.applications.slice(query.skip, query.skip + query.take);
+        },
+        async count() {
+            return state.applications.length;
+        },
+        async groupBy() {
+            return groupByStatus("jobApplication");
         }
     },
 
     leaveRequest: {
         async findMany(query) {
             state.queries.push({ model: "leaveRequest", query });
-            return state.leaveRequests;
+            return state.leaveRequests.slice(query.skip, query.skip + query.take);
+        },
+        async count() {
+            return state.leaveRequests.length;
+        },
+        async groupBy() {
+            return groupByStatus("leaveRequest");
         }
     }
 };

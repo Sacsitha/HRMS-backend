@@ -13,12 +13,20 @@ const users = new Map();
 
 const queryResults = {
     roles: [{ roleId: 1, roleName: "HR Manager" }],
+    users: [{
+        userId: 10,
+        email: "user@example.test",
+        userRoles: [{
+            role: { roleId: 1, roleName: "HR Manager", description: null }
+        }]
+    }],
     userRoles: [{
         userId: 10,
         roleId: 1,
         role: { roleId: 1, roleName: "HR Manager" }
     }]
 };
+let userListQuery;
 
 let duplicateRoleAssignment = false;
 let successfulRoleUpdate = false;
@@ -26,8 +34,8 @@ let successfulRoleUpdate = false;
 const transactionMock = {
     user: {
         async findUnique({ where }) {
-            return where.userId === 10
-                ? { userId: 10 }
+            return where.userId === 10 || where.userId === 7
+                ? { userId: where.userId }
                 : null;
         }
     },
@@ -39,6 +47,10 @@ const transactionMock = {
 
         if (where.roleId === 2) {
             return { roleId: 2, roleName: "Employee" };
+        }
+
+        if (where.roleId === 3) {
+            return { roleId: 3, roleName: "System Admin" };
         }
 
         return null;
@@ -71,8 +83,11 @@ const transactionMock = {
             ...data,
             role: { roleId: 2, roleName: "Employee" }
         };
+    },
+    async count() {
+        return 2;
     }
-},
+    },
 
     roleChangeAudit: {
         async create({ data }) {
@@ -82,6 +97,20 @@ const transactionMock = {
 };
 
 const prismaMock = {
+    user: {
+        async findUnique({ where }) {
+            return where.userId === 7 || where.userId === 10
+                ? { userId: where.userId }
+                : null;
+        },
+        async findMany(query) {
+            userListQuery = query;
+            return queryResults.users;
+        },
+        async count() {
+            return queryResults.users.length;
+        }
+    },
     role: {
         async findMany() {
             return queryResults.roles;
@@ -93,8 +122,10 @@ const prismaMock = {
         }
     },
     userRole: {
-        async findMany() {
-            return queryResults.userRoles;
+        async findMany({ where }) {
+            return queryResults.userRoles.filter(
+                (assignment) => assignment.userId === where.userId
+            );
         },
         async findFirst({ where }) {
             return where.role.roleName.in.includes(users.getRoleName(where.userId))
@@ -239,29 +270,118 @@ for (const path of ["/api/v1/roles", "/api/v1/users/10/roles"]) {
         assert.ok((await response.json()).error);
     });
 }
+test("rejects unauthenticated access to the administrative user-role listing", async () => {
+    const response = await fetch(`${baseUrl}/api/v1/users/roles`);
+    assert.equal(response.status, 401);
+});
 
-test("allows an authenticated user to access GET /api/v1/roles", async () => {
+test("requires System Admin to access the role catalog", async () => {
     const token = createToken(7, "Employee");
 
     const response = await fetch(`${baseUrl}/api/v1/roles`, {
         headers: { authorization: `Bearer ${token}` }
     });
 
-    assert.notEqual(response.status, 401);
-    assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).data, queryResults.roles);
+    assert.equal(response.status, 403);
 });
 
-test("allows an authenticated user to access GET /api/v1/users/10/roles", async () => {
-    const token = createToken(7, "Employee");
+test("allows a user to retrieve their own roles", async () => {
+    const token = createToken(10, "Employee");
 
     const response = await fetch(`${baseUrl}/api/v1/users/10/roles`, {
         headers: { authorization: `Bearer ${token}` }
     });
 
-    assert.notEqual(response.status, 401);
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).data, queryResults.userRoles);
+});
+
+test("blocks a user from retrieving another user's roles", async () => {
+    const token = createToken(7, "Employee");
+    const response = await fetch(`${baseUrl}/api/v1/users/10/roles`, {
+        headers: { authorization: `Bearer ${token}` }
+    });
+
+    assert.equal(response.status, 403);
+});
+
+test("allows a System Admin to retrieve another user's roles", async () => {
+    const token = createToken(7, "System Admin");
+    const response = await fetch(`${baseUrl}/api/v1/users/10/roles`, {
+        headers: { authorization: `Bearer ${token}` }
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, queryResults.userRoles);
+});
+
+test("allows System Admin to access the role catalog", async () => {
+    const token = createToken(7, "System Admin");
+    const response = await fetch(`${baseUrl}/api/v1/roles`, {
+        headers: { authorization: `Bearer ${token}` }
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, queryResults.roles);
+});
+
+test("allows only System Admins to list users and their roles", async () => {
+    const employeeToken = createToken(7, "Employee");
+    const denied = await fetch(`${baseUrl}/api/v1/users/roles`, {
+        headers: { authorization: `Bearer ${employeeToken}` }
+    });
+    assert.equal(denied.status, 403);
+
+    const adminToken = createToken(7, "System Admin");
+    const response = await fetch(`${baseUrl}/api/v1/users/roles?page=2&pageSize=10`, {
+        headers: { authorization: `Bearer ${adminToken}` }
+    });
+    const result = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(result.data.total, 1);
+    assert.equal(result.data.users[0].userId, 10);
+    assert.equal(result.data.users[0].email, "user@example.test");
+    assert.deepEqual(result.data.users[0].roles, [{
+        roleId: 1,
+        roleName: "HR Manager",
+        description: null
+    }]);
+    assert.equal("passwordHash" in result.data.users[0], false);
+    assert.equal(userListQuery.skip, 10);
+    assert.equal(userListQuery.take, 10);
+});
+
+test("blocks System Admin from granting themselves System Admin", async () => {
+    const token = createToken(7, "System Admin");
+    const response = await fetch(`${baseUrl}/api/v1/users/7/roles`, {
+        method: "POST",
+        headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json"
+        },
+        body: JSON.stringify({ roleId: 3 })
+    });
+    const result = await response.json();
+
+    assert.equal(response.status, 403);
+    assert.equal(result.error.code, "SELF_PRIVILEGE_ESCALATION");
+});
+
+test("blocks System Admin from replacing their own role with System Admin", async () => {
+    const token = createToken(7, "System Admin");
+    const response = await fetch(`${baseUrl}/api/v1/users/7/roles/1`, {
+        method: "PUT",
+        headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json"
+        },
+        body: JSON.stringify({ newRoleId: 3 })
+    });
+    const result = await response.json();
+
+    assert.equal(response.status, 403);
+    assert.equal(result.error.code, "SELF_PRIVILEGE_ESCALATION");
 });
 
 for (const [method, path, body, invalidPath] of roleChangeRoutes) {

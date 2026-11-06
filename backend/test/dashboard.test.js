@@ -24,12 +24,12 @@ const state = {
 
 const prismaMock = {
     employee: {
-        async count() {
+        async count(query) {
             state.queries.push({ model: "employee", method: "count" });
             if (state.failure && state.failureModel === "employee") {
                 throw state.failure;
             }
-            return state.employeeCount;
+            return query ? state.employees.length : state.employeeCount;
         },
         async findMany(query) {
             state.queries.push({ model: "employee", method: "findMany", query });
@@ -226,17 +226,17 @@ test("returns real-schema headcount, grouped recruitment, and unavailable metric
         {
             model: "jobVacancy",
             method: "groupBy",
-            query: { by: ["status"], _count: { _all: true } }
+            query: { by: ["status"], where: {}, _count: { _all: true } }
         },
         {
             model: "jobApplication",
             method: "groupBy",
-            query: { by: ["status"], _count: { _all: true } }
+            query: { by: ["status"], where: {}, _count: { _all: true } }
         },
         {
             model: "leaveRequest",
             method: "groupBy",
-            query: { by: ["status"], _count: { _all: true } }
+            query: { by: ["status"], where: {}, _count: { _all: true } }
         }
     ]);
 });
@@ -338,7 +338,12 @@ test("protects the reporting endpoint with the same database role authorization"
     assert.equal(response.status, 200);
     assert.deepEqual(result.data, {
         total: 2,
-        employees: [{ employeeId: 3 }, { employeeId: 5 }]
+        employees: [{ employeeId: 3 }, { employeeId: 5 }],
+        pagination: {
+            page: 1,
+            pageSize: 50,
+            totalPages: 1
+        }
     });
 });
 

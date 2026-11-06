@@ -14,7 +14,8 @@ const state = {
     vacancyGroups: [],
     applicationGroups: [],
     sessions: new Map(),
-    roles: new Map()
+    roles: new Map(),
+    queries: []
 };
 
 const prismaMock = {
@@ -32,22 +33,26 @@ const prismaMock = {
         }
     },
     employee: {
-        async count() {
+        async count(query) {
+            state.queries.push({ model: "employee", query });
             return state.employeeCount;
         }
     },
     leaveRequest: {
-        async groupBy() {
+        async groupBy(query) {
+            state.queries.push({ model: "leaveRequest", query });
             return state.leaveGroups;
         }
     },
     jobVacancy: {
-        async groupBy() {
+        async groupBy(query) {
+            state.queries.push({ model: "jobVacancy", query });
             return state.vacancyGroups;
         }
     },
     jobApplication: {
-        async groupBy() {
+        async groupBy(query) {
+            state.queries.push({ model: "jobApplication", query });
             return state.applicationGroups;
         }
     }
@@ -94,6 +99,7 @@ beforeEach(() => {
     state.applicationGroups = [];
     state.sessions = new Map();
     state.roles = new Map();
+    state.queries = [];
 });
 
 const createToken = (userId) => {
@@ -113,10 +119,10 @@ const createToken = (userId) => {
     );
 };
 
-const requestDashboard = async () => {
+const requestDashboard = async (query = "") => {
     const token = createToken(201);
 
-    return fetch(`${baseUrl}/api/v1/dashboard/summary`, {
+    return fetch(`${baseUrl}/api/v1/dashboard/summary${query}`, {
         headers: {
             authorization: `Bearer ${token}`
         }
@@ -165,6 +171,47 @@ test("calculates dashboard statistics correctly using sample data", async () => 
     assert.equal(result.data.recruitment.applicants.byStatus.Submitted, 9);
     assert.equal(result.data.recruitment.applicants.byStatus.Screening, 3);
     assert.equal(result.data.recruitment.applicants.byStatus.Rejected, 2);
+});
+
+test("applies supported date and department filters to dashboard aggregates", async () => {
+    const response = await requestDashboard(
+        "?from=2026-01-01&to=2026-01-31&departmentId=2"
+    );
+
+    assert.equal(response.status, 200);
+    const queriesByModel = Object.fromEntries(
+        state.queries.map(({ model, query }) => [model, query])
+    );
+    assert.deepEqual(queriesByModel.jobVacancy.where, {
+        departmentId: 2,
+        publishedAt: {
+            gte: new Date("2026-01-01T00:00:00.000Z"),
+            lte: new Date("2026-01-31T23:59:59.999Z")
+        }
+    });
+    assert.deepEqual(queriesByModel.jobApplication.where, {
+        vacancy: { is: { departmentId: 2 } },
+        applicationDate: {
+            gte: new Date("2026-01-01T00:00:00.000Z"),
+            lte: new Date("2026-01-31T23:59:59.999Z")
+        }
+    });
+    assert.deepEqual(queriesByModel.leaveRequest.where, {
+        startDate: { lte: new Date("2026-01-31T23:59:59.999Z") },
+        endDate: { gte: new Date("2026-01-01T00:00:00.000Z") }
+    });
+    assert.ok(state.queries.some(
+        ({ model, query }) => model === "employee" && query === undefined
+    ));
+});
+
+test("rejects unsupported dashboard filters before querying Prisma", async () => {
+    const response = await requestDashboard("?status=Open");
+    const result = await response.json();
+
+    assert.equal(response.status, 400);
+    assert.equal(result.error.code, "INVALID_FILTERS");
+    assert.deepEqual(state.queries, []);
 });
 
 test("calculates zero statistics when sample data is empty", async () => {

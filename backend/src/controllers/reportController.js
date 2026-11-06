@@ -1,4 +1,8 @@
 const prisma = require("../config/prisma");
+const { endOfDay, parseDateRange } = require("../utils/dateFilters");
+
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 100;
 
 const reportStatuses = {
     vacancies: ["Draft", "Open", "Closed"],
@@ -13,23 +17,6 @@ const reportStatuses = {
     leaveRequests: ["PENDING", "APPROVED", "REJECTED"]
 };
 
-const endOfDay = (date) => {
-    const end = new Date(date);
-    end.setUTCHours(23, 59, 59, 999);
-    return end;
-};
-
-const parseDate = (value) => {
-    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-        return null;
-    }
-
-    const date = new Date(`${value}T00:00:00.000Z`);
-    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
-        ? date
-        : null;
-};
-
 const parseFilters = (query, allowedFilters, statuses) => {
     const filters = {};
     const unknownFilter = Object.keys(query).find(
@@ -39,18 +26,11 @@ const parseFilters = (query, allowedFilters, statuses) => {
         return { error: `Unsupported filter: ${unknownFilter}` };
     }
 
-    for (const key of ["from", "to"]) {
-        if (query[key] !== undefined) {
-            filters[key] = parseDate(query[key]);
-            if (!filters[key]) {
-                return { error: `${key} must be a valid YYYY-MM-DD date` };
-            }
-        }
+    const parsedRange = parseDateRange(query);
+    if (parsedRange.error) {
+        return parsedRange;
     }
-
-    if (filters.from && filters.to && filters.from > filters.to) {
-        return { error: "from must be on or before to" };
-    }
+    Object.assign(filters, parsedRange.range);
 
     if (query.status !== undefined) {
         if (typeof query.status !== "string" || !statuses.includes(query.status)) {
@@ -70,7 +50,33 @@ const parseFilters = (query, allowedFilters, statuses) => {
         filters.departmentId = Number(query.departmentId);
     }
 
-    return { filters };
+    const page = query.page === undefined ? 1 : Number(query.page);
+    const pageSize = query.pageSize === undefined
+        ? DEFAULT_PAGE_SIZE
+        : Number(query.pageSize);
+    if (
+        (query.page !== undefined
+            && (typeof query.page !== "string" || !/^[1-9]\d*$/.test(query.page)))
+        || (query.pageSize !== undefined
+            && (typeof query.pageSize !== "string" || !/^[1-9]\d*$/.test(query.pageSize)))
+        || !Number.isSafeInteger(page)
+        || !Number.isSafeInteger(pageSize)
+        || pageSize > MAX_PAGE_SIZE
+        || !Number.isSafeInteger((page - 1) * pageSize)
+    ) {
+        return {
+            error: `page must be a positive integer and pageSize must be between 1 and ${MAX_PAGE_SIZE}`
+        };
+    }
+
+    return {
+        filters,
+        pagination: {
+            page,
+            pageSize,
+            skip: (page - 1) * pageSize
+        }
+    };
 };
 
 const makeReportHandler = ({
@@ -97,27 +103,43 @@ const makeReportHandler = ({
     }
 
     try {
-        const records = await prisma[model].findMany({
-            where: buildWhere(parsed.filters),
-            select,
-            orderBy
-        });
+        const where = buildWhere(parsed.filters);
+        const [records, total, statusGroups] = await Promise.all([
+            prisma[model].findMany({
+                where,
+                select,
+                orderBy,
+                skip: parsed.pagination.skip,
+                take: parsed.pagination.pageSize
+            }),
+            prisma[model].count({ where }),
+            statusField
+                ? prisma[model].groupBy({
+                    by: [statusField],
+                    where,
+                    _count: { _all: true }
+                })
+                : Promise.resolve([])
+        ]);
         const byStatus = statusField
-            ? Object.fromEntries(statuses.map((status) => [status, 0]))
+            ? Object.fromEntries(statuses.map((status) => [
+                status,
+                statusGroups.find((group) => group[statusField] === status)?._count._all || 0
+            ]))
             : null;
-        if (byStatus) {
-            for (const record of records) {
-                byStatus[record[statusField]] += 1;
-            }
-        }
 
         return res.status(200).json({
             success: true,
             message: `${reportName} report retrieved successfully`,
             data: {
-                total: records.length,
+                total,
                 [responseKey]: records,
-                ...(byStatus && { byStatus })
+                ...(byStatus && { byStatus }),
+                pagination: {
+                    page: parsed.pagination.page,
+                    pageSize: parsed.pagination.pageSize,
+                    totalPages: Math.ceil(total / parsed.pagination.pageSize)
+                }
             }
         });
     } catch (error) {
@@ -133,7 +155,7 @@ const makeReportHandler = ({
 };
 
 const getEmployeeReport = async (req, res) => {
-    const parsed = parseFilters(req.query, [], []);
+    const parsed = parseFilters(req.query, ["page", "pageSize"], []);
     if (parsed.error) {
         return res.status(400).json({
             success: false,
@@ -146,21 +168,33 @@ const getEmployeeReport = async (req, res) => {
     }
 
     try {
-        const employees = await prisma.employee.findMany({
-            select: {
-                employeeId: true
-            },
-            orderBy: {
-                employeeId: "asc"
-            }
-        });
+        const where = {};
+        const [employees, total] = await Promise.all([
+            prisma.employee.findMany({
+                where,
+                select: {
+                    employeeId: true
+                },
+                orderBy: {
+                    employeeId: "asc"
+                },
+                skip: parsed.pagination.skip,
+                take: parsed.pagination.pageSize
+            }),
+            prisma.employee.count({ where })
+        ]);
 
         return res.status(200).json({
             success: true,
             message: "Employee report retrieved successfully",
             data: {
-                total: employees.length,
-                employees
+                total,
+                employees,
+                pagination: {
+                    page: parsed.pagination.page,
+                    pageSize: parsed.pagination.pageSize,
+                    totalPages: Math.ceil(total / parsed.pagination.pageSize)
+                }
             }
         });
     } catch (error) {
@@ -188,7 +222,7 @@ const getVacancyReport = makeReportHandler({
         publishedAt: true
     },
     orderBy: { vacancyId: "asc" },
-    allowedFilters: ["from", "to", "status", "departmentId"],
+    allowedFilters: ["from", "to", "status", "departmentId", "page", "pageSize"],
     statuses: reportStatuses.vacancies,
     statusField: "status",
     buildWhere: ({ from, to, status, departmentId }) => ({
@@ -215,7 +249,7 @@ const getApplicationReport = makeReportHandler({
         status: true
     },
     orderBy: { applicationId: "asc" },
-    allowedFilters: ["from", "to", "status", "departmentId"],
+    allowedFilters: ["from", "to", "status", "departmentId", "page", "pageSize"],
     statuses: reportStatuses.applications,
     statusField: "status",
     buildWhere: ({ from, to, status, departmentId }) => ({
@@ -248,7 +282,7 @@ const getLeaveRequestReport = makeReportHandler({
         createdAt: true
     },
     orderBy: { id: "asc" },
-    allowedFilters: ["from", "to", "status"],
+    allowedFilters: ["from", "to", "status", "page", "pageSize"],
     statuses: reportStatuses.leaveRequests,
     statusField: "status",
     buildWhere: ({ from, to, status }) => ({

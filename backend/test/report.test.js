@@ -24,12 +24,39 @@ const createFindMany = (model) => async (query) => {
     }
     return state.records.get(model) || [];
 };
+const getRecords = (model) => state.records.get(model) || [];
+const createCount = (model) => async () => getRecords(model).length;
+const createGroupBy = (model) => async () => {
+    const counts = new Map();
+    for (const record of getRecords(model)) {
+        counts.set(record.status, (counts.get(record.status) || 0) + 1);
+    }
+    return [...counts].map(([status, count]) => ({
+        status,
+        _count: { _all: count }
+    }));
+};
 
 const prismaMock = {
-    employee: { findMany: createFindMany("employee") },
-    jobVacancy: { findMany: createFindMany("jobVacancy") },
-    jobApplication: { findMany: createFindMany("jobApplication") },
-    leaveRequest: { findMany: createFindMany("leaveRequest") },
+    employee: {
+        findMany: createFindMany("employee"),
+        count: createCount("employee")
+    },
+    jobVacancy: {
+        findMany: createFindMany("jobVacancy"),
+        count: createCount("jobVacancy"),
+        groupBy: createGroupBy("jobVacancy")
+    },
+    jobApplication: {
+        findMany: createFindMany("jobApplication"),
+        count: createCount("jobApplication"),
+        groupBy: createGroupBy("jobApplication")
+    },
+    leaveRequest: {
+        findMany: createFindMany("leaveRequest"),
+        count: createCount("leaveRequest"),
+        groupBy: createGroupBy("leaveRequest")
+    },
     session: {
         async findUnique({ where }) {
             return state.sessions.get(where.sessionHash) || null;
@@ -124,13 +151,21 @@ test("keeps the employee report output and query unchanged", async () => {
     assert.equal(response.status, 200);
     assert.deepEqual(result.data, {
         total: 2,
-        employees: [{ employeeId: 2 }, { employeeId: 5 }]
+        employees: [{ employeeId: 2 }, { employeeId: 5 }],
+        pagination: {
+            page: 1,
+            pageSize: 50,
+            totalPages: 1
+        }
     });
     assert.deepEqual(state.queries[0], {
         model: "employee",
         query: {
+            where: {},
             select: { employeeId: true },
-            orderBy: { employeeId: "asc" }
+            orderBy: { employeeId: "asc" },
+            skip: 0,
+            take: 50
         }
     });
 });

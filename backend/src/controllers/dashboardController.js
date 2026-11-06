@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { endOfDay, parseDateRange } = require("../utils/dateFilters");
 
 const unavailableMetric = (reason) => ({
     available: false,
@@ -9,25 +10,101 @@ const unavailableMetric = (reason) => ({
 const countGroupedRows = (groups) =>
     groups.reduce((total, group) => total + group._count._all, 0);
 
+const parseDashboardFilters = (query) => {
+    const unknownFilter = Object.keys(query).find(
+        (key) => !["from", "to", "departmentId"].includes(key)
+    );
+    if (unknownFilter) {
+        return { error: `Unsupported filter: ${unknownFilter}` };
+    }
+
+    const parsedRange = parseDateRange(query);
+    if (parsedRange.error) {
+        return parsedRange;
+    }
+
+    let departmentId;
+    if (query.departmentId !== undefined) {
+        if (
+            typeof query.departmentId !== "string"
+            || !/^[1-9]\d*$/.test(query.departmentId)
+            || !Number.isSafeInteger(Number(query.departmentId))
+        ) {
+            return { error: "departmentId must be a positive integer" };
+        }
+        departmentId = Number(query.departmentId);
+    }
+
+    return {
+        filters: {
+            ...parsedRange.range,
+            ...(departmentId !== undefined && { departmentId })
+        }
+    };
+};
+
 const getDashboardSummary = async (req, res) => {
+    const parsed = parseDashboardFilters(req.query);
+    if (parsed.error) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid dashboard filters",
+            error: {
+                code: "INVALID_FILTERS",
+                details: parsed.error
+            }
+        });
+    }
+
+    const { from, to, departmentId } = parsed.filters;
+    const leaveWhere = {
+        ...((from || to) && {
+            ...(to && { startDate: { lte: endOfDay(to) } }),
+            ...(from && { endDate: { gte: from } })
+        })
+    };
+    const vacancyWhere = {
+        ...(departmentId !== undefined && { departmentId }),
+        ...((from || to) && {
+            publishedAt: {
+                ...(from && { gte: from }),
+                ...(to && { lte: endOfDay(to) })
+            }
+        })
+    };
+    const applicationWhere = {
+        ...(departmentId !== undefined && {
+            vacancy: { is: { departmentId } }
+        }),
+        ...((from || to) && {
+            applicationDate: {
+                ...(from && { gte: from }),
+                ...(to && { lte: endOfDay(to) })
+            }
+        })
+    };
+
     try {
         const [totalEmployees, vacancyGroups, applicationGroups, leaveGroups] =
             await Promise.all([
                 prisma.employee.count(),
                 prisma.jobVacancy.groupBy({
                     by: ["status"],
+                    where: vacancyWhere,
                     _count: {
                         _all: true
                     }
                 }),
                 prisma.jobApplication.groupBy({
                     by: ["status"],
+                    where: applicationWhere,
                     _count: {
                         _all: true
                     }
                 }),
                 prisma.leaveRequest.groupBy({
                     by: ["status"],
+                    where: leaveWhere,
                     _count: {
                         _all: true
                     }
@@ -48,6 +125,15 @@ const getDashboardSummary = async (req, res) => {
             success: true,
             message: "Dashboard summary retrieved successfully",
             data: {
+                filters: {
+                    ...(from && { from: from.toISOString().slice(0, 10) }),
+                    ...(to && { to: to.toISOString().slice(0, 10) }),
+                    ...(departmentId !== undefined && { departmentId }),
+                    limitations: [
+                        "Employee headcount is unfiltered because Employee has no hire date or department relation.",
+                        "Leave statistics are not department-filtered because LeaveRequest has no Employee relation."
+                    ]
+                },
                 headcount: {
                     totalEmployees,
                     activeEmployees: unavailableMetric(

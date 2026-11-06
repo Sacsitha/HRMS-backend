@@ -13,6 +13,36 @@ const parsePositiveInteger = (value) => {
     return Number.isSafeInteger(parsedValue) ? parsedValue : null;
 };
 
+const parseUserListPagination = (query) => {
+    const unknownFilter = Object.keys(query).find(
+        (key) => !["page", "pageSize"].includes(key)
+    );
+    if (unknownFilter) {
+        return { error: `Unsupported filter: ${unknownFilter}` };
+    }
+
+    const page = query.page === undefined ? 1 : parsePositiveInteger(query.page);
+    const pageSize = query.pageSize === undefined
+        ? 50
+        : parsePositiveInteger(query.pageSize);
+    if (
+        !page
+        || !pageSize
+        || pageSize > 100
+        || !Number.isSafeInteger((page - 1) * pageSize)
+    ) {
+        return { error: "page must be positive and pageSize must be between 1 and 100" };
+    }
+
+    return {
+        pagination: {
+            page,
+            pageSize,
+            skip: (page - 1) * pageSize
+        }
+    };
+};
+
 const getActorUserId = (req) => {
     if (req.auth && req.auth.userId !== undefined) {
         return parsePositiveInteger(req.auth.userId);
@@ -56,6 +86,16 @@ const sendControllerError = (res, error, operation) => {
         });
     }
 
+    if (error.code === "P2034") {
+        return res.status(409).json({
+            success: false,
+            message: "The role assignment changed concurrently; retry the request",
+            error: {
+                code: "ROLE_CHANGE_CONFLICT"
+            }
+        });
+    }
+
     console.error(`${operation} error:`, error);
     return res.status(500).json({
         success: false,
@@ -66,16 +106,35 @@ const sendControllerError = (res, error, operation) => {
     });
 };
 
+const ensureAnotherSystemAdminRemains = async (transaction, roleId) => {
+    const assignedAdmins = await transaction.userRole.count({
+        where: { roleId }
+    });
+
+    if (assignedAdmins <= 1) {
+        throw createRequestError(
+            409,
+            "LAST_SYSTEM_ADMIN",
+            "The last assigned System Admin role cannot be removed"
+        );
+    }
+};
+
 // Get all available roles
 const getAllRoles = async (req, res) => {
     try {
         const roles = await prisma.role.findMany({
+            select: {
+                roleId: true,
+                roleName: true,
+                description: true
+            },
             orderBy: {
                 roleId: "asc"
             }
         });
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             message: "Roles retrieved successfully",
             data: roles
@@ -86,6 +145,73 @@ const getAllRoles = async (req, res) => {
         res.status(500).json({
             success: false,
             message: "Failed to retrieve roles",
+            error: {
+                code: "INTERNAL_SERVER_ERROR"
+            }
+        });
+    }
+};
+
+const getUsersWithRoles = async (req, res) => {
+    const parsed = parseUserListPagination(req.query);
+    if (parsed.error) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid user listing filters",
+            error: {
+                code: "INVALID_FILTERS",
+                details: parsed.error
+            }
+        });
+    }
+
+    try {
+        const [users, total] = await Promise.all([
+            prisma.user.findMany({
+                select: {
+                    userId: true,
+                    email: true,
+                    userRoles: {
+                        select: {
+                            role: {
+                                select: {
+                                    roleId: true,
+                                    roleName: true,
+                                    description: true
+                                }
+                            }
+                        }
+                    }
+                },
+                orderBy: { userId: "asc" },
+                skip: parsed.pagination.skip,
+                take: parsed.pagination.pageSize
+            }),
+            prisma.user.count()
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            message: "Users and roles retrieved successfully",
+            data: {
+                total,
+                users: users.map(({ userId, email, userRoles }) => ({
+                    userId,
+                    email,
+                    roles: userRoles.map(({ role }) => role)
+                })),
+                pagination: {
+                    page: parsed.pagination.page,
+                    pageSize: parsed.pagination.pageSize,
+                    totalPages: Math.ceil(total / parsed.pagination.pageSize)
+                }
+            }
+        });
+    } catch (error) {
+        console.error("Get users with roles error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve users and roles",
             error: {
                 code: "INTERNAL_SERVER_ERROR"
             }
@@ -122,17 +248,27 @@ const assignUserRole = async (req, res) => {
 
         const userRole = await prisma.$transaction(async (transaction) => {
             const user = await transaction.user.findUnique({
-                where: { userId }
+                where: { userId },
+                select: { userId: true }
             });
             if (!user) {
                 throw createRequestError(404, "USER_NOT_FOUND", "User not found");
             }
 
             const role = await transaction.role.findUnique({
-                where: { roleId }
+                where: { roleId },
+                select: { roleId: true, roleName: true }
             });
             if (!role) {
                 throw createRequestError(404, "ROLE_NOT_FOUND", "Role not found");
+            }
+
+            if (userId === actorUserId && role.roleName === "System Admin") {
+                throw createRequestError(
+                    403,
+                    "SELF_PRIVILEGE_ESCALATION",
+                    "Users cannot grant themselves the System Admin role"
+                );
             }
 
             const existingAssignment = await transaction.userRole.findUnique({
@@ -171,7 +307,7 @@ const assignUserRole = async (req, res) => {
             });
 
             return assignment;
-        });
+        }, { isolationLevel: "Serializable" });
 
         return res.status(201).json({
             success: true,
@@ -223,18 +359,33 @@ const updateUserRole = async (req, res) => {
 
         const userRole = await prisma.$transaction(async (transaction) => {
             const user = await transaction.user.findUnique({
-                where: { userId }
+                where: { userId },
+                select: { userId: true }
             });
             if (!user) {
                 throw createRequestError(404, "USER_NOT_FOUND", "User not found");
             }
 
             const [oldRole, newRole] = await Promise.all([
-                transaction.role.findUnique({ where: { roleId: oldRoleId } }),
-                transaction.role.findUnique({ where: { roleId: newRoleId } })
+                transaction.role.findUnique({
+                    where: { roleId: oldRoleId },
+                    select: { roleId: true, roleName: true }
+                }),
+                transaction.role.findUnique({
+                    where: { roleId: newRoleId },
+                    select: { roleId: true, roleName: true }
+                })
             ]);
             if (!oldRole || !newRole) {
                 throw createRequestError(404, "ROLE_NOT_FOUND", "Role not found");
+            }
+
+            if (userId === actorUserId && newRole.roleName === "System Admin") {
+                throw createRequestError(
+                    403,
+                    "SELF_PRIVILEGE_ESCALATION",
+                    "Users cannot grant themselves the System Admin role"
+                );
             }
 
             const existingAssignment = await transaction.userRole.findUnique({
@@ -251,6 +402,10 @@ const updateUserRole = async (req, res) => {
                     "USER_ROLE_NOT_FOUND",
                     "User role not found"
                 );
+            }
+
+            if (oldRole.roleName === "System Admin") {
+                await ensureAnotherSystemAdminRemains(transaction, oldRoleId);
             }
 
             const duplicateAssignment = await transaction.userRole.findUnique({
@@ -298,7 +453,7 @@ const updateUserRole = async (req, res) => {
             });
 
             return assignment;
-        });
+        }, { isolationLevel: "Serializable" });
 
         return res.status(200).json({
             success: true,
@@ -314,18 +469,75 @@ const updateUserRole = async (req, res) => {
 const getUserRoles = async (req, res) => {
     try {
         const userId = parsePositiveInteger(req.params.userId);
+        const actorUserId = getActorUserId(req);
 
         if (!userId) {
             return res.status(400).json({
                 success: false,
-                message: "Valid userId is required"
+                message: "Valid userId is required",
+                error: {
+                    code: "INVALID_INPUT"
+                }
+            });
+        }
+
+        if (!actorUserId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authenticated user ID is required",
+                error: {
+                    code: "INVALID_AUTHENTICATED_USER"
+                }
+            });
+        }
+
+        if (userId !== actorUserId) {
+            const isSystemAdmin = await prisma.userRole.findFirst({
+                where: {
+                    userId: actorUserId,
+                    role: { roleName: { in: ["System Admin"] } }
+                },
+                select: { userId: true }
+            });
+
+            if (!isSystemAdmin) {
+                return res.status(403).json({
+                    success: false,
+                    message: "You are not authorized to view this user's roles",
+                    error: {
+                        code: "FORBIDDEN"
+                    }
+                });
+            }
+        }
+
+        const user = await prisma.user.findUnique({
+            where: { userId },
+            select: { userId: true }
+        });
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: "User not found",
+                error: {
+                    code: "USER_NOT_FOUND"
+                }
             });
         }
 
         const userRoles = await prisma.userRole.findMany({
             where: { userId },
-            include: {
-                role: true
+            select: {
+                userId: true,
+                roleId: true,
+                assignedAt: true,
+                role: {
+                    select: {
+                        roleId: true,
+                        roleName: true,
+                        description: true
+                    }
+                }
             }
         });
 
@@ -339,7 +551,10 @@ const getUserRoles = async (req, res) => {
 
         return res.status(500).json({
             success: false,
-            message: "Failed to retrieve user roles"
+            message: "Failed to retrieve user roles",
+            error: {
+                code: "INTERNAL_SERVER_ERROR"
+            }
         });
     }
 };
@@ -372,6 +587,14 @@ const removeUserRole = async (req, res) => {
         }
 
         await prisma.$transaction(async (transaction) => {
+            const user = await transaction.user.findUnique({
+                where: { userId },
+                select: { userId: true }
+            });
+            if (!user) {
+                throw createRequestError(404, "USER_NOT_FOUND", "User not found");
+            }
+
             const userRole = await transaction.userRole.findUnique({
                 where: {
                     userId_roleId: {
@@ -389,6 +612,10 @@ const removeUserRole = async (req, res) => {
                     "USER_ROLE_NOT_FOUND",
                     "User role not found"
                 );
+            }
+
+            if (userRole.role.roleName === "System Admin") {
+                await ensureAnotherSystemAdminRemains(transaction, roleId);
             }
 
             await transaction.roleChangeAudit.create({
@@ -411,7 +638,7 @@ const removeUserRole = async (req, res) => {
                     }
                 }
             });
-        });
+        }, { isolationLevel: "Serializable" });
 
         return res.status(200).json({
             success: true,
@@ -424,6 +651,7 @@ const removeUserRole = async (req, res) => {
 
 module.exports = {
     getAllRoles,
+    getUsersWithRoles,
     assignUserRole,
     updateUserRole,
     getUserRoles,

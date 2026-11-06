@@ -19,6 +19,26 @@ const state = {
     queries: []
 };
 
+const recordsFor = (model) => state[{
+    employee: "employees",
+    jobVacancy: "vacancies",
+    jobApplication: "applications",
+    leaveRequest: "leaveRequests"
+}[model]];
+const groupByStatus = (model, where = {}) => {
+    const counts = new Map();
+    for (const record of recordsFor(model)) {
+        if (where.status && record.status !== where.status) {
+            continue;
+        }
+        counts.set(record.status, (counts.get(record.status) || 0) + 1);
+    }
+    return [...counts].map(([status, count]) => ({
+        status,
+        _count: { _all: count }
+    }));
+};
+
 const prismaMock = {
     session: {
         async findUnique({ where }) {
@@ -39,28 +59,49 @@ const prismaMock = {
     employee: {
         async findMany(query) {
             state.queries.push({ model: "employee", query });
-            return state.employees;
+            return state.employees.slice(query.skip, query.skip + query.take);
+        },
+        async count() {
+            return state.employees.length;
         }
     },
 
     jobVacancy: {
         async findMany(query) {
             state.queries.push({ model: "jobVacancy", query });
-            return state.vacancies;
+            return state.vacancies.slice(query.skip, query.skip + query.take);
+        },
+        async count() {
+            return state.vacancies.length;
+        },
+        async groupBy({ where }) {
+            return groupByStatus("jobVacancy", where);
         }
     },
 
     jobApplication: {
         async findMany(query) {
             state.queries.push({ model: "jobApplication", query });
-            return state.applications;
+            return state.applications.slice(query.skip, query.skip + query.take);
+        },
+        async count() {
+            return state.applications.length;
+        },
+        async groupBy({ where }) {
+            return groupByStatus("jobApplication", where);
         }
     },
 
     leaveRequest: {
         async findMany(query) {
             state.queries.push({ model: "leaveRequest", query });
-            return state.leaveRequests;
+            return state.leaveRequests.slice(query.skip, query.skip + query.take);
+        },
+        async count() {
+            return state.leaveRequests.length;
+        },
+        async groupBy({ where }) {
+            return groupByStatus("leaveRequest", where);
         }
     }
 };
@@ -280,6 +321,43 @@ test("rejects unsupported filters for employee reports", async () => {
         "/reports/employees",
         "HR Manager",
         "?status=Open"
+    );
+
+    await assertInvalidFilters(response);
+});
+
+test("paginates reports while retaining the full filtered total and status counts", async () => {
+    state.vacancies = [
+        { vacancyId: 1, status: "Open" },
+        { vacancyId: 2, status: "Closed" },
+        { vacancyId: 3, status: "Open" }
+    ];
+
+    const response = await requestAs(
+        "/reports/vacancies",
+        "Recruiter",
+        "?page=2&pageSize=1"
+    );
+    const result = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(result.data.total, 3);
+    assert.deepEqual(result.data.vacancies, [{ vacancyId: 2, status: "Closed" }]);
+    assert.deepEqual(result.data.byStatus, { Draft: 0, Open: 2, Closed: 1 });
+    assert.deepEqual(result.data.pagination, {
+        page: 2,
+        pageSize: 1,
+        totalPages: 3
+    });
+    assert.equal(state.queries[0].query.skip, 1);
+    assert.equal(state.queries[0].query.take, 1);
+});
+
+test("rejects invalid pagination without querying Prisma", async () => {
+    const response = await requestAs(
+        "/reports/employees",
+        "HR Manager",
+        "?page=0&pageSize=101"
     );
 
     await assertInvalidFilters(response);

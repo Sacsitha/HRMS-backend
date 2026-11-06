@@ -14,13 +14,16 @@ const state = {
     assignments: [],
     audits: [],
     failAuditInsert: false,
+    failSerialization: false,
     sessions: new Map(),
-    actorRoles: new Map()
+    actorRoles: new Map(),
+    transactionOptions: []
 };
 
 const roles = new Map([
     [1, { roleId: 1, roleName: "HR Manager" }],
-    [2, { roleId: 2, roleName: "Recruiter" }]
+    [2, { roleId: 2, roleName: "Recruiter" }],
+    [3, { roleId: 3, roleName: "System Admin" }]
 ]);
 
 const getAssignmentIndex = (assignments, userId, roleId) =>
@@ -72,6 +75,11 @@ const makeTransactionClient = (transactionState) => ({
                 throw new Error("Assignment does not exist");
             }
             return transactionState.assignments.splice(index, 1)[0];
+        },
+        async count({ where }) {
+            return transactionState.assignments.filter(
+                (assignment) => assignment.roleId === where.roleId
+            ).length;
         }
     },
     roleChangeAudit: {
@@ -100,12 +108,18 @@ const prisma = {
                 : null;
         }
     },
-    async $transaction(callback) {
+    async $transaction(callback, options) {
+        state.transactionOptions.push(options);
         const transactionState = {
             assignments: structuredClone(state.assignments),
             audits: structuredClone(state.audits)
         };
         const result = await callback(makeTransactionClient(transactionState));
+        if (state.failSerialization) {
+            const error = new Error("Simulated serialization conflict");
+            error.code = "P2034";
+            throw error;
+        }
         state.assignments = transactionState.assignments;
         state.audits = transactionState.audits;
         return result;
@@ -146,8 +160,10 @@ beforeEach(() => {
     state.assignments = [];
     state.audits = [];
     state.failAuditInsert = false;
+    state.failSerialization = false;
     state.sessions = new Map();
     state.actorRoles = new Map();
+    state.transactionOptions = [];
 });
 
 const sendRoleChange = (method, path, body, identity = "system-admin") => {
@@ -185,7 +201,7 @@ test("assignment audit records actor, target, action, new role, and timestamp", 
     const response = await sendRoleChange(
         "POST",
         "/api/v1/users/10/roles",
-        { roleId: 2 }
+        { roleId: 2, userId: 99 }
     );
 
     assert.equal(response.status, 201);
@@ -204,6 +220,9 @@ test("assignment audit records actor, target, action, new role, and timestamp", 
         userId,
         roleId
     })), [{ userId: 10, roleId: 2 }]);
+    assert.deepEqual(state.transactionOptions[0], {
+        isolationLevel: "Serializable"
+    });
 });
 
 test("update audit records both old and new role details", async () => {
@@ -344,6 +363,37 @@ test("rejects duplicate role assignment", async () => {
     assert.equal(result.error.code, "ROLE_ALREADY_ASSIGNED");
 
     assert.equal(state.assignments.length, 1);
+    assert.deepEqual(state.audits, []);
+});
+
+test("prevents removal of the last assigned System Admin", async () => {
+    state.assignments = [{ userId: 10, roleId: 3 }];
+
+    const response = await sendRoleChange(
+        "DELETE",
+        "/api/v1/users/10/roles/3"
+    );
+    const result = await response.json();
+
+    assert.equal(response.status, 409);
+    assert.equal(result.error.code, "LAST_SYSTEM_ADMIN");
+    assert.deepEqual(state.assignments, [{ userId: 10, roleId: 3 }]);
+    assert.deepEqual(state.audits, []);
+});
+
+test("rolls back role changes and returns a conflict on serialization failure", async () => {
+    state.failSerialization = true;
+
+    const response = await sendRoleChange(
+        "POST",
+        "/api/v1/users/10/roles",
+        { roleId: 2 }
+    );
+    const result = await response.json();
+
+    assert.equal(response.status, 409);
+    assert.equal(result.error.code, "ROLE_CHANGE_CONFLICT");
+    assert.deepEqual(state.assignments, []);
     assert.deepEqual(state.audits, []);
 });
 

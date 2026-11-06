@@ -3,6 +3,7 @@ const router = express.Router();
 
 const {
     getAllRoles,
+    getUsersWithRoles,
     assignUserRole,
     updateUserRole,
     getUserRoles,
@@ -16,8 +17,9 @@ const requireSystemAdmin = [
     authorizeRole("System Admin")
 ];
 
-// Get all available roles
-router.get("/roles", authenticate, getAllRoles);
+// Role catalogs are administrative data and are only exposed to System Admins.
+router.get("/roles", ...requireSystemAdmin, getAllRoles);
+router.get("/users/roles", ...requireSystemAdmin, getUsersWithRoles);
 
 // Assign a role to a user
 router.post("/users/:userId/roles", ...requireSystemAdmin, assignUserRole);

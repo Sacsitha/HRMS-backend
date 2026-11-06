@@ -23,7 +23,9 @@ The schema includes the supplied recruitment, screening, policy, and chat tables
 
 ## Role management
 
-Role-changing endpoints require `req.user` to be set by the application's authentication middleware. The role middleware accepts a `role` claim or many-to-many `roles`/`userRoles` values containing the seeded `System Admin` role (also recognized as `SYSTEM_ADMIN`). The authenticated user ID must be available as `userId`, `id`, or a numeric `sub` claim so changes can be audited. This repository does not include JWT authentication middleware; connect the team's existing middleware before using these endpoints.
+Role endpoints reuse the session-backed authentication middleware. The role catalog and role-changing operations require a database-assigned `System Admin` role. Users may read their own role assignments; reading another user's assignments requires `System Admin`. Role mutations are audited in the same serializable transaction as the assignment change. A caller cannot grant themselves the `System Admin` role, and the last assignment of that role cannot be removed.
+
+`GET /api/v1/users/roles` lists users and assigned roles for System Admins only. It returns user IDs, email addresses, and role details with `page`/`pageSize` pagination; password data is never selected.
 
 The role management migration adds the `user_roles` table and role change audit table. Review the target database for an existing `user_roles` table before applying migrations, because the initial checked-in migration does not create it.
 
@@ -37,11 +39,13 @@ The repository does not include account provisioning; login requires an existing
 
 ## Dashboard summary
 
-`GET /api/v1/dashboard/summary` is registered under `/api/v1` and restricted to authenticated HR Managers and System Administrators. The API returns:
+`GET /api/v1/dashboard/summary` is registered under `/api/v1` and restricted to authenticated HR Managers and System Administrators. Optional `from`, `to` (`YYYY-MM-DD`), and `departmentId` filters are validated and applied to supported leave and recruitment aggregates:
 
 - `headcount.totalEmployees`, counted from Employee records. Active/inactive and department breakdowns are explicitly unavailable because Employee has no status or department relation in the current schema.
 - `leave.total`, `leave.pending`, `leave.approved`, and `leave.rejected`, counted from `LeaveRequest` grouped by its `PENDING`, `APPROVED`, and `REJECTED` status.
 - `recruitment.vacancies` and `recruitment.applicants`, grouped by their existing status fields. Applicant totals count `JobApplication` records.
+
+Employee headcount cannot be date- or department-filtered because `Employee` has no hire date or department relation. Leave requests cannot be department-filtered because their employee ID has no `Employee` relation. The response identifies these scope limitations.
 
 Available count metrics return zero when their tables have no rows. Database query failures return HTTP 500 with error code `INTERNAL_SERVER_ERROR`. Apply the additive `0004_leave_requests` migration only after checking the target database and Prisma migration history. The supplied Leave model relates requests to leave types; `employeeId` is stored as an integer without an Employee relation or foreign key.
 
@@ -49,7 +53,7 @@ Dashboard tests use a mocked Prisma client; they do not verify the schema or mig
 
 ## Reports
 
-All report endpoints use `GET` and require a valid session-backed JWT:
+All report endpoints use `GET` and require a valid session-backed JWT. Responses are paginated by default (`page=1`, `pageSize=50`); `pageSize` is capped at 100. `total` and `byStatus` describe all records matching the filters, not only the current page. Ordering is stable and ascending by the report's primary key.
 
 | Endpoint | Allowed roles | Available fields |
 |---|---|---|
@@ -70,7 +74,7 @@ Authorization: Bearer <session-backed JWT>
 
 The employee report accepts no filters because the current Employee model has no department, status, or date fields. Vacancy filters support `status` (`Draft`, `Open`, `Closed`), `departmentId`, and inclusive `from`/`to` dates on `publishedAt`. Application filters support the actual application statuses, `departmentId` through the related vacancy, and inclusive dates on `applicationDate`. Leave filters support `PENDING`, `APPROVED`, or `REJECTED` and inclusive `from`/`to` dates; a leave request is included when its date range overlaps the requested interval. Employee identifiers and personal leave reasons are omitted from leave results because there is no Employee–LeaveRequest relation.
 
-Vacancy, application, and leave responses contain `total`, their records array, and `byStatus` counts. Example:
+Vacancy, application, and leave responses contain `total`, their records array, `byStatus` counts, and pagination metadata. The examples below omit the pagination object for brevity.
 
 ```json
 {
@@ -93,7 +97,7 @@ Vacancy, application, and leave responses contain `total`, their records array, 
 }
 ```
 
-The employee response retains its existing `data: { total, employees }` shape. Empty reports return a total of zero, an empty records array, and zero counts for each supported status.
+The employee response retains its existing `total` and `employees` fields and adds pagination metadata. Empty reports return a total of zero, an empty records array, zero counts for each supported status, and `totalPages: 0`.
 
 Employee response:
 

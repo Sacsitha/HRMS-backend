@@ -36,12 +36,21 @@ const prismaMock = {
         async findMany(query) {
             state.queries.push("employee");
             return [];
+        },
+        async count() {
+            return 0;
         }
     },
 
     jobVacancy: {
         async findMany(query) {
             state.queries.push("jobVacancy");
+            return [];
+        },
+        async count() {
+            return 0;
+        },
+        async groupBy() {
             return [];
         }
     },
@@ -50,12 +59,24 @@ const prismaMock = {
         async findMany(query) {
             state.queries.push("jobApplication");
             return [];
+        },
+        async count() {
+            return 0;
+        },
+        async groupBy() {
+            return [];
         }
     },
 
     leaveRequest: {
         async findMany(query) {
             state.queries.push("leaveRequest");
+            return [];
+        },
+        async count() {
+            return 0;
+        },
+        async groupBy() {
             return [];
         }
     }
