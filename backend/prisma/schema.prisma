@@ -64,6 +64,9 @@ model Employee {
   employeeId       Int              @id @default(autoincrement()) @map("employee_id")
   interviews       Interview[]
   screeningReviews ScreeningReview[]
+    performanceGoals PerformanceGoal[]
+     evaluations      PerformanceEvaluation[]
+       feedbacks        PerformanceFeedback[]
 
   @@map("employees")
 }
@@ -221,4 +224,78 @@ model ChatMessagePolicyRef {
   @@id([messageId, policyId])
   @@index([policyId])
   @@map("chat_message_policy_refs")
+}
+
+enum GoalStatus {
+  NotStarted
+  InProgress
+  Completed
+  Cancelled
+}
+
+model PerformanceGoal {
+  goalId      Int        @id @default(autoincrement()) @map("goal_id")
+  employeeId  Int        @map("employee_id")
+  title       String     @db.VarChar(200)
+  description String?    @db.Text
+  startDate   DateTime   @map("start_date") @db.Date
+  dueDate     DateTime   @map("due_date") @db.Date
+  progress    Int        @default(0)
+  status      GoalStatus @default(NotStarted)
+  assignedBy  Int?       @map("assigned_by")
+  completedAt DateTime?  @map("completed_at") @db.Timestamp(0)
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamp(0)
+  employee    Employee   @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+
+  @@map("performance_goals")
+}
+
+enum EvaluationStatus {
+  Draft
+  Submitted
+}
+
+model PerformanceEvaluation {
+  evaluationId       Int              @id @default(autoincrement()) @map("evaluation_id")
+  employeeId         Int              @map("employee_id")
+  periodLabel        String           @map("period_label") @db.VarChar(50)
+  workQuality        Int              @map("work_quality")
+  productivity       Int
+  teamwork           Int
+  communication      Int
+  overallRating      Decimal          @map("overall_rating") @db.Decimal(3, 2)
+  strengths          String?          @db.Text
+  improvementAreas   String?          @map("improvement_areas") @db.Text
+  status             EvaluationStatus @default(Draft)
+  evaluatedBy        Int?             @map("evaluated_by")
+  submittedAt        DateTime?        @map("submitted_at") @db.Timestamp(0)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamp(0)
+  employee           Employee         @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  feedbacks          PerformanceFeedback[]
+
+  @@unique([employeeId, periodLabel])
+  @@map("performance_evaluations")
+}
+
+enum FeedbackType {
+  Strength
+  Improvement
+  General
+}
+
+model PerformanceFeedback {
+  feedbackId   Int                    @id @default(autoincrement()) @map("feedback_id")
+  employeeId   Int                    @map("employee_id")
+  evaluationId Int?                   @map("evaluation_id")
+  type         FeedbackType           @default(General)
+  comment      String                 @db.Text
+  givenBy      Int?                   @map("given_by")
+  createdAt    DateTime               @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt    DateTime               @updatedAt @map("updated_at") @db.Timestamp(0)
+  employee     Employee               @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  evaluation   PerformanceEvaluation? @relation(fields: [evaluationId], references: [evaluationId], onDelete: Restrict)
+
+  @@map("performance_feedbacks")
 }
