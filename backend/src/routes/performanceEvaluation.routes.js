@@ -10,15 +10,20 @@ const {
   deleteEvaluation,
 } = require("../controllers/evaluationSubmit.controller");
 const { getEvaluationFeedbacks } = require("../controllers/evaluationFeedback.controller");
+const {
+  requirePerformanceAuthentication,
+  requirePerformancePermission,
+} = require("../middleware/performanceAuthorization");
 
 const router = express.Router();
 
-router.post("/", createEvaluation);
-router.get("/", getEvaluations);
-router.get("/:id", getEvaluationById);
-router.get("/:id/feedbacks", getEvaluationFeedbacks);
-router.patch("/:id", updateEvaluation);
-router.post("/:id/submit", submitEvaluation);
-router.delete("/:id", deleteEvaluation);
+router.use(requirePerformanceAuthentication);
+router.post("/", requirePerformancePermission("performance:evaluations:write"), createEvaluation);
+router.get("/", requirePerformancePermission("performance:evaluations:read"), getEvaluations);
+router.get("/:id", requirePerformancePermission("performance:evaluations:read"), getEvaluationById);
+router.get("/:id/feedbacks", requirePerformancePermission("performance:feedback:read"), getEvaluationFeedbacks);
+router.patch("/:id", requirePerformancePermission("performance:evaluations:write"), updateEvaluation);
+router.post("/:id/submit", requirePerformancePermission("performance:evaluations:write"), submitEvaluation);
+router.delete("/:id", requirePerformancePermission("performance:evaluations:write"), deleteEvaluation);
 
 module.exports = router;

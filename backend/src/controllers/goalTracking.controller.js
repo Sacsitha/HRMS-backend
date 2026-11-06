@@ -1,5 +1,10 @@
 const prisma = require("../config/prisma");
 const AppError = require("../utils/AppError");
+const {
+  assertEmployeeAccess,
+  requireEmployeeActor,
+} = require("../middleware/performanceAuthorization");
+const { parsePositiveInteger, assertAllowedFields } = require("../utils/requestValidation");
 
 const GOAL_STATUSES = ["NotStarted", "InProgress", "Completed", "Cancelled"];
 
@@ -11,19 +16,13 @@ const ALLOWED_TRANSITIONS = {
   Cancelled: [],
 };
 
-const parseId = (value) => {
-  const id = Number(value);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new AppError("Invalid goal id", 400, "INVALID_ID");
-  }
-  return id;
-};
-
 // UPDATE STATUS
 const updateGoalStatus = async (req, res, next) => {
   try {
-    const id = parseId(req.params.id);
-    const { status } = req.body;
+    const id = parsePositiveInteger(req.params.id, "goal id");
+    const body = req.body || {};
+    assertAllowedFields(body, ["status"], "Goal status");
+    const { status } = body;
 
     if (!GOAL_STATUSES.includes(status)) {
       throw new AppError(
@@ -35,6 +34,11 @@ const updateGoalStatus = async (req, res, next) => {
 
     const existing = await prisma.performanceGoal.findUnique({ where: { goalId: id } });
     if (!existing) throw new AppError("Performance goal not found", 404, "GOAL_NOT_FOUND");
+    assertEmployeeAccess(req, existing.employeeId, "performance:goals:write", {
+      requireActor: true,
+      hideResource: true,
+    });
+    await requireEmployeeActor(req, prisma);
 
     if (existing.status === status) {
       throw new AppError(`Goal is already ${status}`, 409, "INVALID_STATUS_TRANSITION");
@@ -54,7 +58,14 @@ const updateGoalStatus = async (req, res, next) => {
       data.completedAt = new Date();
     }
 
-    const updated = await prisma.performanceGoal.update({ where: { goalId: id }, data });
+    const result = await prisma.performanceGoal.updateMany({
+      where: { goalId: id, status: existing.status },
+      data,
+    });
+    if (result.count === 0) {
+      throw new AppError("Goal status changed; reload and retry", 409, "GOAL_STATE_CHANGED");
+    }
+    const updated = await prisma.performanceGoal.findUnique({ where: { goalId: id } });
 
     res.json({
       success: true,
@@ -69,8 +80,10 @@ const updateGoalStatus = async (req, res, next) => {
 // UPDATE PROGRESS: only while the goal is InProgress
 const updateGoalProgress = async (req, res, next) => {
   try {
-    const id = parseId(req.params.id);
-    const { progress } = req.body;
+    const id = parsePositiveInteger(req.params.id, "goal id");
+    const body = req.body || {};
+    assertAllowedFields(body, ["progress"], "Goal progress");
+    const { progress } = body;
 
     if (!Number.isInteger(progress) || progress < 0 || progress > 100) {
       throw new AppError("progress must be an integer between 0 and 100", 422, "VALIDATION_ERROR");
@@ -78,6 +91,11 @@ const updateGoalProgress = async (req, res, next) => {
 
     const existing = await prisma.performanceGoal.findUnique({ where: { goalId: id } });
     if (!existing) throw new AppError("Performance goal not found", 404, "GOAL_NOT_FOUND");
+    assertEmployeeAccess(req, existing.employeeId, "performance:goals:write", {
+      requireActor: true,
+      hideResource: true,
+    });
+    await requireEmployeeActor(req, prisma);
 
     if (existing.status !== "InProgress") {
       throw new AppError(
@@ -87,10 +105,14 @@ const updateGoalProgress = async (req, res, next) => {
       );
     }
 
-    const updated = await prisma.performanceGoal.update({
-      where: { goalId: id },
+    const result = await prisma.performanceGoal.updateMany({
+      where: { goalId: id, status: "InProgress" },
       data: { progress },
     });
+    if (result.count === 0) {
+      throw new AppError("Goal status changed; reload and retry", 409, "GOAL_STATE_CHANGED");
+    }
+    const updated = await prisma.performanceGoal.findUnique({ where: { goalId: id } });
 
     res.json({
       success: true,

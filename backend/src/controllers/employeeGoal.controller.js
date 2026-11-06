@@ -1,21 +1,20 @@
 const prisma = require("../config/prisma");
 const AppError = require("../utils/AppError");
+const { assertEmployeeAccess } = require("../middleware/performanceAuthorization");
+const { getPagination, parsePositiveInteger } = require("../utils/requestValidation");
 
 const GOAL_STATUSES = ["NotStarted", "InProgress", "Completed", "Cancelled"];
 
 // READ: all goals of one employee, with a progress summary
 const getEmployeeGoals = async (req, res, next) => {
   try {
-    const employeeId = Number(req.params.employeeId);
-    if (!Number.isInteger(employeeId) || employeeId <= 0) {
-      throw new AppError("Invalid employee id", 400, "INVALID_ID");
-    }
+    const employeeId = parsePositiveInteger(req.params.employeeId, "employeeId");
+    assertEmployeeAccess(req, employeeId, "performance:goals:read", { hideResource: true });
 
     const employee = await prisma.employee.findUnique({ where: { employeeId } });
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
 
-    const page = Math.max(Number(req.query.page) || 1, 1);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+    const { page, limit } = getPagination(req.query);
 
     const where = { employeeId };
     if (req.query.status !== undefined) {

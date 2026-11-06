@@ -1,60 +1,62 @@
 const prisma = require("../config/prisma");
 const AppError = require("../utils/AppError");
 const { CRITERIA } = require("../utils/evaluationCriteria");
-
-const parseId = (value) => {
-  const id = Number(value);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new AppError("Invalid evaluation id", 400, "INVALID_ID");
-  }
-  return id;
-};
+const {
+  assertEmployeeAccess,
+  assertEvaluationEditor,
+  requireEmployeeActor,
+} = require("../middleware/performanceAuthorization");
+const { assertAllowedFields, parsePositiveInteger } = require("../utils/requestValidation");
 
 // SUBMIT: lock a Draft evaluation. After this it can no longer be changed.
 const submitEvaluation = async (req, res, next) => {
   try {
-    const id = parseId(req.params.id);
+    const id = parsePositiveInteger(req.params.id, "evaluation id");
+    assertAllowedFields(req.body || {}, [], "Submission");
 
-    const existing = await prisma.performanceEvaluation.findUnique({
-      where: { evaluationId: id },
-    });
-    if (!existing) {
-      throw new AppError("Performance evaluation not found", 404, "EVALUATION_NOT_FOUND");
-    }
-    if (existing.status === "Submitted") {
-      throw new AppError(
-        "This evaluation is already submitted",
-        409,
-        "EVALUATION_ALREADY_SUBMITTED"
-      );
-    }
+    const submitted = await prisma.$transaction(async (tx) => {
+      const existing = await tx.performanceEvaluation.findUnique({
+        where: { evaluationId: id },
+      });
+      if (!existing) {
+        throw new AppError("Performance evaluation not found", 404, "EVALUATION_NOT_FOUND");
+      }
+      assertEmployeeAccess(req, existing.employeeId, "performance:evaluations:write", {
+        requireActor: true,
+        hideResource: true,
+      });
+      await requireEmployeeActor(req, tx);
+      assertEvaluationEditor(req, existing);
+      if (existing.status === "Submitted") {
+        throw new AppError(
+          "This evaluation is already submitted",
+          409,
+          "EVALUATION_ALREADY_SUBMITTED"
+        );
+      }
 
-    // Every criterion must be rated before submitting
-    const unrated = CRITERIA.filter((name) => existing[name] < 1);
-    if (unrated.length > 0) {
-      throw new AppError(
-        `Rate all criteria before submitting. Missing: ${unrated.join(", ")}`,
-        422,
-        "EVALUATION_INCOMPLETE"
-      );
-    }
+      const unrated = CRITERIA.filter((name) => existing[name] < 1);
+      if (unrated.length > 0) {
+        throw new AppError(
+          `Rate all criteria before submitting. Missing: ${unrated.join(", ")}`,
+          422,
+          "EVALUATION_INCOMPLETE"
+        );
+      }
 
-    // Updating only while still Draft protects against two submissions at the same time
-    const result = await prisma.performanceEvaluation.updateMany({
-      where: { evaluationId: id, status: "Draft" },
-      data: { status: "Submitted", submittedAt: new Date() },
-    });
-    if (result.count === 0) {
-      throw new AppError(
-        "This evaluation is already submitted",
-        409,
-        "EVALUATION_ALREADY_SUBMITTED"
-      );
-    }
-
-    const submitted = await prisma.performanceEvaluation.findUnique({
-      where: { evaluationId: id },
-    });
+      const result = await tx.performanceEvaluation.updateMany({
+        where: { evaluationId: id, status: "Draft" },
+        data: { status: "Submitted", submittedAt: new Date() },
+      });
+      if (result.count === 0) {
+        throw new AppError(
+          "This evaluation is already submitted",
+          409,
+          "EVALUATION_ALREADY_SUBMITTED"
+        );
+      }
+      return tx.performanceEvaluation.findUnique({ where: { evaluationId: id } });
+    }, { isolationLevel: "Serializable" });
 
     res.json({
       success: true,
@@ -69,23 +71,41 @@ const submitEvaluation = async (req, res, next) => {
 // DELETE: only a Draft evaluation can be deleted. A submitted evaluation is kept as a record.
 const deleteEvaluation = async (req, res, next) => {
   try {
-    const id = parseId(req.params.id);
+    const id = parsePositiveInteger(req.params.id, "evaluation id");
+    assertAllowedFields(req.body || {}, [], "Evaluation deletion");
 
-    const existing = await prisma.performanceEvaluation.findUnique({
-      where: { evaluationId: id },
-    });
-    if (!existing) {
-      throw new AppError("Performance evaluation not found", 404, "EVALUATION_NOT_FOUND");
-    }
-    if (existing.status === "Submitted") {
-      throw new AppError(
-        "A submitted evaluation cannot be deleted",
-        409,
-        "EVALUATION_ALREADY_SUBMITTED"
-      );
-    }
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.performanceEvaluation.findUnique({
+        where: { evaluationId: id },
+      });
+      if (!existing) {
+        throw new AppError("Performance evaluation not found", 404, "EVALUATION_NOT_FOUND");
+      }
+      assertEmployeeAccess(req, existing.employeeId, "performance:evaluations:write", {
+        requireActor: true,
+        hideResource: true,
+      });
+      await requireEmployeeActor(req, tx);
+      assertEvaluationEditor(req, existing);
+      if (existing.status === "Submitted") {
+        throw new AppError(
+          "A submitted evaluation cannot be deleted",
+          409,
+          "EVALUATION_ALREADY_SUBMITTED"
+        );
+      }
 
-    await prisma.performanceEvaluation.delete({ where: { evaluationId: id } });
+      const result = await tx.performanceEvaluation.deleteMany({
+        where: { evaluationId: id, status: "Draft" },
+      });
+      if (result.count === 0) {
+        throw new AppError(
+          "A submitted evaluation cannot be deleted",
+          409,
+          "EVALUATION_ALREADY_SUBMITTED"
+        );
+      }
+    }, { isolationLevel: "Serializable" });
 
     res.json({
       success: true,

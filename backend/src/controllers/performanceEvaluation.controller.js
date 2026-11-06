@@ -1,19 +1,37 @@
 const prisma = require("../config/prisma");
 const AppError = require("../utils/AppError");
+const {
+  assertEmployeeAccess,
+  requireEmployeeActor,
+} = require("../middleware/performanceAuthorization");
+const {
+  assertAllowedFields,
+  isPositiveDatabaseInteger,
+  parsePositiveInteger,
+  getPagination,
+} = require("../utils/requestValidation");
 
-const parseId = (value) => {
-  const id = Number(value);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new AppError("Invalid evaluation id", 400, "INVALID_ID");
+const hideEvaluatorNotes = (req, evaluation) => {
+  if (req.performancePrincipal.permissions.includes("performance:evaluations:notes:read")) {
+    return evaluation;
   }
-  return id;
+  if (Array.isArray(evaluation)) {
+    return evaluation.map((item) => hideEvaluatorNotes(req, item));
+  }
+  const { strengths, improvementAreas, ...visible } = evaluation;
+  return visible;
 };
 
 // Validates the request body for create
 const validateEvaluation = (body) => {
+  assertAllowedFields(body, ["employeeId", "periodLabel"], "Evaluation");
   const { employeeId, periodLabel } = body;
-  if (!Number.isInteger(employeeId)) return "employeeId must be an integer";
-  if (typeof periodLabel !== "string" || periodLabel.trim() === "" || periodLabel.length > 50) {
+  if (!isPositiveDatabaseInteger(employeeId)) return "employeeId must be a positive integer";
+  if (
+    typeof periodLabel !== "string" ||
+    periodLabel.trim() === "" ||
+    periodLabel.trim().length > 50
+  ) {
     return "periodLabel must be a non-empty string of at most 50 characters (for example 2026-Q4)";
   }
   return null;
@@ -22,11 +40,14 @@ const validateEvaluation = (body) => {
 // CREATE: start an evaluation for an employee and a period. Ratings are added in the next step.
 const createEvaluation = async (req, res, next) => {
   try {
-    const message = validateEvaluation(req.body);
+    const body = req.body || {};
+    const message = validateEvaluation(body);
     if (message) throw new AppError(message, 422, "VALIDATION_ERROR");
 
-    const { employeeId } = req.body;
-    const periodLabel = req.body.periodLabel.trim();
+    const { employeeId } = body;
+    assertEmployeeAccess(req, employeeId, "performance:evaluations:write", true);
+    const actorEmployeeId = await requireEmployeeActor(req, prisma);
+    const periodLabel = body.periodLabel.trim();
 
     const employee = await prisma.employee.findUnique({ where: { employeeId } });
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
@@ -52,6 +73,7 @@ const createEvaluation = async (req, res, next) => {
         teamwork: 0,
         communication: 0,
         overallRating: 0,
+        evaluatedBy: actorEmployeeId,
       },
     });
 
@@ -68,25 +90,39 @@ const createEvaluation = async (req, res, next) => {
 // READ all (filters: employeeId, periodLabel, status; paging: page, limit)
 const getEvaluations = async (req, res, next) => {
   try {
-    const page = Math.max(Number(req.query.page) || 1, 1);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+    const { page, limit } = getPagination(req.query);
 
-    const where = {};
-    if (req.query.employeeId !== undefined) {
-      const employeeId = Number(req.query.employeeId);
-      if (!Number.isInteger(employeeId)) {
-        throw new AppError("employeeId must be an integer", 400, "INVALID_QUERY");
-      }
-      where.employeeId = employeeId;
+    if (req.query.employeeId === undefined) {
+      throw new AppError("employeeId is required", 400, "INVALID_QUERY");
     }
+    const employeeId = parsePositiveInteger(req.query.employeeId, "employeeId");
+    assertEmployeeAccess(req, employeeId, "performance:evaluations:read");
+    const employee = await prisma.employee.findUnique({ where: { employeeId }, select: { employeeId: true } });
+    if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
+    const where = { employeeId };
     if (req.query.periodLabel !== undefined) {
-      where.periodLabel = String(req.query.periodLabel);
+      if (
+        typeof req.query.periodLabel !== "string" ||
+        req.query.periodLabel.trim().length === 0 ||
+        req.query.periodLabel.length > 50
+      ) {
+        throw new AppError("periodLabel must be a non-empty string of at most 50 characters", 400, "INVALID_QUERY");
+      }
+      where.periodLabel = req.query.periodLabel.trim();
     }
     if (req.query.status !== undefined) {
       if (!["Draft", "Submitted"].includes(req.query.status)) {
         throw new AppError("status must be Draft or Submitted", 400, "INVALID_QUERY");
       }
+      if (
+        req.query.status === "Draft" &&
+        !req.performancePrincipal.permissions.includes("performance:evaluations:drafts:read")
+      ) {
+        throw new AppError("Insufficient permission", 403, "FORBIDDEN");
+      }
       where.status = req.query.status;
+    } else {
+      where.status = "Submitted";
     }
 
     const [items, total] = await Promise.all([
@@ -102,7 +138,7 @@ const getEvaluations = async (req, res, next) => {
     res.json({
       success: true,
       message: "Performance evaluations retrieved successfully",
-      data: { items, page, limit, total },
+      data: { items: hideEvaluatorNotes(req, items), page, limit, total },
     });
   } catch (err) {
     next(err);
@@ -112,18 +148,25 @@ const getEvaluations = async (req, res, next) => {
 // READ one
 const getEvaluationById = async (req, res, next) => {
   try {
-    const id = parseId(req.params.id);
+    const id = parsePositiveInteger(req.params.id, "evaluation id");
     const evaluation = await prisma.performanceEvaluation.findUnique({
       where: { evaluationId: id },
     });
     if (!evaluation) {
       throw new AppError("Performance evaluation not found", 404, "EVALUATION_NOT_FOUND");
     }
+    assertEmployeeAccess(req, evaluation.employeeId, "performance:evaluations:read", { hideResource: true });
+    if (
+      evaluation.status === "Draft" &&
+      !req.performancePrincipal.permissions.includes("performance:evaluations:drafts:read")
+    ) {
+      throw new AppError("Performance evaluation not found", 404, "EVALUATION_NOT_FOUND");
+    }
 
     res.json({
       success: true,
       message: "Performance evaluation retrieved successfully",
-      data: evaluation,
+      data: hideEvaluatorNotes(req, evaluation),
     });
   } catch (err) {
     next(err);

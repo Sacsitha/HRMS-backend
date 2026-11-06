@@ -1,13 +1,12 @@
 const prisma = require("../config/prisma");
 const AppError = require("../utils/AppError");
+const { assertEmployeeAccess } = require("../middleware/performanceAuthorization");
+const { parsePositiveInteger, getPagination } = require("../utils/requestValidation");
 
 // READ: all feedbacks linked to one evaluation, with a count per type
 const getEvaluationFeedbacks = async (req, res, next) => {
   try {
-    const evaluationId = Number(req.params.id);
-    if (!Number.isInteger(evaluationId) || evaluationId <= 0) {
-      throw new AppError("Invalid evaluation id", 400, "INVALID_ID");
-    }
+    const evaluationId = parsePositiveInteger(req.params.id, "evaluation id");
 
     const evaluation = await prisma.performanceEvaluation.findUnique({
       where: { evaluationId },
@@ -22,21 +21,32 @@ const getEvaluationFeedbacks = async (req, res, next) => {
     if (!evaluation) {
       throw new AppError("Performance evaluation not found", 404, "EVALUATION_NOT_FOUND");
     }
+    assertEmployeeAccess(req, evaluation.employeeId, "performance:feedback:read", { hideResource: true });
 
-    const items = await prisma.performanceFeedback.findMany({
-      where: { evaluationId },
-      orderBy: { createdAt: "desc" },
-    });
+    const { page, limit } = getPagination(req.query);
+    const where = { evaluationId };
+    const [items, total, grouped] = await Promise.all([
+      prisma.performanceFeedback.findMany({
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: [{ createdAt: "desc" }, { feedbackId: "desc" }],
+      }),
+      prisma.performanceFeedback.count({ where }),
+      prisma.performanceFeedback.groupBy({
+        by: ["type"],
+        where,
+        _count: { _all: true },
+      }),
+    ]);
 
     const typeCounts = { Strength: 0, Improvement: 0, General: 0 };
-    for (const item of items) {
-      typeCounts[item.type] += 1;
-    }
+    for (const row of grouped) typeCounts[row.type] = row._count._all;
 
     res.json({
       success: true,
       message: "Evaluation feedbacks retrieved successfully",
-      data: { evaluation, typeCounts, total: items.length, items },
+      data: { evaluation, typeCounts, total, items, page, limit },
     });
   } catch (err) {
     next(err);

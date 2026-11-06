@@ -1,27 +1,33 @@
 const prisma = require("../config/prisma");
 const AppError = require("../utils/AppError");
+const {
+  assertEmployeeAccess,
+  assertFeedbackAuthor,
+  requireEmployeeActor,
+} = require("../middleware/performanceAuthorization");
+const {
+  assertAllowedFields,
+  isPositiveDatabaseInteger,
+  parsePositiveInteger,
+  getPagination,
+} = require("../utils/requestValidation");
 
 const FEEDBACK_TYPES = ["Strength", "Improvement", "General"];
 
-const parseId = (value) => {
-  const id = Number(value);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new AppError("Invalid feedback id", 400, "INVALID_ID");
-  }
-  return id;
-};
-
 // Validates the request body for create (isUpdate = false) and update (isUpdate = true)
 const validateFeedback = (body, isUpdate = false) => {
+  assertAllowedFields(
+    body,
+    isUpdate ? ["type", "comment"] : ["employeeId", "evaluationId", "type", "comment"],
+    "Feedback"
+  );
   const { employeeId, evaluationId, type, comment } = body;
 
-  if (isUpdate && employeeId !== undefined) return "employeeId cannot be changed";
-  if (isUpdate && evaluationId !== undefined) return "evaluationId cannot be changed";
   if (!isUpdate) {
-    if (!Number.isInteger(employeeId)) return "employeeId must be an integer";
+    if (!isPositiveDatabaseInteger(employeeId)) return "employeeId must be a positive integer";
     if (comment === undefined) return "comment is required";
-    if (evaluationId !== undefined && evaluationId !== null && !Number.isInteger(evaluationId)) {
-      return "evaluationId must be an integer";
+    if (evaluationId !== undefined && evaluationId !== null && !isPositiveDatabaseInteger(evaluationId)) {
+      return "evaluationId must be a positive integer";
     }
   }
 
@@ -51,42 +57,56 @@ const assertNotLocked = (feedback) => {
 // CREATE: record feedback for an employee, optionally linked to one of their evaluations
 const createFeedback = async (req, res, next) => {
   try {
-    const message = validateFeedback(req.body);
+    const body = req.body || {};
+    const message = validateFeedback(body);
     if (message) throw new AppError(message, 422, "VALIDATION_ERROR");
 
-    const { employeeId, type = "General", comment } = req.body;
-    const evaluationId = req.body.evaluationId ?? null;
+    const { employeeId, type = "General", comment } = body;
+    const evaluationId = body.evaluationId ?? null;
+    assertEmployeeAccess(req, employeeId, "performance:feedback:write", true);
+    const actorEmployeeId = await requireEmployeeActor(req, prisma);
 
     const employee = await prisma.employee.findUnique({ where: { employeeId } });
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
 
-    if (evaluationId !== null) {
-      const evaluation = await prisma.performanceEvaluation.findUnique({
-        where: { evaluationId },
-      });
-      if (!evaluation) {
-        throw new AppError("Performance evaluation not found", 404, "EVALUATION_NOT_FOUND");
+    const feedback = await prisma.$transaction(async (tx) => {
+      if (evaluationId !== null) {
+        const evaluation = await tx.performanceEvaluation.findUnique({
+          where: { evaluationId },
+        });
+        if (!evaluation) {
+          throw new AppError("Performance evaluation not found", 404, "EVALUATION_NOT_FOUND");
+        }
+        assertEmployeeAccess(req, evaluation.employeeId, "performance:feedback:write", {
+          requireActor: true,
+          hideResource: true,
+        });
+        if (evaluation.employeeId !== employeeId) {
+          throw new AppError(
+            "This evaluation belongs to a different employee",
+            422,
+            "EVALUATION_EMPLOYEE_MISMATCH"
+          );
+        }
+        if (evaluation.status === "Submitted") {
+          throw new AppError(
+            "Feedback cannot be added to a submitted evaluation",
+            409,
+            "EVALUATION_ALREADY_SUBMITTED"
+          );
+        }
       }
-      // The evaluation must belong to the same employee as the feedback
-      if (evaluation.employeeId !== employeeId) {
-        throw new AppError(
-          "This evaluation belongs to a different employee",
-          422,
-          "EVALUATION_EMPLOYEE_MISMATCH"
-        );
-      }
-      if (evaluation.status === "Submitted") {
-        throw new AppError(
-          "Feedback cannot be added to a submitted evaluation",
-          409,
-          "EVALUATION_ALREADY_SUBMITTED"
-        );
-      }
-    }
 
-    const feedback = await prisma.performanceFeedback.create({
-      data: { employeeId, evaluationId, type, comment: comment.trim() },
-    });
+      return tx.performanceFeedback.create({
+        data: {
+          employeeId,
+          evaluationId,
+          type,
+          comment: comment.trim(),
+          givenBy: actorEmployeeId,
+        },
+      });
+    }, { isolationLevel: "Serializable" });
 
     res.status(201).json({
       success: true,
@@ -101,18 +121,18 @@ const createFeedback = async (req, res, next) => {
 // READ all (filters: employeeId, evaluationId, type; paging: page, limit)
 const getFeedbacks = async (req, res, next) => {
   try {
-    const page = Math.max(Number(req.query.page) || 1, 1);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+    const { page, limit } = getPagination(req.query);
 
-    const where = {};
-    for (const field of ["employeeId", "evaluationId"]) {
-      if (req.query[field] !== undefined) {
-        const value = Number(req.query[field]);
-        if (!Number.isInteger(value)) {
-          throw new AppError(`${field} must be an integer`, 400, "INVALID_QUERY");
-        }
-        where[field] = value;
-      }
+    if (req.query.employeeId === undefined) {
+      throw new AppError("employeeId is required", 400, "INVALID_QUERY");
+    }
+    const employeeId = parsePositiveInteger(req.query.employeeId, "employeeId");
+    assertEmployeeAccess(req, employeeId, "performance:feedback:read");
+    const employee = await prisma.employee.findUnique({ where: { employeeId }, select: { employeeId: true } });
+    if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
+    const where = { employeeId };
+    if (req.query.evaluationId !== undefined) {
+      where.evaluationId = parsePositiveInteger(req.query.evaluationId, "evaluationId");
     }
     if (req.query.type !== undefined) {
       if (!FEEDBACK_TYPES.includes(req.query.type)) {
@@ -144,7 +164,7 @@ const getFeedbacks = async (req, res, next) => {
 // READ one (includes a short summary of the linked evaluation)
 const getFeedbackById = async (req, res, next) => {
   try {
-    const id = parseId(req.params.id);
+    const id = parsePositiveInteger(req.params.id, "feedback id");
     const feedback = await prisma.performanceFeedback.findUnique({
       where: { feedbackId: id },
       include: {
@@ -159,6 +179,7 @@ const getFeedbackById = async (req, res, next) => {
       },
     });
     if (!feedback) throw new AppError("Performance feedback not found", 404, "FEEDBACK_NOT_FOUND");
+    assertEmployeeAccess(req, feedback.employeeId, "performance:feedback:read", { hideResource: true });
 
     res.json({
       success: true,
@@ -173,12 +194,13 @@ const getFeedbackById = async (req, res, next) => {
 // UPDATE: change the type or the comment (send only the fields you want to change)
 const updateFeedback = async (req, res, next) => {
   try {
-    const id = parseId(req.params.id);
+    const id = parsePositiveInteger(req.params.id, "feedback id");
 
-    const message = validateFeedback(req.body, true);
+    const body = req.body || {};
+    const message = validateFeedback(body, true);
     if (message) throw new AppError(message, 422, "VALIDATION_ERROR");
 
-    const { type, comment } = req.body;
+    const { type, comment } = body;
     if (type === undefined && comment === undefined) {
       throw new AppError("Send at least one field to update: type or comment", 422, "VALIDATION_ERROR");
     }
@@ -189,14 +211,33 @@ const updateFeedback = async (req, res, next) => {
     });
     if (!existing) throw new AppError("Performance feedback not found", 404, "FEEDBACK_NOT_FOUND");
     assertNotLocked(existing);
-
-    const updated = await prisma.performanceFeedback.update({
-      where: { feedbackId: id },
-      data: {
-        type,
-        comment: comment !== undefined ? comment.trim() : undefined,
-      },
+    assertEmployeeAccess(req, existing.employeeId, "performance:feedback:write", {
+      requireActor: true,
+      hideResource: true,
     });
+    await requireEmployeeActor(req, prisma);
+    assertFeedbackAuthor(req, existing);
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const current = await tx.performanceFeedback.findUnique({
+        where: { feedbackId: id },
+        include: { evaluation: { select: { status: true } } },
+      });
+      if (!current) throw new AppError("Performance feedback not found", 404, "FEEDBACK_NOT_FOUND");
+      assertNotLocked(current);
+      assertFeedbackAuthor(req, current);
+      const result = await tx.performanceFeedback.updateMany({
+        where: { feedbackId: id },
+        data: {
+          type,
+          comment: comment !== undefined ? comment.trim() : undefined,
+        },
+      });
+      if (result.count === 0) {
+        throw new AppError("Performance feedback not found", 404, "FEEDBACK_NOT_FOUND");
+      }
+      return tx.performanceFeedback.findUnique({ where: { feedbackId: id } });
+    }, { isolationLevel: "Serializable" });
 
     res.json({
       success: true,
@@ -211,7 +252,7 @@ const updateFeedback = async (req, res, next) => {
 // DELETE
 const deleteFeedback = async (req, res, next) => {
   try {
-    const id = parseId(req.params.id);
+    const id = parsePositiveInteger(req.params.id, "feedback id");
 
     const existing = await prisma.performanceFeedback.findUnique({
       where: { feedbackId: id },
@@ -219,8 +260,28 @@ const deleteFeedback = async (req, res, next) => {
     });
     if (!existing) throw new AppError("Performance feedback not found", 404, "FEEDBACK_NOT_FOUND");
     assertNotLocked(existing);
+    assertEmployeeAccess(req, existing.employeeId, "performance:feedback:write", {
+      requireActor: true,
+      hideResource: true,
+    });
+    await requireEmployeeActor(req, prisma);
+    assertFeedbackAuthor(req, existing);
 
-    await prisma.performanceFeedback.delete({ where: { feedbackId: id } });
+    await prisma.$transaction(async (tx) => {
+      const current = await tx.performanceFeedback.findUnique({
+        where: { feedbackId: id },
+        include: { evaluation: { select: { status: true } } },
+      });
+      if (!current) throw new AppError("Performance feedback not found", 404, "FEEDBACK_NOT_FOUND");
+      assertNotLocked(current);
+      assertFeedbackAuthor(req, current);
+      const result = await tx.performanceFeedback.deleteMany({
+        where: { feedbackId: id },
+      });
+      if (result.count === 0) {
+        throw new AppError("Performance feedback not found", 404, "FEEDBACK_NOT_FOUND");
+      }
+    }, { isolationLevel: "Serializable" });
 
     res.json({
       success: true,
