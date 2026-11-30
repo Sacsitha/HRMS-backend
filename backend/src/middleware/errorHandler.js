@@ -1,4 +1,18 @@
 const errorHandler = (err, req, res, next) => {
+  const validStatusCode = Number.isInteger(err.statusCode)
+    && err.statusCode >= 400
+    && err.statusCode <= 599;
+  const statusCode = validStatusCode ? err.statusCode : 500;
+  const isExposedError = statusCode < 500 && err.expose === true;
+  const message = isExposedError ? err.message : 'Internal server error';
+  const code = isExposedError && typeof err.code === 'string'
+    ? err.code
+    : 'INTERNAL_ERROR';
+
+  res.status(statusCode).json({
+    success: false,
+    message,
+    error: { code }
   const prismaErrors = {
     P2002: { statusCode: 409, code: "DUPLICATE_RECORD", message: "A conflicting record already exists" },
     P2003: { statusCode: 409, code: "RELATED_RECORD_CONFLICT", message: "The record is referenced by another record" },

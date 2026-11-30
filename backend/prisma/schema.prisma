@@ -81,6 +81,9 @@ model Employee {
   user             User?            @relation(fields: [userId], references: [userId], onDelete: SetNull)
   interviews       Interview[]
   screeningReviews ScreeningReview[]
+  leaveRequests    LeaveRequest[]   @relation("LeaveRequestEmployee")
+  reviewedLeaves   LeaveRequest[]   @relation("LeaveRequestReviewer")
+  attendance       Attendance[]
     performanceGoals PerformanceGoal[]
      evaluations      PerformanceEvaluation[]
        feedbacks        PerformanceFeedback[]
@@ -285,6 +288,64 @@ model ChatMessagePolicyRef {
 }
 
 
+//Leave & Attendance Models 
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model LeaveType {
+  leaveTypeId Int      @id @default(autoincrement()) @map("leave_type_id")
+  name        String   @unique @db.VarChar(100)
+  maxDays     Int      @map("max_days")
+  description String?  @db.Text
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+
+  leaveRequests LeaveRequest[]
+
+  @@map("leave_types")
+}
+
+model LeaveRequest {
+  id          Int         @id @default(autoincrement())
+  employeeId  Int         @map("employee_id")
+  leaveTypeId Int         @map("leave_type_id")
+  startDate   DateTime    @map("start_date") @db.Date
+  endDate     DateTime    @map("end_date") @db.Date
+  totalDays   Int         @map("total_days")
+  reason      String      @db.Text
+  status      LeaveStatus @default(PENDING)
+  reviewedBy  Int?        @map("reviewed_by")
+  reviewedAt  DateTime?   @map("reviewed_at") @db.Timestamp(0)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  employee  Employee   @relation("LeaveRequestEmployee", fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  leaveType LeaveType  @relation(fields: [leaveTypeId], references: [leaveTypeId], onDelete: Restrict)
+  reviewer  Employee?  @relation("LeaveRequestReviewer", fields: [reviewedBy], references: [employeeId], onDelete: SetNull)
+
+  @@index([employeeId, status])
+  @@map("leave_requests")
+}
+
+model Attendance {
+  id          Int       @id @default(autoincrement())
+  employeeId  Int       @map("employee_id")
+  date        DateTime  @db.Date
+  checkIn     DateTime? @map("check_in") @db.Timestamp(0)
+  checkOut    DateTime? @map("check_out") @db.Timestamp(0)
+  hoursWorked Float?    @map("hours_worked")
+  status      String    @default("PRESENT") @db.VarChar(20)
+  notes       String?   @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
+  employee    Employee  @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+
+  @@unique([employeeId, date])
+  @@map("attendance")
+}
 model UserRole {
   userId     Int      @map("user_id")
   roleId     Int      @map("role_id")
