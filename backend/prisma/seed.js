@@ -1,3 +1,5 @@
+require("dotenv").config();
+
 const { PrismaClient } = require("@prisma/client");
 
 const prisma = new PrismaClient();
@@ -13,13 +15,11 @@ const roles = [
 
 async function seedRoles() {
     for (const role of roles) {
-        const existingRole = await prisma.role.findFirst({
-            where: { roleName: role.roleName }
+        await prisma.role.upsert({
+            where: { roleName: role.roleName },
+            create: role,
+            update: { description: role.description }
         });
-
-        if (!existingRole) {
-            await prisma.role.create({ data: role });
-        }
     }
 }
 

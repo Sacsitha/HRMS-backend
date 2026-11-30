@@ -1,9 +1,8 @@
 class AppError extends Error {
-  constructor(message, statusCode, code) {
+  constructor(message, statusCode = 500, code = "REQUEST_ERROR") {
     super(message);
     this.statusCode = statusCode;
-    this.code       = code;
-    Error.captureStackTrace(this, this.constructor);
+    this.code = code;
   }
 }
 

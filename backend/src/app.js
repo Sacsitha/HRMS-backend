@@ -1,23 +1,86 @@
-const express      = require("express");
-const cors         = require("cors");
+
+const express = require("express");
+const cors = require("cors");
 const cookieParser = require("cookie-parser");
+
+// Middleware
 const errorHandler = require("./middleware/errorHandler");
+
+// Route imports
 const healthRoutes = require("./routes/health.routes");
+const authRoutes = require("./routes/authRoutes");
+const roleRoutes = require("./routes/roleRoutes");
+const dashboardRoutes = require("./routes/dashboardRoutes");
+const reportRoutes = require("./routes/reportRoutes");
+const leaveTypeRoutes = require("./routes/leaveType.routes");
+const leaveRequestRoutes = require("./routes/leaveRequest.routes");
+const attendanceRoutes = require("./routes/attendance.routes");
 
 const app = express();
 
-app.use(express.json());
-app.use(cors());
+// Global middleware
+app.use(express.json({ limit: "1mb" }));
+
+app.use(cors({
+    origin: process.env.CORS_ORIGIN || false,
+    credentials: true
+}));
+
 app.use(cookieParser());
 
+// Health routes
 app.use("/", healthRoutes);
 
-// Routes
-app.use("/api/v1/leave-types", require("./routes/leaveType.routes"));
-app.use("/api/v1/leave",       require("./routes/leaveRequest.routes"));
-app.use("/api/v1/attendance",  require("./routes/attendance.routes"));
+app.get("/health", (req, res) => {
+    res.status(200).json({
+        success: true,
+        message: "HRMS backend is healthy"
+    });
+});
 
-// Error handler 
+app.get("/", (req, res) => {
+    res.json({
+        message: "HRMS API is running"
+    });
+});
+
+// Authentication
+app.use("/api/auth", authRoutes);
+
+// Administration, Dashboard and Reports
+app.use("/api/v1", roleRoutes);
+app.use("/api/v1", dashboardRoutes);
+app.use("/api/v1", reportRoutes);
+
+// Leave and Attendance Management
+app.use("/api/v1/leave-types", leaveTypeRoutes);
+app.use("/api/v1/leave", leaveRequestRoutes);
+app.use("/api/v1/attendance", attendanceRoutes);
+
+// Handle undefined routes
+app.use((req, res) => {
+    res.status(404).json({ error: "Not found" });
+});
+
+// Handle JSON parsing errors
+app.use((error, req, res, next) => {
+    if (error.type === "entity.parse.failed") {
+        return res.status(400).json({
+            error: "Invalid JSON request body"
+        });
+    }
+
+    if (error.type === "entity.too.large") {
+        return res.status(413).json({
+            error: "Request body is too large"
+        });
+    }
+
+    next(error);
+});
+
+// Centralized error handler
 app.use(errorHandler);
 
 module.exports = app;
+
