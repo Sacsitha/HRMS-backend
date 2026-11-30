@@ -1,0 +1,65 @@
+name: backend
+
+on:
+  pull_request:
+  push:
+    branches: [main, dev]
+
+jobs:
+  checks:
+    name: backend / checks
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: hrms_ci
+          POSTGRES_USER: hrms
+          POSTGRES_PASSWORD: hrms_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hrms -d hrms_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://hrms:hrms_ci_password@localhost:5432/hrms_ci?schema=public
+      TEST_DATABASE_URL: postgresql://hrms:hrms_ci_password@localhost:5432/hrms_ci?schema=public
+      JWT_SECRET: ci-test-secret-with-at-least-thirty-two-bytes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        working-directory: backend
+        run: npm ci
+      - name: Validate Prisma schema
+        working-directory: backend
+        run: npm run db:validate
+      - name: Generate Prisma client
+        working-directory: backend
+        run: npm run db:generate
+      - name: Apply migrations to empty database
+        working-directory: backend
+        run: npm run db:deploy
+      - name: Verify disposable database reset procedure
+        working-directory: backend
+        run: npx prisma migrate reset --force
+      - name: Seed representative role data
+        working-directory: backend
+        run: |
+          npm run db:seed
+          npm run db:seed
+      - name: Lint
+        working-directory: backend
+        run: npm run lint
+      - name: Test
+        working-directory: backend
+        run: npm test
+      - name: Audit dependencies
+        working-directory: backend
+        run: npm audit --audit-level=critical
