@@ -139,6 +139,8 @@ model Interview {
   applicationId         Int       @map("application_id")
   interviewerEmployeeId Int?      @map("interviewer_employee_id")
   interviewDate         DateTime  @map("interview_date") @db.Timestamp(0)
+  interviewType         String?   @map("interview_type") @db.VarChar(50)
+  durationMinutes       Int       @default(60) @map("duration_minutes")
   interviewStatus       String    @default("Scheduled") @map("interview_status") @db.VarChar(50)
   feedback              String?   @db.Text
   application           JobApplication @relation(fields: [applicationId], references: [applicationId], onDelete: Restrict)
