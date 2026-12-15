@@ -1,4 +1,3 @@
-
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
@@ -15,6 +14,11 @@ const reportRoutes = require("./routes/reportRoutes");
 const leaveTypeRoutes = require("./routes/leaveType.routes");
 const leaveRequestRoutes = require("./routes/leaveRequest.routes");
 const attendanceRoutes = require("./routes/attendance.routes");
+const authCheckRoutes = require("./routes/auth.routes"); // NEW
+const performanceGoalRoutes = require("./routes/performanceGoal.routes"); // NEW
+const performanceEvaluationRoutes = require("./routes/performanceEvaluation.routes"); // NEW
+const performanceFeedbackRoutes = require("./routes/performanceFeedback.routes"); // NEW
+const performanceHistoryRoutes = require("./routes/performanceHistory.routes"); // NEW
 
 const app = express();
 
@@ -57,6 +61,15 @@ app.use("/api/v1/leave-types", leaveTypeRoutes);
 app.use("/api/v1/leave", leaveRequestRoutes);
 app.use("/api/v1/attendance", attendanceRoutes);
 
+// Authentication check 
+app.use("/api", authCheckRoutes); 
+
+// Performance Management 
+app.use("/api/v1/performance-goals", performanceGoalRoutes); // NEW
+app.use("/api/v1/performance-evaluations", performanceEvaluationRoutes); // NEW
+app.use("/api/v1/performance-feedbacks", performanceFeedbackRoutes); // NEW
+app.use("/api/v1/performance-history", performanceHistoryRoutes); // NEW
+
 // Handle undefined routes
 app.use((req, res) => {
     res.status(404).json({ error: "Not found" });
@@ -83,4 +96,3 @@ app.use((error, req, res, next) => {
 app.use(errorHandler);
 
 module.exports = app;
-
