@@ -3,11 +3,8 @@ const {
   getEmployeePrincipal,
   getManagerPrincipal
 } = require('../utils/leaveAttendancePrincipal');
-const {
-  parseMonthAndYear,
-  parsePositiveInteger
-} = require('../utils/leaveAttendanceValidation');
 
+const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
 const applyLeave = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
