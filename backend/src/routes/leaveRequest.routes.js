@@ -1,10 +1,10 @@
 const express    = require('express');
 const router     = express.Router();
-const authenticationUnavailable = require('../middleware/authenticationUnavailable');
+const authenticate = require('../middleware/authenticate');
+const attachLeaveAttendancePrincipal = require('../middleware/leaveAttendancePrincipal');
 const leaveRequestController = require('../controllers/leaveRequest.controller');
 
-router.use(authenticationUnavailable);
-
+router.use(authenticate, attachLeaveAttendancePrincipal);
 router.post('/apply',         leaveRequestController.applyLeave);
 router.get('/my',             leaveRequestController.getMyLeaves);
 router.get('/balance',        leaveRequestController.getLeaveBalance);

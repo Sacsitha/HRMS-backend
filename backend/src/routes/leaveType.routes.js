@@ -1,14 +1,18 @@
-const express    = require('express');
-const router     = express.Router();
-const authenticationUnavailable = require('../middleware/authenticationUnavailable');
+const express = require('express');
+const router = express.Router();
+const authenticate = require('../middleware/authenticate');
+const authorizeRole = require('../middleware/authorizeRole');
 const leaveTypeController = require('../controllers/leaveType.controller');
 
-router.use(authenticationUnavailable);
+const canManageLeaveTypes = authorizeRole('HR Manager', 'System Admin');
 
-router.get('/',      leaveTypeController.getAllLeaveTypes);
-router.get('/:id',   leaveTypeController.getLeaveTypeById);
-router.post('/',     leaveTypeController.createLeaveType);
-router.put('/:id',   leaveTypeController.updateLeaveType);
-router.delete('/:id',leaveTypeController.deleteLeaveType);
+// Any logged-in user may read leave types; only HR may change them
+router.use(authenticate);
+
+router.get('/', leaveTypeController.getAllLeaveTypes);
+router.get('/:id', leaveTypeController.getLeaveTypeById);
+router.post('/', canManageLeaveTypes, leaveTypeController.createLeaveType);
+router.put('/:id', canManageLeaveTypes, leaveTypeController.updateLeaveType);
+router.delete('/:id', canManageLeaveTypes, leaveTypeController.deleteLeaveType);
 
 module.exports = router;
