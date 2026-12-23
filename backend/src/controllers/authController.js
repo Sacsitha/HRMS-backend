@@ -125,7 +125,7 @@ async function login(req, res) {
             || !await verifyPassword(password, user.passwordHash)
         ) {
             if (user) {
-                // Increment in the database so concurrent failed attempts are not lost.
+                // Increment in the database so concurrent failed attempts are not lost;
                 const updatedUser = await prisma.user.update({
                     where: { userId: user.userId },
                     data: { loginFailedAttempts: { increment: 1 } },
@@ -552,6 +552,7 @@ async function resetPassword(req, res) {
         return res.status(500).json({ error: "Unable to reset password." });
     }
 }
+
 
 module.exports = {
     login,
