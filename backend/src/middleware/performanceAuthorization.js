@@ -1,7 +1,55 @@
 const AppError = require("../utils/AppError");
+const prisma = require("../config/prisma");
+const { ROLE_PERMISSIONS } = require("../config/rolePermissions");
 
 const isPositiveInteger = (value) =>
   Number.isInteger(value) && value > 0 && value <= 2_147_483_647;
+
+const globalPerformanceRoles = new Set(["System Admin", "HR Manager", "HR Officer"]);
+
+const resolvePerformancePrincipal = async (req, res, next) => {
+  if (!req.auth || !isPositiveInteger(req.auth.userId)) {
+    return next(new AppError("Authentication required", 401, "UNAUTHENTICATED"));
+  }
+
+  try {
+    const user = await prisma.user.findUnique({
+      where: { userId: req.auth.userId },
+      select: {
+        employee: { select: { employeeId: true } },
+        roles: { select: { role: { select: { roleName: true } } } },
+      },
+    });
+    if (!user) {
+      return next(new AppError("Authentication required", 401, "UNAUTHENTICATED"));
+    }
+
+    const roleNames = user.roles.map(({ role }) => role.roleName);
+    const permissions = [
+      ...new Set(roleNames.flatMap((roleName) =>
+        Object.prototype.hasOwnProperty.call(ROLE_PERMISSIONS, roleName)
+          ? ROLE_PERMISSIONS[roleName]
+          : [],
+      )),
+    ];
+    const hasGlobalPerformanceScope = roleNames.some((roleName) =>
+      globalPerformanceRoles.has(roleName),
+    );
+    const employeeId = user.employee ? user.employee.employeeId : undefined;
+
+    req.auth = {
+      ...req.auth,
+      verified: true,
+      employeeId,
+      employeeIds: employeeId ? [employeeId] : [],
+      allEmployees: hasGlobalPerformanceScope,
+      permissions,
+    };
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+};
 
 const requirePerformanceAuthentication = (req, res, next) => {
   const principal = req.auth;
@@ -41,7 +89,10 @@ const assertEmployeeAccess = (req, employeeId, permission, options = {}) => {
   if (!Array.isArray(principal.permissions) || !principal.permissions.includes(permission)) {
     throw denial();
   }
-  if (!Array.isArray(principal.employeeIds) || !principal.employeeIds.includes(employeeId)) {
+  if (
+    principal.allEmployees !== true
+    && (!Array.isArray(principal.employeeIds) || !principal.employeeIds.includes(employeeId))
+  ) {
     throw denial();
   }
   if (requireActor && !isPositiveInteger(principal.employeeId)) {
@@ -100,6 +151,7 @@ const requireEmployeeActor = async (req, database) => {
 };
 
 module.exports = {
+  resolvePerformancePrincipal,
   requirePerformanceAuthentication,
   requirePerformancePermission,
   assertEmployeeAccess,

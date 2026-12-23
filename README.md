@@ -39,7 +39,7 @@ npm run db:seed
 npm run dev
 ```
 
-The public health check is `GET /health` (and `GET /` for compatibility); it returns `200` with `{"message":"HRMS API is running"}`. `GET /api/auth-check` is a protected example route: it requires an `Authorization: Bearer <JWT>` header containing an HS256 token signed with `JWT_SECRET`, with a non-empty `sub` and an `exp` claim. No login or token-issuance endpoint is included. Missing or invalid tokens return `401`; unknown paths return `404`; malformed JSON returns `400`.
+The public health check is `GET /health` (and `GET /` for compatibility); it returns `200` with `{"message":"HRMS API is running"}`. `GET /api/auth-check` requires an `Authorization: Bearer <JWT>` header containing an HS256 token signed with `JWT_SECRET`, a numeric user ID in `sub`, an `exp` claim, and a session ID in `sid` that matches an unexpired server-side session. A valid signature alone is not sufficient; revoked, expired, or mismatched sessions return `401`. Login and OTP verification issue session-bound credentials through `/api/auth/login` and `/api/auth/verify-otp`. Unknown paths return `404`; malformed JSON returns `400`.
 
 ## Database schema, migrations, and seed
 
@@ -386,6 +386,10 @@ Content-Type: application/json
 Only `fullName` and `phone` are editable. `fullName` must be a non-empty string of up to 150 characters; `phone` may be a string of up to 20 characters or `null` to clear it. Unknown or protected fields (including email, user ID, and password) are rejected with `400`. Updates are restricted to the user in the active session cookie; successful changes and their before/after values are recorded transactionally in `employee_profile_audits`. Requests that make no actual changes return `200` without adding an audit record. Apply the profile audit migration with `npm run db:deploy` from `backend`.
 
 The schema includes the supplied recruitment, screening, policy, and chat tables. `departments`, `job_positions`, `employees`, `users`, and `roles` were initially minimal referenced models. Employee name, email, phone, and linked account fields were added for registration; name/email and user credentials remain nullable in the schema to preserve any pre-existing minimal rows, while the registration API requires and supplies them.
+
+### Performance management authorization
+
+The performance endpoints are mounted under `/api/v1/performance-goals`, `/api/v1/performance-evaluations`, `/api/v1/performance-feedbacks`, and `/api/v1/performance-history`. They require an active session and derive permissions from the authenticated user's database roles; client-supplied identity and role headers are ignored. `System Admin` and `HR Manager` have read/write/admin access. `HR Officer` has read-only access; drafts and private evaluation notes are excluded. Other roles are denied. Write operations that record an employee actor require the account to be linked to an employee record.
 
 ### Employee directory and administrator updates
 

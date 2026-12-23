@@ -19,6 +19,12 @@ const reportRoutes = require("./routes/reportRoutes");
 const leaveTypeRoutes = require("./routes/leaveType.routes");
 const leaveRequestRoutes = require("./routes/leaveRequest.routes");
 const attendanceRoutes = require("./routes/attendance.routes");
+const performanceGoalRoutes = require("./routes/performanceGoal.routes");
+const performanceEvaluationRoutes = require("./routes/performanceEvaluation.routes");
+const performanceFeedbackRoutes = require("./routes/performanceFeedback.routes");
+const performanceHistoryRoutes = require("./routes/performanceHistory.routes");
+const authenticate = require("./middleware/authenticate");
+const { resolvePerformancePrincipal } = require("./middleware/performanceAuthorization");
 
 const app = express();
 
@@ -72,6 +78,10 @@ app.use("/api/auth", authRoutes);
 app.use("/api/v1", roleRoutes);
 app.use("/api/v1", dashboardRoutes);
 app.use("/api/v1", reportRoutes);
+app.use("/api/v1/performance-goals", authenticate, resolvePerformancePrincipal, performanceGoalRoutes);
+app.use("/api/v1/performance-evaluations", authenticate, resolvePerformancePrincipal, performanceEvaluationRoutes);
+app.use("/api/v1/performance-feedbacks", authenticate, resolvePerformancePrincipal, performanceFeedbackRoutes);
+app.use("/api/v1/performance-history", authenticate, resolvePerformancePrincipal, performanceHistoryRoutes);
 
 // Leave and Attendance Management
 app.use("/api/v1/leave-types", leaveTypeRoutes);

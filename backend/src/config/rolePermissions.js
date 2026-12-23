@@ -8,7 +8,18 @@ const ROLE_PERMISSIONS = Object.freeze({
         "positions:read",
         "positions:manage",
         "employees:employment:manage",
-        "employees:offboard"
+        "employees:offboard",
+        "performance:goals:read",
+        "performance:goals:write",
+        "performance:evaluations:read",
+        "performance:evaluations:write",
+        "performance:evaluations:drafts:read",
+        "performance:evaluations:notes:read",
+        "performance:evaluations:admin",
+        "performance:feedback:read",
+        "performance:feedback:write",
+        "performance:feedback:admin",
+        "performance:history:read"
     ],
     "HR Manager": [
         "employees:read",
@@ -18,7 +29,18 @@ const ROLE_PERMISSIONS = Object.freeze({
         "positions:read",
         "positions:manage",
         "employees:employment:manage",
-        "employees:offboard"
+        "employees:offboard",
+        "performance:goals:read",
+        "performance:goals:write",
+        "performance:evaluations:read",
+        "performance:evaluations:write",
+        "performance:evaluations:drafts:read",
+        "performance:evaluations:notes:read",
+        "performance:evaluations:admin",
+        "performance:feedback:read",
+        "performance:feedback:write",
+        "performance:feedback:admin",
+        "performance:history:read"
     ],
     "HR Officer": [
         "employees:read",
@@ -27,7 +49,11 @@ const ROLE_PERMISSIONS = Object.freeze({
         "departments:manage",
         "positions:read",
         "positions:manage",
-        "employees:employment:manage"
+        "employees:employment:manage",
+        "performance:goals:read",
+        "performance:evaluations:read",
+        "performance:feedback:read",
+        "performance:history:read"
     ],
     "Department Manager": [],
     Recruiter: [],

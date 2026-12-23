@@ -4,7 +4,6 @@ const {
   getManagerPrincipal
 } = require('../utils/leaveAttendancePrincipal');
 const {
-  parseMonthAndYear,
   parsePositiveInteger
 } = require('../utils/leaveAttendanceValidation');
 
