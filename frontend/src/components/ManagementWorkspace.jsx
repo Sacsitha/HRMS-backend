@@ -1,0 +1,375 @@
+import { useEffect, useMemo, useState } from "react";
+
+function SearchIcon() {
+  return (
+    <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
+      <circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" strokeWidth="1.7" />
+      <path d="m16 16 4.5 4.5" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+    </svg>
+  );
+}
+
+function Notice({ children, variant = "info" }) {
+  return (
+    <div className={`notice notice-${variant}`} role={variant === "success" ? "status" : undefined}>
+      <span aria-hidden="true" className="notice-mark">{variant === "success" ? "✓" : "i"}</span>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+function EntityForm({
+  actionLabel,
+  departments,
+  entityLabel,
+  initialValues,
+  mode,
+  onSubmit,
+  selectedName,
+}) {
+  const [values, setValues] = useState(initialValues);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setValues(initialValues);
+    setError("");
+  }, [initialValues]);
+
+  function updateField(event) {
+    setValues((current) => ({ ...current, [event.target.name]: event.target.value }));
+    setError("");
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    const result = onSubmit(values);
+    setError(result?.error ?? "");
+    if (!result && mode === "add") {
+      setValues(initialValues);
+    }
+  }
+
+  return (
+    <form className="form-card" onSubmit={handleSubmit}>
+      <div className="form-card-heading">
+        <div>
+          <h3>{mode === "add" ? `Add ${entityLabel}` : `Edit ${entityLabel}`}</h3>
+          <p>{mode === "add" ? "Create a new record" : selectedName || "Select a row to edit"}</p>
+        </div>
+        {mode === "edit" && <span className="form-state">Changes save instantly</span>}
+      </div>
+
+      <label className="field">
+        <span>{entityLabel} name <b>*</b></span>
+        <input
+          autoComplete="off"
+          maxLength={100}
+          name="name"
+          onChange={updateField}
+          placeholder={`Enter ${entityLabel.toLowerCase()} name`}
+          required
+          value={values.name}
+        />
+      </label>
+
+      {mode === "add" && departments && (
+        <label className="field">
+          <span>Department <b>*</b></span>
+          <select
+            name="departmentId"
+            onChange={updateField}
+            required
+            value={values.departmentId}
+          >
+            <option value="">Select a department</option>
+            {departments.map((department) => (
+              <option key={department.id} value={department.id}>{department.name}</option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      <label className="field">
+        <span>Description <b>*</b></span>
+        <textarea
+          maxLength={240}
+          name="description"
+          onChange={updateField}
+          placeholder={`Describe this ${entityLabel.toLowerCase()}`}
+          required
+          rows="3"
+          value={values.description}
+        />
+      </label>
+
+      {error && <p className="form-error" role="alert">{error}</p>}
+
+      <div className="form-actions">
+        {mode === "edit" && (
+          <button className="button button-secondary" disabled={!selectedName} type="button" onClick={() => setValues(initialValues)}>
+            Reset
+          </button>
+        )}
+        <button className="button button-primary" disabled={mode === "edit" && !selectedName} type="submit">
+          {actionLabel}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export default function ManagementWorkspace({
+  departments,
+  entityLabel,
+  items,
+  onCreate,
+  onUpdate,
+  type,
+}) {
+  const [query, setQuery] = useState("");
+  const [departmentFilter, setDepartmentFilter] = useState("all");
+  const [selectedId, setSelectedId] = useState(items[0]?.id ?? null);
+  const entityKey = type === "position" ? "positions" : "departments";
+
+  useEffect(() => {
+    setSelectedId(items[0]?.id ?? null);
+    setQuery("");
+    setDepartmentFilter("all");
+  }, [entityKey]);
+
+  const filteredItems = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return items.filter((item) => {
+      const matchesQuery =
+        !normalizedQuery ||
+        item.name.toLowerCase().includes(normalizedQuery) ||
+        item.description.toLowerCase().includes(normalizedQuery);
+      const matchesDepartment =
+        departmentFilter === "all" || String(item.departmentId) === departmentFilter;
+      return matchesQuery && matchesDepartment;
+    });
+  }, [departmentFilter, items, query]);
+
+  const selectedItem = items.find((item) => item.id === selectedId) ?? null;
+  const positionCount = departments.reduce(
+    (count, department) =>
+      count + items.filter((item) => item.departmentId === department.id).length,
+    0,
+  );
+  const totalCount =
+    type === "position"
+      ? positionCount
+      : departments.reduce((total, department) => total + department.employees, 0);
+  const countLabel = type === "position" ? "positions" : "employees";
+
+  function addItem(values) {
+    const normalizedName = values.name.trim().toLowerCase();
+    const duplicate = items.some((item) => {
+      const sameName = item.name.toLowerCase() === normalizedName;
+      return type === "position"
+        ? sameName && item.departmentId === Number(values.departmentId)
+        : sameName;
+    });
+    if (duplicate) {
+      return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
+    }
+
+    onCreate({
+      name: values.name.trim(),
+      description: values.description.trim(),
+      ...(type === "position" ? { departmentId: Number(values.departmentId) } : {}),
+    });
+    return undefined;
+  }
+
+  function editItem(values) {
+    if (!selectedItem) return { error: `Select a ${entityLabel.toLowerCase()} first.` };
+
+    const normalizedName = values.name.trim().toLowerCase();
+    const duplicate = items.some((item) => {
+      if (item.id === selectedItem.id || item.name.toLowerCase() !== normalizedName) return false;
+      return type === "position"
+        ? item.departmentId === selectedItem.departmentId
+        : true;
+    });
+    if (duplicate) {
+      return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
+    }
+
+    onUpdate(selectedItem.id, {
+      name: values.name.trim(),
+      description: values.description.trim(),
+    });
+    return undefined;
+  }
+
+  const emptyValues = { name: "", description: "", departmentId: "" };
+  const selectedValues = selectedItem
+    ? {
+        name: selectedItem.name,
+        description: selectedItem.description,
+        departmentId: selectedItem.departmentId ?? "",
+      }
+    : emptyValues;
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <div className="breadcrumbs">Employee <span>/</span> {entityLabel} management</div>
+          <h1>{entityLabel} Management</h1>
+          <p className="page-description">
+            {type === "position"
+              ? "Maintain job titles, department assignments and role descriptions."
+              : "Organize departments and maintain a clear company structure."}
+          </p>
+        </div>
+        <button
+          className="button button-primary heading-action"
+          onClick={() => document.getElementById("add-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+          type="button"
+        >
+          <span aria-hidden="true">+</span> Add {entityLabel}
+        </button>
+      </div>
+
+      <Notice>
+        <strong>HR Manager · Organization management</strong>
+        <span>
+          {type === "position"
+            ? "Keep job titles and department assignments up to date so employees can be assigned accurately."
+            : "Keep the organization structure accurate. Changes are reflected across employee records."}
+        </span>
+      </Notice>
+
+      <section aria-labelledby="list-heading" className="panel list-panel">
+        <div className="panel-heading">
+          <div>
+            <h2 id="list-heading">{type === "position" ? "Job positions" : "Departments"}</h2>
+            <p>Search and manage your organization</p>
+          </div>
+          <span className="record-count">
+            {items.length} {entityLabel.toLowerCase()}{items.length === 1 ? "" : "s"}
+            <span className="count-divider">·</span>
+            {totalCount} {countLabel}
+          </span>
+        </div>
+
+        <div className="table-tools">
+          <label className="search-field">
+            <SearchIcon />
+            <input
+              aria-label={`Search ${entityLabel.toLowerCase()}`}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={`Search by ${type === "position" ? "title" : "name"} or description`}
+              value={query}
+            />
+          </label>
+          {type === "position" && (
+            <label className="filter-field">
+              <span className="sr-only">Filter by department</span>
+              <select onChange={(event) => setDepartmentFilter(event.target.value)} value={departmentFilter}>
+                <option value="all">All departments</option>
+                {departments.map((department) => (
+                  <option key={department.id} value={department.id}>{department.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <span className="result-summary">
+            Showing {filteredItems.length} of {items.length}
+          </span>
+        </div>
+
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>{type === "position" ? "Position title" : "Department name"}</th>
+                {type === "position" && <th>Department</th>}
+                <th>Description</th>
+                {type === "department" && <th className="number-cell">Employees</th>}
+                <th className="action-cell">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredItems.map((item) => {
+                const department = departments.find((entry) => entry.id === item.departmentId);
+                return (
+                  <tr className={selectedId === item.id ? "is-selected" : ""} key={item.id}>
+                    <td className="name-cell">{item.name}</td>
+                    {type === "position" && <td>{department?.name ?? "Unassigned"}</td>}
+                    <td className="description-cell">{item.description}</td>
+                    {type === "department" && <td className="number-cell">{item.employees}</td>}
+                    <td className="action-cell">
+                      <button
+                        aria-label={`Edit ${item.name}`}
+                        className="text-button"
+                        onClick={() => setSelectedId(item.id)}
+                        type="button"
+                      >
+                        Edit
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filteredItems.length === 0 && (
+                <tr>
+                  <td className="empty-state" colSpan={type === "position" ? 4 : 4}>
+                    No {entityLabel.toLowerCase()} match your search.
+                  </td>
+                </tr>
+              )}
+              {type === "department" && (
+                <tr className="total-row">
+                  <td colSpan="2">Organizational total</td>
+                  <td className="number-cell">{departments.reduce((sum, item) => sum + item.employees, 0)} employees</td>
+                  <td />
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="table-footer">
+          <span>Showing {filteredItems.length ? 1 : 0}–{filteredItems.length} of {filteredItems.length}</span>
+          <div className="pagination">
+            <button disabled type="button">Previous</button>
+            <span>1</span>
+            <button disabled type="button">Next</button>
+          </div>
+        </div>
+      </section>
+
+      <div className="forms-grid">
+        <div id="add-form">
+          <EntityForm
+            actionLabel={`Add ${entityLabel}`}
+            departments={type === "position" ? departments : undefined}
+            entityLabel={type === "position" ? "Position" : "Department"}
+            initialValues={emptyValues}
+            mode="add"
+            onSubmit={addItem}
+          />
+        </div>
+        <EntityForm
+          actionLabel="Save changes"
+          entityLabel={type === "position" ? "Position" : "Department"}
+          initialValues={selectedValues}
+          mode="edit"
+          onSubmit={editItem}
+          selectedName={selectedItem?.name}
+        />
+      </div>
+
+      <Notice variant="success">
+        <strong>Changes are saved in this preview</strong>
+        <span>Connect these forms to the HRMS API to persist changes for your team.</span>
+      </Notice>
+      <p className="page-footnote">
+        Required fields are marked <b>*</b>. Connect the management screens to your authenticated HRMS API before using real employee data.
+      </p>
+    </>
+  );
+}
