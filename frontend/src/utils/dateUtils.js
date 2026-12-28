@@ -1,5 +1,6 @@
 // Date and formatting helpers matching the backend's UTC YYYY-MM-DD rules.
 
+// Counts both start and end dates at UTC midnight (used by FE-08 live preview, TC-FE08-03).
 export function calculateInclusiveDays(startDate, endDate) {
   if (!startDate || !endDate) return null;
   const start = new Date(`${startDate}T00:00:00.000Z`);

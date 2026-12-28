@@ -56,12 +56,12 @@ function buildQuery(params) {
   return query ? `?${query}` : "";
 }
 
-// --- Leave Types ---
+// --- Leave Types (UC-G04 / TC-FE08-01) ---
 export function getLeaveTypes() {
   return request("/api/v1/leave-types");
 }
 
-// --- Leave (Employee) ---
+// --- Leave: Employee self-service (UC-G04 / FE-08 / TC-FE08-02 to TC-FE08-05) ---
 export function applyLeave(payload) {
   return request("/api/v1/leave/apply", {
     method: "POST",
@@ -81,7 +81,7 @@ export function cancelLeave(id) {
   return request(`/api/v1/leave/${id}`, { method: "DELETE" });
 }
 
-// --- Leave (Department Manager) ---
+// --- Leave: Department Manager approval queue (UC-G04 / FE-09 / TC-FE09-01 to TC-FE09-03) ---
 export function getPendingLeaves() {
   return request("/api/v1/leave/pending");
 }
@@ -98,12 +98,12 @@ export function rejectLeave(id) {
   return request(`/api/v1/leave/${id}/reject`, { method: "PUT" });
 }
 
-// --- Leave Summary Report (HR Manager) ---
+// --- Leave Summary Report: HR Manager only (FE-09 / TC-FE09-04 to TC-FE09-05) ---
 export function getLeaveSummary({ from, to, status } = {}) {
   return request(`/api/v1/leave-reports/summary${buildQuery({ from, to, status })}`);
 }
 
-// --- Attendance ---
+// --- Attendance (UC-G05 / FE-10 / TC-FE10-01 to TC-FE10-05) ---
 export function checkInEmployee(employeeId) {
   return request("/api/v1/attendance/checkin", {
     method: "POST",

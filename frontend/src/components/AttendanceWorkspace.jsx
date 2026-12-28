@@ -49,7 +49,8 @@ function AttendanceTable({ records, showEmployee = false }) {
   );
 }
 
-// Self-service monthly attendance history for the authenticated employee.
+// FE-10 / UC-G05: Self-service monthly attendance history for the authenticated employee.
+// Test cases: TC-FE10-01 (load monthly records & compute total/avg hours).
 function MyAttendanceTab() {
   const initial = getCurrentMonthAndYear();
   const [month, setMonth] = useState(initial.month);
@@ -160,7 +161,9 @@ function MyAttendanceTab() {
   );
 }
 
-// Department Manager check-in/check-out & individual employee lookup.
+// FE-10 / UC-G05: Department Manager check-in/check-out & individual employee lookup.
+// Test cases: TC-FE10-02 (check-in using server time), TC-FE10-03 (check-out & hours worked),
+// TC-FE10-04 (lookup single employee attendance by month/year).
 function RecordAttendanceTab() {
   const initial = getCurrentMonthAndYear();
   const [employeeId, setEmployeeId] = useState("");
@@ -174,6 +177,7 @@ function RecordAttendanceTab() {
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
 
+  // TC-FE10-02 / TC-FE10-03: Validate Employee ID and call manager check-in or check-out.
   async function handleRecord(action) {
     setError("");
     setFeedback("");
@@ -203,6 +207,7 @@ function RecordAttendanceTab() {
     }
   }
 
+  // TC-FE10-04: Query monthly attendance for a specific employee inside manager scope.
   async function handleLookup(event) {
     event.preventDefault();
     setError("");
@@ -355,7 +360,8 @@ function RecordAttendanceTab() {
   );
 }
 
-// Monthly attendance report scoped to the manager's department.
+// FE-10 / UC-G05: Monthly attendance report scoped to the manager's department.
+// Test cases: TC-FE10-05 (load and filter monthly team report by month/year).
 function TeamReportTab() {
   const initial = getCurrentMonthAndYear();
   const [month, setMonth] = useState(initial.month);

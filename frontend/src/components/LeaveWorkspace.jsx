@@ -28,7 +28,10 @@ const EMPTY_FORM = {
 
 const EMPTY_TOTALS = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
 
-// FE-08: Employee leave balance, application form, history, and cancel pending.
+// FE-08 / UC-G04: Employee leave balance, application form, history, and cancel pending.
+// Test cases: TC-FE08-01 (load types & balances), TC-FE08-02 (submit valid leave),
+// TC-FE08-03 (reject invalid dates/empty reason), TC-FE08-04 (show 409 overlap error),
+// TC-FE08-05 (cancel own PENDING request only).
 function MyLeaveTab() {
   const [leaveTypes, setLeaveTypes] = useState([]);
   const [balances, setBalances] = useState([]);
@@ -40,6 +43,7 @@ function MyLeaveTab() {
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
 
+  // TC-FE08-01: Fetch active leave types, derived balances, and personal request history.
   const loadData = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -72,6 +76,7 @@ function MyLeaveTab() {
     setFeedback("");
   }
 
+  // TC-FE08-02 / TC-FE08-03 / TC-FE08-04: Validate inputs client-side, then submit to API.
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
@@ -109,6 +114,7 @@ function MyLeaveTab() {
     }
   }
 
+  // TC-FE08-05: Cancel only a PENDING leave request owned by the current employee.
   async function handleCancel(id) {
     setError("");
     setFeedback("");
@@ -320,7 +326,9 @@ function MyLeaveTab() {
   );
 }
 
-// FE-09: Department Manager approval queue (Pending / All).
+// FE-09 / UC-G04: Department Manager approval queue (Pending / All).
+// Test cases: TC-FE09-01 (toggle Pending/All queue), TC-FE09-02 (approve PENDING request),
+// TC-FE09-03 (reject PENDING request / show scope or 409 conflict notice).
 function ApprovalsTab() {
   const [view, setView] = useState("pending");
   const [requests, setRequests] = useState([]);
@@ -347,6 +355,7 @@ function ApprovalsTab() {
     loadQueue();
   }, [loadQueue]);
 
+  // TC-FE09-02 / TC-FE09-03: Submit atomic approve or reject decision and refresh queue.
   async function handleDecision(id, action) {
     setError("");
     setFeedback("");
@@ -492,7 +501,8 @@ function ApprovalsTab() {
   );
 }
 
-// HR Manager Leave Summary Report (GET /api/v1/leave-reports/summary).
+// FE-09: HR Manager Leave Summary Report (GET /api/v1/leave-reports/summary).
+// Test cases: TC-FE09-04 (load summary totals & rows), TC-FE09-05 (filter by from/to/status).
 function HrSummaryTab() {
   const [filters, setFilters] = useState({ from: "", to: "", status: "" });
   const [totals, setTotals] = useState(EMPTY_TOTALS);
@@ -520,6 +530,7 @@ function HrSummaryTab() {
     loadSummary({ from: "", to: "", status: "" });
   }, [loadSummary]);
 
+  // TC-FE09-05: Apply overlap date range and status filters.
   function handleSubmit(event) {
     event.preventDefault();
     loadSummary(filters);
