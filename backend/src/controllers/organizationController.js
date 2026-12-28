@@ -33,6 +33,36 @@ function normalizeName(value, field) {
     return { value: name };
 }
 
+function normalizeDescription(value) {
+    if (value === null) return { value: null };
+    if (typeof value !== "string" || value.length > 5000) {
+        return { error: "description must be a string of 5000 characters or fewer." };
+    }
+    return { value: value.trim() || null };
+}
+
+function validateDepartmentBody(body, partial = false) {
+    if (!isObject(body)) return { error: "Request body must be a JSON object." };
+    const allowed = ["name", "description"];
+    const unsupported = Object.keys(body).filter((field) => !allowed.includes(field));
+    if (unsupported.length) return { error: `Unsupported fields: ${unsupported.join(", ")}.` };
+    if (Object.keys(body).length === 0 || (!partial && !Object.hasOwn(body, "name"))) {
+        return { error: "name is required." };
+    }
+    const value = {};
+    if (Object.hasOwn(body, "name")) {
+        const name = normalizeName(body.name, "name");
+        if (name.error) return name;
+        value.name = name.value;
+    }
+    if (Object.hasOwn(body, "description")) {
+        const description = normalizeDescription(body.description);
+        if (description.error) return description;
+        value.description = description.value;
+    }
+    return { value };
+}
+
 async function writeAudit(transaction, userId, action, entityType, entityId, details = {}) {
     await transaction.securityAudit.create({
         data: { userId, action, entityType, entityId, details }
@@ -46,6 +76,7 @@ async function listDepartments(req, res) {
             select: {
                 departmentId: true,
                 name: true,
+                description: true,
                 _count: { select: { employees: true, positions: true, vacancies: true } }
             }
         });
@@ -57,31 +88,30 @@ async function listDepartments(req, res) {
 }
 
 async function createDepartment(req, res) {
-    if (!isObject(req.body)) {
-        return res.status(400).json({ error: "Request body must be a JSON object." });
-    }
-    const name = normalizeName(req.body.name, "name");
-    if (name.error) {
-        return res.status(400).json({ error: name.error });
-    }
+    const validation = validateDepartmentBody(req.body);
+    if (validation.error) return res.status(400).json({ error: validation.error });
+    const { name, description } = validation.value;
 
     try {
         const duplicate = await prisma.department.findFirst({
-            where: { name: { equals: name.value, mode: "insensitive" } },
+            where: { name: { equals: name, mode: "insensitive" } },
             select: { departmentId: true }
         });
         if (duplicate) {
             return res.status(409).json({ error: "A department with this name already exists." });
         }
         const department = await prisma.$transaction(async (transaction) => {
-            const created = await transaction.department.create({ data: { name: name.value } });
+            const created = await transaction.department.create({ data: { name, description } });
             await writeAudit(
                 transaction,
                 req.auth.userId,
                 "department_created",
                 "department",
                 created.departmentId,
-                { name: created.name }
+                {
+                    name: created.name,
+                    ...(created.description !== undefined && { description: created.description })
+                }
             );
             return created;
         });
@@ -97,37 +127,33 @@ async function createDepartment(req, res) {
 
 async function updateDepartment(req, res) {
     const departmentId = parseId(req.params.departmentId);
-    if (!departmentId || !isObject(req.body)) {
+    const validation = validateDepartmentBody(req.body, true);
+    if (!departmentId || validation.error) {
         return res.status(400).json({ error: "A valid department ID and JSON body are required." });
     }
-    const fields = Object.keys(req.body);
-    if (fields.length !== 1 || fields[0] !== "name") {
-        return res.status(400).json({ error: "Only the name field may be updated." });
-    }
-    const name = normalizeName(req.body.name, "name");
-    if (name.error) {
-        return res.status(400).json({ error: name.error });
-    }
+    const values = validation.value;
 
     try {
         const existing = await prisma.department.findUnique({ where: { departmentId } });
         if (!existing) {
             return res.status(404).json({ error: "Department not found." });
         }
-        const duplicate = await prisma.department.findFirst({
-            where: {
-                departmentId: { not: departmentId },
-                name: { equals: name.value, mode: "insensitive" }
-            },
-            select: { departmentId: true }
-        });
-        if (duplicate) {
-            return res.status(409).json({ error: "A department with this name already exists." });
+        if (values.name !== undefined) {
+            const duplicate = await prisma.department.findFirst({
+                where: {
+                    departmentId: { not: departmentId },
+                    name: { equals: values.name, mode: "insensitive" }
+                },
+                select: { departmentId: true }
+            });
+            if (duplicate) {
+                return res.status(409).json({ error: "A department with this name already exists." });
+            }
         }
         const department = await prisma.$transaction(async (transaction) => {
             const updated = await transaction.department.update({
                 where: { departmentId },
-                data: { name: name.value }
+                data: values
             });
             await writeAudit(
                 transaction,
@@ -135,7 +161,7 @@ async function updateDepartment(req, res) {
                 "department_updated",
                 "department",
                 departmentId,
-                { oldName: existing.name, newName: name.value }
+                { oldName: existing.name, ...values }
             );
             return updated;
         });
@@ -208,6 +234,7 @@ async function listPositions(req, res) {
             select: {
                 positionId: true,
                 name: true,
+                description: true,
                 departmentId: true,
                 department: { select: { departmentId: true, name: true } },
                 _count: { select: { employees: true, vacancies: true } }
@@ -224,7 +251,7 @@ function validatePositionBody(body, partial = false) {
     if (!isObject(body)) {
         return { error: "Request body must be a JSON object." };
     }
-    const allowed = ["name", "departmentId"];
+    const allowed = ["name", "departmentId", "description"];
     const unsupported = Object.keys(body).filter((field) => !allowed.includes(field));
     if (unsupported.length || Object.keys(body).length === 0) {
         return { error: unsupported.length ? `Unsupported fields: ${unsupported.join(", ")}.` : "At least one field is required." };
@@ -242,6 +269,11 @@ function validatePositionBody(body, partial = false) {
         const departmentId = parseId(body.departmentId);
         if (!departmentId) return { error: "departmentId must be a positive integer." };
         value.departmentId = departmentId;
+    }
+    if (Object.hasOwn(body, "description")) {
+        const description = normalizeDescription(body.description);
+        if (description.error) return description;
+        value.description = description.value;
     }
     return { value };
 }
@@ -267,7 +299,7 @@ async function createPosition(req, res) {
         }
         const position = await prisma.$transaction(async (transaction) => {
             const created = await transaction.jobPosition.create({
-                data: { name, departmentId },
+                data: { name, departmentId, description: validation.value.description },
                 include: { department: { select: { departmentId: true, name: true } } }
             });
             await writeAudit(
@@ -276,7 +308,11 @@ async function createPosition(req, res) {
                 "position_created",
                 "job_position",
                 created.positionId,
-                { name: created.name, departmentId }
+                {
+                    name: created.name,
+                    departmentId,
+                    ...(created.description !== undefined && { description: created.description })
+                }
             );
             return created;
         });
@@ -335,7 +371,7 @@ async function updatePosition(req, res) {
         const position = await prisma.$transaction(async (transaction) => {
             const updated = await transaction.jobPosition.update({
                 where: { positionId },
-                data: { name, departmentId },
+                data: { ...values, name, departmentId },
                 include: { department: { select: { departmentId: true, name: true } } }
             });
             await writeAudit(

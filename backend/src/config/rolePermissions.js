@@ -2,6 +2,7 @@
 const ROLE_PERMISSIONS = Object.freeze({
     "System Admin": [
         "employees:read",
+        "employees:create",
         "employees:update",
         "departments:read",
         "departments:manage",
@@ -23,6 +24,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     ],
     "HR Manager": [
         "employees:read",
+        "employees:create",
         "employees:update",
         "departments:read",
         "departments:manage",
@@ -44,6 +46,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     ],
     "HR Officer": [
         "employees:read",
+        "employees:create",
         "employees:update",
         "departments:read",
         "departments:manage",

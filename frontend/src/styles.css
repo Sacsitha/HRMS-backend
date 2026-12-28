@@ -340,6 +340,17 @@ p {
   color: #28714d;
 }
 
+.notice-error {
+  margin-top: 16px;
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+
+.notice-error strong {
+  color: #b91c1c;
+}
+
 .notice-mark {
   display: grid;
   width: 17px;

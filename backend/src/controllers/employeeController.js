@@ -302,27 +302,26 @@ function validateEmployeeListQuery(query) {
 
     const filters = {};
 
+    if (query.departmentId !== undefined) {
+        const departmentId = Number(query.departmentId);
+        if (!Number.isSafeInteger(departmentId) || departmentId < 1) {
+            return { error: "departmentId must be a positive integer." };
+        }
+        filters.departmentId = departmentId;
+    }
+
+    if (query.isActive !== undefined) {
+        if (query.isActive !== "true" && query.isActive !== "false") {
+            return { error: "isActive must be true or false." };
+        }
+        filters.isActive = query.isActive === "true";
+    }
+
     for (const field of ["fullName", "email", "phone"]) {
         if (query[field] !== undefined) {
             if (typeof query[field] !== "string" || !query[field].trim()) {
                 return { error: `${field} filter must be a non-empty string.` };
             }
-
-            if (query.departmentId !== undefined) {
-                const departmentId = Number(query.departmentId);
-                if (!Number.isSafeInteger(departmentId) || departmentId < 1) {
-                    return { error: "departmentId must be a positive integer." };
-                }
-                filters.departmentId = departmentId;
-            }
-
-            if (query.isActive !== undefined) {
-                if (query.isActive !== "true" && query.isActive !== "false") {
-                    return { error: "isActive must be true or false." };
-                }
-                filters.isActive = query.isActive === "true";
-            }
-
             filters[field] = { contains: query[field].trim(), mode: "insensitive" };
         }
     }
@@ -376,7 +375,20 @@ async function listEmployees(req, res) {
                     phone: true,
                     isActive: true,
                     department: { select: { departmentId: true, name: true } },
-                    position: { select: { positionId: true, name: true } }
+                    position: { select: { positionId: true, name: true } },
+                    employmentRecords: {
+                        where: { endDate: null },
+                        orderBy: { startDate: "desc" },
+                        take: 1,
+                        select: {
+                            startDate: true,
+                            employmentStatus: true,
+                            employmentType: true,
+                            managerName: true,
+                            workLocation: true,
+                            companyName: true
+                        }
+                    }
                 }
             }),
             prisma.employee.count({ where })

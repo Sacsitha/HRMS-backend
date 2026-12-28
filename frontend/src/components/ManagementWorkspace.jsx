@@ -29,6 +29,7 @@ function EntityForm({
 }) {
   const [values, setValues] = useState(initialValues);
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     setValues(initialValues);
@@ -40,12 +41,20 @@ function EntityForm({
     setError("");
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
-    const result = onSubmit(values);
-    setError(result?.error ?? "");
-    if (!result && mode === "add") {
-      setValues(initialValues);
+    setSubmitting(true);
+    setError("");
+    try {
+      const result = await onSubmit(values);
+      setError(result?.error ?? "");
+      if (!result && mode === "add") {
+        setValues(initialValues);
+      }
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Unable to save this record.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -56,7 +65,7 @@ function EntityForm({
           <h3>{mode === "add" ? `Add ${entityLabel}` : `Edit ${entityLabel}`}</h3>
           <p>{mode === "add" ? "Create a new record" : selectedName || "Select a row to edit"}</p>
         </div>
-        {mode === "edit" && <span className="form-state">Changes save instantly</span>}
+        {mode === "edit" && <span className="form-state">Changes save to the HRMS database</span>}
       </div>
 
       <label className="field">
@@ -92,7 +101,7 @@ function EntityForm({
       <label className="field">
         <span>Description <b>*</b></span>
         <textarea
-          maxLength={240}
+          maxLength={5000}
           name="description"
           onChange={updateField}
           placeholder={`Describe this ${entityLabel.toLowerCase()}`}
@@ -110,8 +119,8 @@ function EntityForm({
             Reset
           </button>
         )}
-        <button className="button button-primary" disabled={mode === "edit" && !selectedName} type="submit">
-          {actionLabel}
+        <button className="button button-primary" disabled={submitting || (mode === "edit" && !selectedName)} type="submit">
+          {submitting ? "Saving..." : actionLabel}
         </button>
       </div>
     </form>
@@ -162,7 +171,7 @@ export default function ManagementWorkspace({
       : departments.reduce((total, department) => total + department.employees, 0);
   const countLabel = type === "position" ? "positions" : "employees";
 
-  function addItem(values) {
+  async function addItem(values) {
     const normalizedName = values.name.trim().toLowerCase();
     const duplicate = items.some((item) => {
       const sameName = item.name.toLowerCase() === normalizedName;
@@ -174,7 +183,7 @@ export default function ManagementWorkspace({
       return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
     }
 
-    onCreate({
+    return onCreate({
       name: values.name.trim(),
       description: values.description.trim(),
       ...(type === "position" ? { departmentId: Number(values.departmentId) } : {}),
@@ -182,7 +191,7 @@ export default function ManagementWorkspace({
     return undefined;
   }
 
-  function editItem(values) {
+  async function editItem(values) {
     if (!selectedItem) return { error: `Select a ${entityLabel.toLowerCase()} first.` };
 
     const normalizedName = values.name.trim().toLowerCase();
@@ -196,7 +205,7 @@ export default function ManagementWorkspace({
       return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
     }
 
-    onUpdate(selectedItem.id, {
+    return onUpdate(selectedItem.id, {
       name: values.name.trim(),
       description: values.description.trim(),
     });
@@ -364,11 +373,11 @@ export default function ManagementWorkspace({
       </div>
 
       <Notice variant="success">
-        <strong>Changes are saved in this preview</strong>
-        <span>Connect these forms to the HRMS API to persist changes for your team.</span>
+        <strong>Changes are saved to the HRMS database</strong>
+        <span>Department and job-position descriptions, names, and department assignments are persisted.</span>
       </Notice>
       <p className="page-footnote">
-        Required fields are marked <b>*</b>. Connect the management screens to your authenticated HRMS API before using real employee data.
+        Required fields are marked <b>*</b>. Changes require an authenticated account with organization-management permission.
       </p>
     </>
   );

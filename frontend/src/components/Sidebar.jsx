@@ -32,18 +32,6 @@ const navigationByRole = {
   ],
 };
 
-const profileNames = {
-  "System Administrator": ["Alex Morgan", "AM"],
-  "HR Manager": ["Jane Doe", "JD"],
-  "HR Officer": ["Priya Silva", "PS"],
-  CEO: ["Jordan Lee", "JL"],
-  "Department Manager": ["Sam Wilson", "SW"],
-  Employee: ["Nimal Perera", "NP"],
-  Recruiter: ["Taylor Kim", "TK"],
-  "Payroll Officer": ["Morgan Reed", "MR"],
-  "Training Coordinator": ["Casey Patel", "CP"],
-};
-
 const iconPaths = {
   dashboard: "M3 3h7v7H3z M14 3h7v4h-7z M14 11h7v10h-7z M3 14h7v7H3z",
   employee: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 8v6 M23 11h-6",
@@ -80,9 +68,10 @@ function NavIcon({ name }) {
   );
 }
 
-export default function Sidebar({ activeRole, activeView, onNavigate }) {
+export default function Sidebar({ activeRole, activeView, onNavigate, onSignOut, profileName }) {
   const links = navigationByRole[activeRole] ?? navigationByRole["HR Manager"];
-  const [name, initials] = profileNames[activeRole] ?? profileNames["HR Manager"];
+  const name = profileName || "Account";
+  const initials = name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 
   return (
     <aside className="sidebar">
@@ -111,8 +100,8 @@ export default function Sidebar({ activeRole, activeView, onNavigate }) {
           <strong>{name}</strong>
           <span>{activeRole}</span>
         </div>
-        <button aria-label="Open profile menu" className="profile-menu" type="button">
-          ···
+        <button aria-label="Sign out" className="profile-menu" onClick={onSignOut} type="button">
+          Sign out
         </button>
       </div>
     </aside>

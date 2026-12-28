@@ -126,10 +126,11 @@ function EmployeeProfilePage({
   departments,
   employee,
   notice,
+  noticeIsError,
+  onDownload,
   onEdit,
   onNavigate,
 }) {
-  const [activeDocument, setActiveDocument] = useState(null);
   const values = getEditValues(employee);
   const department = departments.find((entry) => entry.id === employee.departmentId);
 
@@ -162,13 +163,13 @@ function EmployeeProfilePage({
 
       <div className="employee-edit-access-banner">
         <span aria-hidden="true">i</span>
-        <p><strong>{activeRole} access · Jane Doe</strong><span>You may view this employee’s profile in this static preview. Role examples below are illustrative and do not enforce permissions.</span></p>
+        <p><strong>{activeRole} access</strong><span>Profile and document access is checked by the authenticated HRMS API.</span></p>
       </div>
 
       {notice && (
-        <div className="notice notice-success" role="status">
-          <span aria-hidden="true" className="notice-mark">✓</span>
-          <div><strong>Save confirmation · preview state</strong><span>{notice} No changes were sent to the HRMS server.</span></div>
+        <div className={`notice ${noticeIsError ? "notice-error" : "notice-success"}`} role={noticeIsError ? "alert" : "status"}>
+          <span aria-hidden="true" className="notice-mark">{noticeIsError ? "!" : "✓"}</span>
+          <div><strong>{noticeIsError ? "Request needs attention" : "Saved to HRMS"}</strong><span>{notice}</span></div>
         </div>
       )}
 
@@ -213,81 +214,66 @@ function EmployeeProfilePage({
             ["Contact name", values.emergencyName],
             ["Relationship", values.relationship],
             ["Phone number", values.emergencyPhone],
-            ["Alternative number", values.alternativePhone],
+            ["Alternative number", values.emergencyAlternativePhone],
           ]} />
         </ProfileCard>
 
-        <ProfileCard badge="2 files · HR access" title="Documents">
+        <ProfileCard badge={`${employee.documents?.length ?? 0} files · HR access`} title="Documents">
           <div className="employee-profile-documents">
-            {editDocuments.map((document) => (
+            {(employee.documents ?? []).map((document) => (
               <div className="employee-profile-document" key={document.id}>
                 <span aria-hidden="true" className="employee-document-icon">↗</span>
-                <div><strong>{document.name}</strong><span>PDF · {document.size} · Added 12 Feb 2023</span></div>
-                <button className="dashboard-text-button" onClick={() => setActiveDocument(document)} type="button">View</button>
+                <div><strong>{document.name}</strong><span>{document.mimeType} · {document.size}</span></div>
+                <button className="dashboard-text-button" onClick={() => onDownload(employee, document)} type="button">Download</button>
               </div>
             ))}
+            {!(employee.documents ?? []).length && <p className="employee-document-preview-note">No employee documents have been uploaded.</p>}
           </div>
         </ProfileCard>
       </div>
 
       <ProfileCard badge="Role-based visibility" className="employee-profile-access-scope" title="Access scope">
         <div className="employee-access-scope-grid">
-          <div><span>HR Manager · Jane Doe</span><p>All employee records; personal data and add/edit access.</p></div>
-          <div><span>Line Manager · Kasun Silva</span><p>Assigned-team work details only. Personal ID and documents are hidden.</p></div>
-          <div><span>Employee · Nimal Perera</span><p>Own personal profile only. Other employees’ personal information is hidden.</p></div>
+          <div><span>Authenticated HR roles</span><p>Cross-employee access is granted only by server-side role and permission checks.</p></div>
+          <div><span>Employee account</span><p>Employees may access their own permitted records; other employee records are restricted.</p></div>
         </div>
-        <p className="employee-access-scope-note">Visibility examples only. Server-side authorization must verify role, record ownership and team assignment; this static UI does not enforce access.</p>
+        <p className="employee-access-scope-note">The API remains the authority for record ownership and access permissions.</p>
       </ProfileCard>
-
-      {activeDocument && (
-        <div className="employee-dialog-backdrop" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setActiveDocument(null);
-        }}>
-          <section aria-labelledby="profile-document-title" aria-modal="true" className="employee-dialog" role="dialog">
-            <div className="employee-dialog-heading">
-              <div><h2 id="profile-document-title">{activeDocument.name}</h2><p>Document preview unavailable</p></div>
-              <button aria-label="Close document preview" className="employee-dialog-close" onClick={() => setActiveDocument(null)} type="button">×</button>
-            </div>
-            <p className="employee-document-preview-note">This file is sample metadata only. Documents are not stored or accessible in this preview.</p>
-          </section>
-        </div>
-      )}
     </>
   );
 }
 
-const editDocuments = [
-  { id: "employment-contract", name: "Employment contract.pdf", size: "248 KB" },
-  { id: "national-id", name: "National ID.pdf", size: "186 KB" },
-];
-
 function getEditValues(employee) {
-  const isSampleEmployee = employee?.id === "EMP-001";
   return {
     fullName: employee?.fullName ?? "",
-    dateOfBirth: isSampleEmployee ? "1995-05-18" : "1992-06-12",
-    gender: "Male",
-    nationalId: isSampleEmployee ? "199513900456" : "199206120456",
-    nationality: "Sri Lankan",
-    maritalStatus: "Married",
+    dateOfBirth: employee?.dateOfBirth ?? "",
+    gender: employee?.gender ?? "",
+    nationalId: employee?.nationalId ?? "",
+    nationality: employee?.nationality ?? "",
+    maritalStatus: employee?.maritalStatus ?? "",
     workEmail: employee?.email ?? "",
-    personalEmail: isSampleEmployee ? "nimal.perera@gmail.com" : employee?.email ?? "",
+    personalEmail: employee?.personalEmail ?? "",
     mobileNumber: employee?.phone || "",
-    residentialAddress: "42 Temple Road, Nugegoda",
-    city: "Colombo",
-    postalCode: "10250",
+    employeeAlternativePhone: employee?.employeeAlternativePhone ?? "",
+    residentialAddress: employee?.residentialAddress ?? "",
+    city: employee?.city ?? "",
+    country: employee?.country ?? "",
+    postalCode: employee?.postalCode ?? "",
     departmentId: String(employee?.departmentId ?? ""),
-    position: employee?.jobTitle || "",
-    dateJoined: employee?.joined || "2023-02-12",
-    employmentType: "Full-time · Permanent",
+    positionId: String(employee?.positionId ?? ""),
+    dateJoined: employee?.joined ?? "",
+    employmentType: employee?.employmentType ?? "",
     status: employee?.status ?? "Active",
-    reportingManager: "Kasun Silva",
-    workLocation: "Colombo · Hybrid",
-    company: "HRMS Lanka",
-    emergencyName: "Ama Perera",
-    relationship: "Spouse",
-    emergencyPhone: "+94 71 234 5678",
-    alternativePhone: "+94 11 282 4581",
+    reportingManager: employee?.managerName ?? "",
+    workLocation: employee?.workLocation ?? "",
+    company: employee?.companyName ?? "",
+    emergencyName: employee?.emergencyName ?? "",
+    relationship: employee?.relationship ?? "",
+    emergencyPhone: employee?.emergencyPhone ?? "",
+    emergencyEmail: employee?.emergencyEmail ?? "",
+    emergencyAddress: employee?.emergencyAddress ?? "",
+    emergencyCity: employee?.emergencyCity ?? "",
+    emergencyAlternativePhone: employee?.emergencyAlternativePhone ?? "",
   };
 }
 
@@ -308,6 +294,7 @@ function isValidSriLankaContactNumber(value) {
 }
 
 function EditField({
+  disabled = false,
   error,
   hint,
   label,
@@ -324,7 +311,7 @@ function EditField({
     <label className={className}>
       <span>{label}{required && <> <b>*</b></>}</span>
       {options ? (
-        <select name={name} onChange={onChange} required={required} value={value}>
+        <select disabled={disabled} name={name} onChange={onChange} required={required} value={value}>
           {options.map((option) => {
             const optionValue = typeof option === "string" ? option : option.value;
             const optionLabel = typeof option === "string" ? option : option.label;
@@ -332,7 +319,7 @@ function EditField({
           })}
         </select>
       ) : (
-        <input maxLength={name === "nationalId" ? 12 : undefined} name={name} onChange={onChange} readOnly={readOnly} required={required} type={type} value={value} />
+        <input disabled={disabled} maxLength={name === "nationalId" ? 12 : undefined} name={name} onChange={onChange} readOnly={readOnly} required={required} type={type} value={value} />
       )}
       {readOnly && <span aria-hidden="true" className="employee-readonly-mark">⌑</span>}
       {hint && <small className="employee-field-hint">{hint}</small>}
@@ -356,21 +343,22 @@ function EditSection({ children, index, title, confidential = false }) {
 function EditEmployeeForm({ activeRole, employee, departments, positions, returnView, onNavigate, onUpdate }) {
   const initialValues = useMemo(() => getEditValues(employee), [employee]);
   const [values, setValues] = useState(initialValues);
-  const [documents, setDocuments] = useState(editDocuments);
+  const [documents, setDocuments] = useState(() => employee?.documents ?? []);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState("");
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const currentPositions = positions.filter((position) => String(position.departmentId) === values.departmentId);
   const isDirty = JSON.stringify(values) !== JSON.stringify(initialValues)
-    || JSON.stringify(documents) !== JSON.stringify(editDocuments);
+    || documents.some((document) => Boolean(document.file));
 
   function updateField(event) {
     const { name, value } = event.target;
     setValues((current) => {
       if (name !== "departmentId") return { ...current, [name]: value };
       const nextPositions = positions.filter((position) => String(position.departmentId) === value);
-      return { ...current, departmentId: value, position: nextPositions[0]?.name ?? "" };
+      return { ...current, departmentId: value, positionId: String(nextPositions[0]?.id ?? "") };
     });
     setErrors((current) => ({ ...current, [name]: "" }));
     setFormError("");
@@ -392,7 +380,7 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
     }
     setDocuments((current) => current.map((document, documentIndex) => (
       index === documentIndex
-        ? { id: document.id, name: file.name, size: `${Math.max(1, Math.round(file.size / 1024))} KB` }
+        ? { ...document, file, name: file.name, size: `${Math.max(1, Math.round(file.size / 1024))} KB` }
         : document
     )));
     setFormError("");
@@ -414,7 +402,7 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
     }
     setDocuments((current) => [
       ...current,
-      { id: `document-${Date.now()}`, name: file.name, size: `${Math.max(1, Math.round(file.size / 1024))} KB` },
+      { id: `document-${Date.now()}`, file, name: file.name, size: `${Math.max(1, Math.round(file.size / 1024))} KB` },
     ]);
     setFormError("");
     setConfirmDiscard(false);
@@ -429,19 +417,24 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
     onNavigate(returnView);
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
+    if (saving) return;
     const nextErrors = {};
     const mobileNumber = normalizeSriLankaMobile(values.mobileNumber);
     const emergencyNumber = normalizeSriLankaMobile(values.emergencyPhone);
-    const hasAlternativeNumber = values.alternativePhone.trim().length > 0;
+    const hasAlternativeNumber = values.emergencyAlternativePhone.trim().length > 0;
+    const hasEmployeeAlternativeNumber = values.employeeAlternativePhone.trim().length > 0;
     if (!mobileNumber) nextErrors.mobileNumber = "Incomplete number. Use +94 77 123 4567.";
     if (!/^(?:\d{12}|\d{9}[vVxX])$/.test(values.nationalId.trim())) {
       nextErrors.nationalId = "Enter 12 digits or 9 digits followed by V / X.";
     }
     if (!emergencyNumber) nextErrors.emergencyPhone = "Enter a valid Sri Lankan mobile number.";
-    if (hasAlternativeNumber && !isValidSriLankaContactNumber(values.alternativePhone)) {
-      nextErrors.alternativePhone = "Enter a valid Sri Lankan contact number.";
+    if (hasAlternativeNumber && !isValidSriLankaContactNumber(values.emergencyAlternativePhone)) {
+      nextErrors.emergencyAlternativePhone = "Enter a valid Sri Lankan contact number.";
+    }
+    if (hasEmployeeAlternativeNumber && !isValidSriLankaContactNumber(values.employeeAlternativePhone)) {
+      nextErrors.employeeAlternativePhone = "Enter a valid Sri Lankan contact number.";
     }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
@@ -449,20 +442,49 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
       return;
     }
 
-    const result = onUpdate(employee.id, {
+    setSaving(true);
+    try {
+      const result = await onUpdate(employee.id, {
       fullName: values.fullName,
       email: values.workEmail,
       phone: mobileNumber,
+      dateOfBirth: values.dateOfBirth,
+      gender: values.gender,
+      nationalId: values.nationalId,
+      nationality: values.nationality,
+      maritalStatus: values.maritalStatus,
+      personalEmail: values.personalEmail,
+      residentialAddress: values.residentialAddress,
+      city: values.city,
+      country: values.country,
+      postalCode: values.postalCode,
+      employeeAlternativePhone: values.employeeAlternativePhone,
       departmentId: Number(values.departmentId),
-      jobTitle: values.position,
-      joined: values.dateJoined,
-      status: values.status,
-    });
-    if (result?.error) {
-      setFormError(result.error);
-      return;
+      positionId: Number(values.positionId),
+      startDate: values.dateJoined,
+      employmentType: values.employmentType,
+      reportingManager: values.reportingManager,
+      workLocation: values.workLocation,
+      company: values.company,
+      emergencyName: values.emergencyName,
+      relationship: values.relationship,
+      emergencyPhone,
+      emergencyEmail: values.emergencyEmail,
+      emergencyAddress: values.emergencyAddress,
+      emergencyCity: values.emergencyCity,
+      emergencyAlternativePhone: values.emergencyAlternativePhone,
+      documents,
+      });
+      if (result?.error) {
+        setFormError(result.error);
+        setSaving(false);
+        return;
+      }
+      onNavigate(returnView);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Unable to save employee changes.");
+      setSaving(false);
     }
-    onNavigate(returnView);
   }
 
   if (!employee) {
@@ -480,9 +502,9 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
     label: department.name,
   }));
   const positionOptions = [
-    ...currentPositions.map((position) => ({ value: position.name, label: position.name })),
-    ...(values.position && !currentPositions.some((position) => position.name === values.position)
-      ? [{ value: values.position, label: values.position }]
+    ...currentPositions.map((position) => ({ value: String(position.id), label: position.name })),
+    ...(values.positionId && !currentPositions.some((position) => String(position.id) === values.positionId)
+      ? [{ value: values.positionId, label: employee.jobTitle }]
       : []),
   ];
 
@@ -496,13 +518,13 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
         </div>
         <div className="employee-heading-actions">
           <button className="button button-secondary" onClick={handleCancel} type="button">Cancel</button>
-          <button className="button button-primary" form="edit-employee-form" type="submit">Save Changes</button>
+          <button className="button button-primary" disabled={saving} form="edit-employee-form" type="submit">{saving ? "Saving..." : "Save Changes"}</button>
         </div>
       </header>
 
       <div className="employee-edit-access-banner">
         <span aria-hidden="true">i</span>
-        <p><strong>{activeRole} · Edit preview</strong><span>Update this employee’s personal and work information. Fields marked * are required. Employee ID is read-only.</span></p>
+        <p><strong>{activeRole} · Employee management</strong><span>Changes are validated and saved through the HRMS API. Employee ID is generated by the server.</span></p>
       </div>
 
       {formError && (
@@ -531,7 +553,9 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
             <EditField error={errors.mobileNumber} hint={errors.mobileNumber ? "" : "Must be unique within the organization."} label="Mobile number" name="mobileNumber" onChange={updateField} required type="tel" value={values.mobileNumber} />
             <EditField label="Residential address" name="residentialAddress" onChange={updateField} required value={values.residentialAddress} />
             <EditField label="City" name="city" onChange={updateField} required value={values.city} />
+            <EditField label="Country" name="country" onChange={updateField} required value={values.country} />
             <EditField label="Postal code" name="postalCode" onChange={updateField} required value={values.postalCode} />
+            <EditField error={errors.employeeAlternativePhone} label="Alternative number" name="employeeAlternativePhone" onChange={updateField} type="tel" value={values.employeeAlternativePhone} />
           </div>
         </EditSection>
 
@@ -539,12 +563,12 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
           <div className="employee-edit-grid">
             <EditField label="Employee ID · Read-only" name="employeeId" onChange={() => {}} readOnly value={employee.id} />
             <EditField label="Department" name="departmentId" onChange={updateField} options={departmentOptions} required value={values.departmentId} />
-            <EditField label="Job position" name="position" onChange={updateField} options={positionOptions} required value={values.position} />
+            <EditField label="Job position" name="positionId" onChange={updateField} options={positionOptions} required value={values.positionId} />
             <EditField label="Date joined" name="dateJoined" onChange={updateField} required type="date" value={values.dateJoined} />
-            <EditField label="Employment type" name="employmentType" onChange={updateField} options={["Full-time · Permanent", "Part-time · Permanent", "Contract", "Intern"]} required value={values.employmentType} />
-            <EditField label="Status" name="status" onChange={updateField} options={["Active", "Inactive"]} required value={values.status} />
-            <EditField label="Reporting manager" name="reportingManager" onChange={updateField} options={["Kasun Silva", "Jane Doe", "No manager"]} required value={values.reportingManager} />
-            <EditField label="Work location" name="workLocation" onChange={updateField} options={["Colombo · Hybrid", "Colombo · On-site", "Remote"]} value={values.workLocation} />
+            <EditField label="Employment type" name="employmentType" onChange={updateField} options={["Permanent", "Part-time", "Contract", "Intern"]} required value={values.employmentType} />
+            <EditField disabled hint="Use the offboarding/reactivation workflow to change employment status." label="Status" name="status" onChange={() => {}} options={["Active", "Inactive"]} required value={values.status} />
+            <EditField label="Reporting manager" name="reportingManager" onChange={updateField} required value={values.reportingManager} />
+            <EditField label="Work location" name="workLocation" onChange={updateField} value={values.workLocation} />
             <EditField label="Company" name="company" onChange={updateField} value={values.company} />
           </div>
         </EditSection>
@@ -554,8 +578,11 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
             <EditField label="Contact name" name="emergencyName" onChange={updateField} required value={values.emergencyName} />
             <EditField label="Relationship" name="relationship" onChange={updateField} options={["Spouse", "Parent", "Sibling", "Child", "Other"]} required value={values.relationship} />
             <EditField error={errors.emergencyPhone} label="Phone number" name="emergencyPhone" onChange={updateField} required type="tel" value={values.emergencyPhone} />
+            <EditField label="Email" name="emergencyEmail" onChange={updateField} type="email" value={values.emergencyEmail} />
+            <EditField label="Address" name="emergencyAddress" onChange={updateField} required value={values.emergencyAddress} />
+            <EditField label="City" name="emergencyCity" onChange={updateField} required value={values.emergencyCity} />
             <div className="employee-edit-full-width">
-              <EditField error={errors.alternativePhone} hint="Optional · Include the country code." label="Alternative number" name="alternativePhone" onChange={updateField} type="tel" value={values.alternativePhone} />
+              <EditField error={errors.emergencyAlternativePhone} hint="Optional · Include the country code." label="Alternative number" name="emergencyAlternativePhone" onChange={updateField} type="tel" value={values.emergencyAlternativePhone} />
             </div>
           </div>
         </EditSection>
@@ -582,10 +609,10 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
         {formError && <p className="employee-form-error" role="alert">{formError}</p>}
 
         <div className="employee-edit-bottom-actions">
-          <p>Changes are held in this browser preview and are not submitted to the HRMS database.</p>
+          <p>Changes are submitted to the HRMS database after validation.</p>
           <div>
-            <button className="button button-secondary" onClick={handleCancel} type="button">Cancel</button>
-            <button className="button button-primary" type="submit">Save Changes</button>
+            <button className="button button-secondary" disabled={saving} onClick={handleCancel} type="button">Cancel</button>
+            <button className="button button-primary" disabled={saving} type="submit">{saving ? "Saving..." : "Save Changes"}</button>
           </div>
         </div>
       </form>
@@ -599,7 +626,7 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
           </div>
         </section>
       )}
-      <p className="employee-permission-note">HR-only edit view. Backend authorization is required; this static preview does not enforce permissions.</p>
+      <p className="employee-permission-note">Sensitive profile, employment, contact, and document access is authorized by the backend.</p>
     </>
   );
 }
@@ -609,6 +636,7 @@ function EmployeeDirectory({
   departments,
   employees,
   notice,
+  noticeIsError,
   onEdit,
   onNavigate,
   onView,
@@ -743,30 +771,22 @@ function EmployeeDirectory({
         </div>
       </section>
 
-      {notice && <div className="notice notice-success" role="status"><span aria-hidden="true" className="notice-mark">✓</span><div><strong>{notice}</strong><span>Changes are visible in this browser preview only.</span></div></div>}
+      {notice && <div className={`notice ${noticeIsError ? "notice-error" : "notice-success"}`} role={noticeIsError ? "alert" : "status"}><span aria-hidden="true" className="notice-mark">{noticeIsError ? "!" : "✓"}</span><div><strong>{notice}</strong><span>{noticeIsError ? "Check the employee record before retrying." : "Changes are saved through the HRMS API."}</span></div></div>}
     </>
   );
 }
 
-function nextEmployeeId(employees) {
-  const highestId = employees.reduce((highest, employee) => {
-    const numericId = Number(String(employee.id).replace(/\D/g, ""));
-    return Number.isFinite(numericId) ? Math.max(highest, numericId) : highest;
-  }, 0);
-  return `EMP-${String(highestId + 1).padStart(3, "0")}`;
-}
-
-function getEmployeeFormFields(departments, employees) {
+function getEmployeeFormFields(departments, positions) {
   return [
     {
       title: "Personal details",
       description: "Required for employee directory and HR records.",
       fields: [
         { label: "Full name", name: "fullName", required: true, autoComplete: "name" },
-        { label: "NIC / ID number", name: "nationalId", required: true, maxLength: 30 },
+        { label: "NIC / ID number", name: "nationalId", required: true, maxLength: 12 },
         { label: "Date of birth", name: "dateOfBirth", type: "date", required: true },
         { label: "Gender", name: "gender", type: "select", required: true, options: ["Female", "Male", "Non-binary", "Prefer not to say"] },
-        { label: "Nationality", name: "nationality", required: true, defaultValue: "Sri Lankan" },
+        { label: "Nationality", name: "nationality", required: true },
         { label: "Marital status", name: "maritalStatus", type: "select", required: true, options: ["Single", "Married", "Divorced", "Widowed", "Prefer not to say"] },
       ],
     },
@@ -776,24 +796,25 @@ function getEmployeeFormFields(departments, employees) {
       fields: [
         { label: "Email", name: "email", type: "email", required: true, autoComplete: "email" },
         { label: "Phone", name: "phone", type: "tel", required: true, autoComplete: "tel", maxLength: 20 },
+        { label: "Personal email", name: "personalEmail", type: "email" },
         { label: "Address", name: "address", required: true, autoComplete: "street-address" },
         { label: "City", name: "city", required: true, autoComplete: "address-level2" },
-        { label: "Country", name: "country", required: true, defaultValue: "Sri Lanka", autoComplete: "country-name" },
+        { label: "Country", name: "country", required: true, autoComplete: "country-name" },
         { label: "ZIP code", name: "zipCode", required: true, maxLength: 16, autoComplete: "postal-code" },
+        { label: "Alternative phone", name: "employeeAlternativePhone", type: "tel", maxLength: 30 },
       ],
     },
     {
       title: "Employment details",
       description: "Core employment information used for directory and role-based access.",
       fields: [
-        { label: "Employee ID", name: "employeeId", required: true, defaultValue: nextEmployeeId(employees) },
         { label: "Department", name: "departmentId", type: "select", required: true, options: departments.map((department) => ({ value: String(department.id), label: department.name })) },
-        { label: "Job title", name: "jobTitle", required: true },
-        { label: "Role", name: "role", type: "select", required: true, options: ["Employee", "HR Officer", "Department Manager", "Recruiter", "Payroll Officer", "Training Coordinator"] },
+        { label: "Job title", name: "positionId", type: "select", required: true, options: positions.map((position) => ({ value: String(position.id), label: position.name })) },
         { label: "Start date", name: "startDate", type: "date", required: true },
-        { label: "Manager", name: "manager", required: true, defaultValue: "Jane Doe" },
-        { label: "Status", name: "status", type: "select", required: true, options: ["Active", "Inactive"] },
+        { label: "Manager", name: "manager", required: true },
         { label: "Employee type", name: "employeeType", type: "select", required: true, options: ["Permanent", "Contract", "Intern", "Part-time"] },
+        { label: "Work location", name: "workLocation" },
+        { label: "Company", name: "company" },
       ],
     },
     {
@@ -806,21 +827,30 @@ function getEmployeeFormFields(departments, employees) {
         { label: "Email", name: "emergencyEmail", type: "email" },
         { label: "Address", name: "emergencyAddress", required: true },
         { label: "City", name: "emergencyCity", required: true },
+        { label: "Alternative phone", name: "emergencyAlternativePhone", type: "tel", maxLength: 30 },
       ],
     },
   ];
 }
 
-function EmployeeForm({ departments, employees, onCreate, onNavigate }) {
-  const fields = useMemo(() => getEmployeeFormFields(departments, employees), [departments, employees]);
+function EmployeeForm({ departments, positions, onCreate, onNavigate }) {
+  const fields = useMemo(() => getEmployeeFormFields(departments, positions), [departments, positions]);
   const [values, setValues] = useState(() => Object.fromEntries(
     fields.flatMap((section) => section.fields.map((field) => [field.name, field.defaultValue ?? ""])),
   ));
   const [documents, setDocuments] = useState({});
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   function updateField(event) {
-    setValues((current) => ({ ...current, [event.target.name]: event.target.value }));
+    const { name, value } = event.target;
+    setValues((current) => name === "departmentId"
+      ? {
+          ...current,
+          departmentId: value,
+          positionId: positions.find((position) => String(position.departmentId) === value)?.id?.toString() ?? "",
+        }
+      : { ...current, [name]: value });
     setError("");
   }
 
@@ -836,22 +866,26 @@ function EmployeeForm({ departments, employees, onCreate, onNavigate }) {
       event.target.value = "";
       return;
     }
-    setDocuments((current) => ({ ...current, [key]: file.name }));
+    setDocuments((current) => ({ ...current, [key]: file }));
     setError("");
   }
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
-    const result = onCreate({
-      ...values,
-      departmentId: Number(values.departmentId),
-      joined: values.startDate,
-    });
-    if (result?.error) {
-      setError(result.error);
-      return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const result = await onCreate({ ...values, documents });
+      if (result?.error) {
+        setError(result.error);
+        return;
+      }
+      onNavigate("directory");
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Unable to create the employee.");
+    } finally {
+      setSubmitting(false);
     }
-    onNavigate("directory");
   }
 
   return (
@@ -864,13 +898,13 @@ function EmployeeForm({ departments, employees, onCreate, onNavigate }) {
         </div>
         <div className="employee-heading-actions">
           <button className="button button-secondary" onClick={() => onNavigate("directory")} type="button">Cancel</button>
-          <button className="button button-primary" form="employee-form" type="submit">Submit</button>
+          <button className="button button-primary" disabled={submitting} form="employee-form" type="submit">{submitting ? "Creating..." : "Submit"}</button>
         </div>
       </header>
 
       <div className="employee-preview-warning" role="note">
         <span aria-hidden="true">i</span>
-        <p><strong>Preview only.</strong> Form details and selected documents are not uploaded or saved to the HRMS database.</p>
+        <p><strong>Account setup.</strong> Employee ID is generated by the server, the Employee role is assigned by default, and a password setup link is emailed after creation.</p>
       </div>
 
       <form className="employee-form" id="employee-form" onSubmit={submit}>
@@ -893,7 +927,10 @@ function EmployeeForm({ departments, employees, onCreate, onNavigate }) {
                       value={values[field.name]}
                     >
                       <option value="">Select {field.label.toLowerCase()}</option>
-                      {field.options.map((option) => {
+                      {(field.name === "positionId"
+                        ? positions.filter((position) => String(position.departmentId) === String(values.departmentId))
+                          .map((position) => ({ value: String(position.id), label: position.name }))
+                        : field.options).map((option) => {
                         const optionValue = typeof option === "string" ? option : option.value;
                         const optionLabel = typeof option === "string" ? option : option.label;
                         return <option key={optionValue} value={optionValue}>{optionLabel}</option>;
@@ -927,17 +964,17 @@ function EmployeeForm({ departments, employees, onCreate, onNavigate }) {
                 <input accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(event) => chooseDocument(key, event)} type="file" />
                 <span aria-hidden="true" className="employee-upload-icon">↑</span>
                 <strong>{documents[key] ? "Document selected" : `Upload ${title.toLowerCase()}`}</strong>
-                <span>{documents[key] || "PDF, JPG, PNG · Max 5 MB"}</span>
+                <span>{documents[key]?.name || "PDF, JPG, PNG · Max 5 MB"}</span>
               </label>
             ))}
           </div>
-          <p className="employee-document-note">Selected files remain in this page only and are discarded when you leave. Do not use real identity, bank, or medical documents in this preview.</p>
+          <p className="employee-document-note">Files are uploaded to the employee’s private document store after the profile is created.</p>
         </section>
 
         {error && <p className="employee-form-error" role="alert">{error}</p>}
         <div className="employee-form-bottom-actions">
           <button className="button button-secondary" onClick={() => onNavigate("directory")} type="button">Cancel</button>
-          <button className="button button-primary" type="submit">Create employee</button>
+          <button className="button button-primary" disabled={submitting} type="submit">{submitting ? "Creating..." : "Create employee"}</button>
         </div>
       </form>
     </>
@@ -952,7 +989,9 @@ export default function EmployeeWorkspace({
   employees,
   selectedEmployeeId,
   notice,
+  noticeIsError,
   onCreate,
+  onDownload,
   onEdit,
   onNavigate,
   onUpdate,
@@ -960,7 +999,7 @@ export default function EmployeeWorkspace({
   positions,
 }) {
   if (activeView === "addEmployee") {
-    return <EmployeeForm departments={departments} employees={employees} onCreate={onCreate} onNavigate={onNavigate} />;
+    return <EmployeeForm departments={departments} positions={positions} onCreate={onCreate} onNavigate={onNavigate} />;
   }
   if (activeView === "viewEmployee") {
     const employee = employees.find((entry) => entry.id === selectedEmployeeId);
@@ -979,6 +1018,8 @@ export default function EmployeeWorkspace({
         departments={departments}
         employee={employee}
         notice={notice}
+        noticeIsError={noticeIsError}
+        onDownload={onDownload}
         onEdit={onEdit}
         onNavigate={onNavigate}
       />
@@ -997,6 +1038,7 @@ export default function EmployeeWorkspace({
       departments={departments}
       employees={employees}
       notice={notice}
+      noticeIsError={noticeIsError}
       onEdit={onEdit}
       onNavigate={onNavigate}
       onView={onView}

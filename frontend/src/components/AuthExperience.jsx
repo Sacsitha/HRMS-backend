@@ -1,32 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { apiRequest } from "../api/client.js";
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
-
-async function postAuthRequest(endpoint, payload) {
-  let response;
-  try {
-    response = await fetch(`${API_BASE_URL}/api/auth/${endpoint}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    throw new Error("Unable to connect to the HRMS server. Please try again.");
-  }
-
-  let result;
-  try {
-    result = await response.json();
-  } catch {
-    throw new Error("The HRMS server returned an invalid response.");
-  }
-
-  if (!response.ok) {
-    throw new Error(typeof result.error === "string" ? result.error : "The request could not be completed.");
-  }
-
-  return result;
+function getPasswordSetupToken() {
+  return new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
 }
 
 function BrandLockup() {
@@ -101,9 +77,12 @@ function CodeField({ label, value, onChange, disabled }) {
 }
 
 export default function AuthExperience({ onAuthenticated }) {
-  const [screen, setScreen] = useState("login");
+  const [resetToken, setResetToken] = useState(getPasswordSetupToken);
+  const [screen, setScreen] = useState(() => (getPasswordSetupToken() ? "reset" : "login"));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [rememberEmail, setRememberEmail] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [challengeId, setChallengeId] = useState("");
@@ -139,7 +118,10 @@ export default function AuthExperience({ onAuthenticated }) {
   const formattedTime = `${String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:${String(secondsLeft % 60).padStart(2, "0")}`;
 
   async function startLogin() {
-    const result = await postAuthRequest("login", { email: email.trim(), password });
+    const result = await apiRequest("/api/auth/login", {
+      method: "POST",
+      body: { email: email.trim(), password },
+    });
     if (typeof result.challengeId !== "string" || !Number.isFinite(result.expiresIn) || result.expiresIn <= 0) {
       throw new Error("The server did not return a valid verification challenge.");
     }
@@ -191,10 +173,9 @@ export default function AuthExperience({ onAuthenticated }) {
     setBusy(true);
     setError("");
     try {
-      const result = await postAuthRequest("verify-otp", {
-        challengeId,
-        emailOtp,
-        smsOtp,
+      const result = await apiRequest("/api/auth/verify-otp", {
+        method: "POST",
+        body: { challengeId, emailOtp, smsOtp },
       });
       if (typeof result.token !== "string" || !result.token) {
         throw new Error("The server did not return a valid sign-in session.");
@@ -226,10 +207,44 @@ export default function AuthExperience({ onAuthenticated }) {
     setError("");
     setNotice("");
     try {
-      const result = await postAuthRequest("password-reset/request", { email: email.trim() });
+      const result = await apiRequest("/api/auth/password-reset/request", {
+        method: "POST",
+        body: { email: email.trim() },
+      });
       setNotice(result.message || "If an account exists for that email, reset instructions will be sent.");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to request a password reset.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitPasswordReset(event) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      setError("Choose a password between 8 and 128 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("The password confirmation does not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await apiRequest("/api/auth/password-reset/confirm", {
+        method: "POST",
+        body: { token: resetToken, newPassword },
+      });
+      setNewPassword("");
+      setConfirmPassword("");
+      setResetToken("");
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+      setScreen("login");
+      setNotice(result.message || "Password set successfully. Sign in with your new password.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to set your password.");
     } finally {
       setBusy(false);
     }
@@ -373,6 +388,47 @@ export default function AuthExperience({ onAuthenticated }) {
               <button className="auth-submit" disabled={busy} type="submit">
                 {busy ? "Sending..." : "Send reset instructions"}
               </button>
+            </form>
+          </>
+        )}
+
+        {screen === "reset" && (
+          <>
+            <header className="auth-heading">
+              <p className="auth-eyebrow">ACCOUNT SETUP</p>
+              <h1 id="auth-heading">Set your password</h1>
+              <p>Choose a password to activate your HRMS account.</p>
+            </header>
+            <form className="auth-form" onSubmit={submitPasswordReset}>
+              <label className="auth-label" htmlFor="new-password">New password</label>
+              <input
+                autoComplete="new-password"
+                className="auth-input"
+                id="new-password"
+                maxLength={128}
+                minLength={8}
+                onChange={(event) => setNewPassword(event.target.value)}
+                required
+                type="password"
+                value={newPassword}
+              />
+              <label className="auth-label" htmlFor="confirm-password">Confirm password</label>
+              <input
+                autoComplete="new-password"
+                className="auth-input"
+                id="confirm-password"
+                maxLength={128}
+                minLength={8}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                required
+                type="password"
+                value={confirmPassword}
+              />
+              {error && <p className="auth-message auth-message-error" role="alert">{error}</p>}
+              <button className="auth-submit" disabled={busy || !resetToken} type="submit">
+                {busy ? "Saving password..." : "Set password"}
+              </button>
+              {!resetToken && <p className="auth-message auth-message-error" role="alert">This setup link is invalid or missing its token.</p>}
             </form>
           </>
         )}
