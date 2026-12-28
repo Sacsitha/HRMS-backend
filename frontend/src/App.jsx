@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import Dashboard from "./components/Dashboard.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import { initialDepartments, initialPositions } from "./data.js";
@@ -29,7 +30,8 @@ function PlaceholderPage({ name }) {
 }
 
 export default function App() {
-  const [activeView, setActiveView] = useState("departments");
+  const [activeView, setActiveView] = useState("dashboard");
+  const [activeRole, setActiveRole] = useState("HR Manager");
   const [departments, setDepartments] = useState(initialDepartments);
   const [positions, setPositions] = useState(initialPositions);
 
@@ -66,21 +68,26 @@ export default function App() {
     );
   }
 
+  function changeRole(role) {
+    setActiveRole(role);
+    setActiveView("dashboard");
+  }
+
   const managementPage =
     activeView === "departments" || activeView === "positions";
 
   return (
     <div className="app-shell">
-      <Sidebar activeView={activeView} onNavigate={setActiveView} />
+      <Sidebar activeRole={activeRole} activeView={activeView} onNavigate={setActiveView} />
       <main className="main-content">
         <header className="mobile-header">
           <a className="brand" href="#" onClick={() => setActiveView("dashboard")}>HRMS<span>.</span></a>
-          <button className="mobile-nav-button" onClick={() => setActiveView(activeView === "departments" ? "positions" : "departments")} type="button">
-            {activeView === "positions" ? "Departments" : "Job positions"}
-          </button>
+          <span className="mobile-role">{activeRole}</span>
         </header>
         <div className="workspace">
-          {managementPage ? (
+          {activeView === "dashboard" ? (
+            <Dashboard activeRole={activeRole} onRoleChange={changeRole} />
+          ) : managementPage ? (
             <ManagementWorkspace
               departments={departments}
               entityLabel={activeView === "departments" ? "Department" : "Job Position"}
