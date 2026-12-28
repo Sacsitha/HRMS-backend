@@ -1,6 +1,7 @@
 const leaveTypeService = require('../services/leaveType.service');
 const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
 
+// Read routes require authentication (enforced at the router).
 const getAllLeaveTypes = async (req, res, next) => {
   try {
     const leaveTypes = await leaveTypeService.getAllLeaveTypes();
@@ -35,6 +36,7 @@ const getLeaveTypeById = async (req, res, next) => {
   }
 };
 
+// Mutation routes require HR Manager or System Admin (enforced at the router).
 const createLeaveType = async (req, res, next) => {
   try {
     const leaveType = await leaveTypeService.createLeaveType(req.body);
@@ -62,6 +64,7 @@ const updateLeaveType = async (req, res, next) => {
   }
 };
 
+// Soft-deactivates the leave type so historical leave requests remain intact.
 const deleteLeaveType = async (req, res, next) => {
   try {
     const leaveTypeId = parsePositiveInteger(req.params.id, 'id');

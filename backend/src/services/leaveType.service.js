@@ -43,6 +43,7 @@ const getLeaveTypeById = async (id) => prisma.leaveType.findUnique({
   where: { leaveTypeId: parsePositiveInteger(id, 'id') }
 });
 
+// Allow-list supported fields so callers cannot toggle internal flags like isActive.
 const createLeaveType = async (data) => {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw createError('Request body must be an object', 400, 'INVALID_INPUT');
@@ -94,6 +95,7 @@ const updateLeaveType = async (id, data) => {
   }
 };
 
+// Soft-delete preserves foreign-key references from existing leave requests.
 const deleteLeaveType = async (id) => {
   try {
     return await prisma.leaveType.update({

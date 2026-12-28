@@ -24,6 +24,7 @@ const requireManagedEmployee = (employeeIds, employeeId) => {
   }
 };
 
+// Recompute duration from stored dates instead of trusting cached totalDays.
 const getStoredDuration = (request) => {
   try {
     return calculateInclusiveDays(request.startDate, request.endDate);
@@ -32,6 +33,7 @@ const getStoredDuration = (request) => {
   }
 };
 
+// Runs in a Serializable transaction so two overlapping submissions cannot both pass.
 const applyLeave = async (employeeId, data) => {
   const id = await requireEmployee(employeeId);
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -105,6 +107,7 @@ const getLeaveBalance = async (employeeId) => {
     select: { leaveTypeId: true, startDate: true, endDate: true }
   });
 
+  // Balance is derived from APPROVED requests on every read so it cannot drift.
   return leaveTypes.map((leaveType) => {
     const used = approved
       .filter((request) => request.leaveTypeId === leaveType.leaveTypeId)
@@ -156,6 +159,7 @@ const getAllLeaves = async (managedEmployeeIds) => {
   });
 };
 
+// Conditional updateMany on status = PENDING prevents two managers deciding the same request.
 const reviewLeave = async (leaveRequestId, reviewerEmployeeId, managedEmployeeIds, status) => {
   const requestId = parsePositiveInteger(leaveRequestId, 'leaveRequestId');
   const reviewerId = parsePositiveInteger(reviewerEmployeeId, 'reviewerEmployeeId');

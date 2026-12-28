@@ -1,5 +1,6 @@
 const { createError } = require('./leaveAttendanceErrors');
 
+// Strict positive-integer check rejects partial strings like "4x" or decimals.
 const parsePositiveInteger = (value, fieldName) => {
   const isValidNumber = Number.isSafeInteger(value) && value > 0;
   const isValidString = typeof value === 'string' && /^[1-9]\d*$/.test(value);
@@ -16,6 +17,7 @@ const parsePositiveInteger = (value, fieldName) => {
   return parsed;
 };
 
+// Parses YYYY-MM-DD at UTC midnight and rejects rolled-over dates (e.g. Feb 30).
 const parseIsoDate = (value, fieldName) => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw createError(`${fieldName} must be a valid YYYY-MM-DD date`, 400, 'INVALID_DATE');
@@ -29,6 +31,7 @@ const parseIsoDate = (value, fieldName) => {
   return date;
 };
 
+// Counts both start and end days (e.g. Mon to Mon = 1 day, Mon to Wed = 3 days).
 const calculateInclusiveDays = (startDate, endDate) => {
   const start = startDate instanceof Date ? startDate : parseIsoDate(startDate, 'startDate');
   const end = endDate instanceof Date ? endDate : parseIsoDate(endDate, 'endDate');

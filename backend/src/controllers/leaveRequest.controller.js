@@ -6,6 +6,7 @@ const {
 
 const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
 
+// Submit a leave request on behalf of the authenticated employee only.
 const applyLeave = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
@@ -14,6 +15,7 @@ const applyLeave = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Return leave history belonging to the authenticated employee.
 const getMyLeaves = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
@@ -22,6 +24,7 @@ const getMyLeaves = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Compute remaining balance dynamically from approved leave dates.
 const getLeaveBalance = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
@@ -30,6 +33,7 @@ const getLeaveBalance = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Only the owner of a PENDING leave request can cancel it.
 const cancelLeave = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
@@ -39,6 +43,7 @@ const cancelLeave = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Manager queue filtered to employees in managedEmployeeIds.
 const getPendingLeaves = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -47,6 +52,7 @@ const getPendingLeaves = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Full leave history for employees in managedEmployeeIds.
 const getAllLeaves = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -55,6 +61,7 @@ const getAllLeaves = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Approve a PENDING request inside the manager's verified scope.
 const approveLeave = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -68,6 +75,7 @@ const approveLeave = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Reject a PENDING request inside the manager's verified scope.
 const rejectLeave = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);

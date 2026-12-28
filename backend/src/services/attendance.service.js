@@ -10,6 +10,7 @@ const requireEmployee = async (employeeId) => {
   return id;
 };
 
+// Converts month/year to inclusive UTC day boundaries for monthly queries.
 const getDateRange = (month, year) => {
   const validMonth = parsePositiveInteger(month, 'month');
   const validYear = parsePositiveInteger(year, 'year');
@@ -23,6 +24,8 @@ const getDateRange = (month, year) => {
   };
 };
 
+// Uses server UTC time so clients cannot backdate or spoof attendance.
+// The unique (employeeId, date) index prevents duplicate check-ins (P2002 -> 409).
 const checkIn = async (employeeId) => {
   const id = await requireEmployee(employeeId);
   const now = new Date();
@@ -40,6 +43,8 @@ const checkIn = async (employeeId) => {
   }
 };
 
+// Computes hours worked rounded to 2 decimals; conditional updateMany guards
+// against two simultaneous check-outs overwriting each other.
 const checkOut = async (employeeId) => {
   const id = await requireEmployee(employeeId);
   const now = new Date();

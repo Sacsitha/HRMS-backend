@@ -9,6 +9,7 @@ const {
   parsePositiveInteger
 } = require('../utils/leaveAttendanceValidation');
 
+// Department Manager records check-in for an employee in their verified scope.
 const checkIn = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -20,6 +21,7 @@ const checkIn = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Department Manager records check-out; hours worked are computed server-side.
 const checkOut = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -31,6 +33,7 @@ const checkOut = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Any logged-in employee can view only their own monthly attendance.
 const getMyAttendance = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
@@ -40,6 +43,7 @@ const getMyAttendance = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Manager view is restricted to employees in the manager's verified scope.
 const getEmployeeAttendance = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -51,6 +55,7 @@ const getEmployeeAttendance = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Monthly team report scoped strictly to managedEmployeeIds.
 const getAttendanceReport = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);

@@ -14,6 +14,7 @@ const normalizeManagedEmployeeIds = (ids) => {
   return [...new Set(ids.map((id) => parsePositiveInteger(id, 'managedEmployeeId')))];
 };
 
+// Requires a verified employeeId set by middleware; never falls back to auth userId.
 const getEmployeePrincipal = (req) => {
   const principal = req.leaveAttendancePrincipal;
   if (!principal || principal.employeeId === undefined) {
@@ -26,6 +27,7 @@ const getEmployeePrincipal = (req) => {
   };
 };
 
+// Ensures the caller is a manager with an explicit, validated employee scope array.
 const getManagerPrincipal = (req) => {
   const principal = getEmployeePrincipal(req);
   if (principal.role !== PRINCIPAL_ROLE.MANAGER) {
@@ -37,6 +39,7 @@ const getManagerPrincipal = (req) => {
   return { ...principal, managedEmployeeIds };
 };
 
+// Rejects manager actions targeting employees outside their department scope.
 const assertCanManageEmployee = (principal, employeeId) => {
   const id = parsePositiveInteger(employeeId, 'employeeId');
   if (!principal.managedEmployeeIds.includes(id)) {
