@@ -1,0 +1,363 @@
+const assert = require('node:assert/strict');
+const { after, afterEach, before, test } = require('node:test');
+const jwt = require('jsonwebtoken');
+
+const JWT_SECRET = 'leave-report-principal-test-secret-32b';
+process.env.JWT_SECRET = JWT_SECRET;
+
+const app = require('../src/app');
+const prisma = require('../src/config/prisma');
+const ROLES = require('../src/config/roles');
+const { LEAVE_STATUS } = require('../src/config/leaveStatus');
+const leaveReportService = require('../src/services/leaveReport.service');
+const attachLeaveAttendancePrincipal = require('../src/middleware/leaveAttendancePrincipal');
+
+const originalMethods = [];
+let server;
+let baseUrl;
+
+const replaceMethod = (target, methodName, implementation) => {
+  if (!originalMethods.some((entry) => entry.target === target && entry.methodName === methodName)) {
+    originalMethods.push({ target, methodName, original: target[methodName] });
+  }
+  target[methodName] = implementation;
+};
+
+const restoreMethods = () => {
+  for (const { target, methodName, original } of originalMethods) {
+    target[methodName] = original;
+  }
+  originalMethods.length = 0;
+};
+
+const makeBearerHeader = (userId, roleNames = []) => {
+  const sessionHash = userId.toString(16).padStart(64, '0');
+  replaceMethod(prisma.session, 'findUnique', async ({ where }) => (
+    where.sessionHash === sessionHash
+      ? { userId, expiresAt: new Date(Date.now() + 60_000) }
+      : null
+  ));
+  replaceMethod(prisma.userRole, 'findFirst', async ({ where }) => (
+    roleNames.some((role) => where.role.roleName.in.includes(role))
+      ? { userId }
+      : null
+  ));
+  const token = jwt.sign(
+    { sub: String(userId), sid: sessionHash },
+    JWT_SECRET,
+    { algorithm: 'HS256', expiresIn: 60 }
+  );
+  return { Authorization: `Bearer ${token}` };
+};
+
+const runMiddleware = (middleware, req) => new Promise((resolve) => {
+  middleware(req, {}, (err) => resolve(err));
+});
+
+before(async () => {
+  server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+afterEach(() => {
+  restoreMethods();
+});
+
+after(async () => {
+  restoreMethods();
+  await new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+});
+
+// --- leaveReport.service.js tests ---
+
+test('leaveReport.getLeaveSummary returns totals and mapped item fields', async () => {
+  const reviewedAt = new Date('2026-11-02T09:00:00.000Z');
+  replaceMethod(prisma.leaveRequest, 'findMany', async () => [
+    {
+      id: 1,
+      employeeId: 10,
+      employee: { fullName: 'Ada Lovelace' },
+      leaveType: { name: 'Annual' },
+      reason: 'Family trip',
+      startDate: new Date('2026-11-10T00:00:00.000Z'),
+      endDate: new Date('2026-11-12T00:00:00.000Z'),
+      status: LEAVE_STATUS.APPROVED,
+      reviewer: { fullName: 'Grace Hopper' },
+      reviewedAt
+    },
+    {
+      id: 2,
+      employeeId: 11,
+      employee: { fullName: 'Alan Turing' },
+      leaveType: { name: 'Sick' },
+      reason: 'Checkup',
+      startDate: new Date('2026-11-15T00:00:00.000Z'),
+      endDate: new Date('2026-11-15T00:00:00.000Z'),
+      status: LEAVE_STATUS.PENDING,
+      reviewer: null,
+      reviewedAt: null
+    }
+  ]);
+
+  const result = await leaveReportService.getLeaveSummary();
+
+  assert.deepEqual(result.totals, { PENDING: 1, APPROVED: 1, REJECTED: 0 });
+  assert.equal(result.items.length, 2);
+  assert.deepEqual(result.items[0], {
+    leaveRequestId: 1,
+    employeeId: 10,
+    employeeName: 'Ada Lovelace',
+    leaveType: 'Annual',
+    reason: 'Family trip',
+    startDate: new Date('2026-11-10T00:00:00.000Z'),
+    endDate: new Date('2026-11-12T00:00:00.000Z'),
+    durationDays: 3,
+    status: LEAVE_STATUS.APPROVED,
+    reviewedBy: 'Grace Hopper',
+    reviewedAt
+  });
+  assert.equal(result.items[1].durationDays, 1);
+  assert.equal(result.items[1].reviewedBy, null);
+  assert.equal(result.items[1].reviewedAt, null);
+});
+
+test('leaveReport.getLeaveSummary applies overlap date and status filters', async () => {
+  let capturedWhere;
+  replaceMethod(prisma.leaveRequest, 'findMany', async ({ where }) => {
+    capturedWhere = where;
+    return [];
+  });
+
+  const result = await leaveReportService.getLeaveSummary({
+    from: '2026-10-01',
+    to: '2026-10-31',
+    status: LEAVE_STATUS.REJECTED
+  });
+
+  assert.deepEqual(capturedWhere, {
+    status: LEAVE_STATUS.REJECTED,
+    startDate: { lte: new Date('2026-10-31T00:00:00.000Z') },
+    endDate: { gte: new Date('2026-10-01T00:00:00.000Z') }
+  });
+  assert.deepEqual(result.totals, { PENDING: 0, APPROVED: 0, REJECTED: 0 });
+  assert.deepEqual(result.items, []);
+});
+
+test('leaveReport.getLeaveSummary rejects invalid status, malformed dates, and reversed range', async () => {
+  let queries = 0;
+  replaceMethod(prisma.leaveRequest, 'findMany', async () => {
+    queries += 1;
+    return [];
+  });
+
+  await assert.rejects(
+    leaveReportService.getLeaveSummary({ status: 'CANCELLED' }),
+    { statusCode: 400, code: 'INVALID_INPUT' }
+  );
+  await assert.rejects(
+    leaveReportService.getLeaveSummary({ from: '2026-02-30' }),
+    { statusCode: 400, code: 'INVALID_DATE' }
+  );
+  await assert.rejects(
+    leaveReportService.getLeaveSummary({ from: '2026-10-10', to: '2026-10-05' }),
+    { statusCode: 400, code: 'INVALID_DATE_RANGE' }
+  );
+  assert.equal(queries, 0);
+});
+
+test('leaveReport.getLeaveSummary sets durationDays to null for invalid stored date range', async () => {
+  replaceMethod(prisma.leaveRequest, 'findMany', async () => [
+    {
+      id: 9,
+      employeeId: 12,
+      employee: { fullName: 'Margaret Hamilton' },
+      leaveType: { name: 'Annual' },
+      reason: 'Corrupt dates',
+      startDate: new Date('2026-11-20T00:00:00.000Z'),
+      endDate: new Date('2026-11-18T00:00:00.000Z'),
+      status: LEAVE_STATUS.PENDING,
+      reviewer: null,
+      reviewedAt: null
+    }
+  ]);
+
+  const result = await leaveReportService.getLeaveSummary();
+  assert.equal(result.items[0].durationDays, null);
+  assert.deepEqual(result.totals, { PENDING: 1, APPROVED: 0, REJECTED: 0 });
+});
+
+// --- attachLeaveAttendancePrincipal middleware tests ---
+
+test('attachLeaveAttendancePrincipal rejects unauthenticated requests with 401', async () => {
+  const err = await runMiddleware(attachLeaveAttendancePrincipal, {});
+  assert.equal(err.statusCode, 401);
+  assert.equal(err.code, 'UNAUTHENTICATED');
+});
+
+test('attachLeaveAttendancePrincipal returns 403 when user has no linked employee profile', async () => {
+  replaceMethod(prisma.employee, 'findUnique', async () => null);
+  const err = await runMiddleware(attachLeaveAttendancePrincipal, { auth: { userId: 7 } });
+  assert.equal(err.statusCode, 403);
+  assert.equal(err.code, 'EMPLOYEE_PROFILE_REQUIRED');
+});
+
+test('attachLeaveAttendancePrincipal attaches employee principal without using userId as employeeId', async () => {
+  replaceMethod(prisma.employee, 'findUnique', async ({ where }) => {
+    assert.equal(where.userId, 7);
+    return { employeeId: 42 };
+  });
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+
+  const req = { auth: { userId: 7 } };
+  const err = await runMiddleware(attachLeaveAttendancePrincipal, req);
+
+  assert.equal(err, undefined);
+  assert.deepEqual(req.leaveAttendancePrincipal, {
+    employeeId: 42,
+    role: 'EMPLOYEE',
+    managedEmployeeIds: []
+  });
+});
+
+test('attachLeaveAttendancePrincipal grants MANAGER role for Department Manager with empty scope until departmentId lands', async () => {
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 19 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.DEPARTMENT_MANAGER } }
+  ]);
+
+  const req = { auth: { userId: 3 } };
+  const err = await runMiddleware(attachLeaveAttendancePrincipal, req);
+
+  assert.equal(err, undefined);
+  assert.deepEqual(req.leaveAttendancePrincipal, {
+    employeeId: 19,
+    role: 'MANAGER',
+    managedEmployeeIds: []
+  });
+});
+
+test('attachLeaveAttendancePrincipal forwards database errors to next', async () => {
+  const dbError = new Error('connection lost');
+  replaceMethod(prisma.employee, 'findUnique', async () => {
+    throw dbError;
+  });
+
+  const err = await runMiddleware(attachLeaveAttendancePrincipal, { auth: { userId: 5 } });
+  assert.equal(err, dbError);
+});
+
+// --- /api/v1/leave-types regression tests (fixes 503 AUTHENTICATION_NOT_CONFIGURED) ---
+
+test('any authenticated user can read leave types without needing a principal middleware', async () => {
+  const headers = makeBearerHeader(20, [ROLES.EMPLOYEE]);
+  replaceMethod(prisma.leaveType, 'findMany', async () => [
+    { leaveTypeId: 1, name: 'Annual', maxDays: 14, isActive: true }
+  ]);
+  replaceMethod(prisma.leaveType, 'findUnique', async ({ where }) => ({
+    leaveTypeId: where.leaveTypeId,
+    name: 'Annual',
+    maxDays: 14,
+    isActive: true
+  }));
+
+  const listRes = await fetch(`${baseUrl}/api/v1/leave-types`, { headers });
+  const listBody = await listRes.json();
+  assert.equal(listRes.status, 200);
+  assert.equal(listBody.success, true);
+  assert.equal(listBody.data.length, 1);
+
+  const detailRes = await fetch(`${baseUrl}/api/v1/leave-types/1`, { headers });
+  const detailBody = await detailRes.json();
+  assert.equal(detailRes.status, 200);
+  assert.equal(detailBody.data.name, 'Annual');
+});
+
+test('authenticated Employee cannot create leave types (403)', async () => {
+  const headers = {
+    ...makeBearerHeader(21, [ROLES.EMPLOYEE]),
+    'Content-Type': 'application/json'
+  };
+
+  const res = await fetch(`${baseUrl}/api/v1/leave-types`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ name: 'Casual', maxDays: 7 })
+  });
+  assert.equal(res.status, 403);
+});
+
+test('HR Manager can create leave types and System Admin can update and deactivate them', async () => {
+  const hrHeaders = {
+    ...makeBearerHeader(22, [ROLES.HR_MANAGER]),
+    'Content-Type': 'application/json'
+  };
+  replaceMethod(prisma.leaveType, 'create', async ({ data }) => ({
+    leaveTypeId: 5,
+    ...data,
+    isActive: true
+  }));
+
+  const createRes = await fetch(`${baseUrl}/api/v1/leave-types`, {
+    method: 'POST',
+    headers: hrHeaders,
+    body: JSON.stringify({ name: 'Study', maxDays: 5, description: 'Exam leave' })
+  });
+  const createBody = await createRes.json();
+  assert.equal(createRes.status, 201);
+  assert.equal(createBody.data.leaveTypeId, 5);
+
+  const adminHeaders = {
+    ...makeBearerHeader(23, [ROLES.SYSTEM_ADMIN]),
+    'Content-Type': 'application/json'
+  };
+  replaceMethod(prisma.leaveType, 'update', async ({ where, data }) => ({
+    leaveTypeId: where.leaveTypeId,
+    name: 'Study',
+    maxDays: 10,
+    ...data
+  }));
+
+  const updateRes = await fetch(`${baseUrl}/api/v1/leave-types/5`, {
+    method: 'PUT',
+    headers: adminHeaders,
+    body: JSON.stringify({ maxDays: 10 })
+  });
+  assert.equal(updateRes.status, 200);
+
+  const deleteRes = await fetch(`${baseUrl}/api/v1/leave-types/5`, {
+    method: 'DELETE',
+    headers: adminHeaders
+  });
+  assert.equal(deleteRes.status, 200);
+});
+
+// --- /api/v1/leave-reports/summary route tests ---
+
+test('leave summary endpoint requires authentication and HR Manager role', async () => {
+  const unauthRes = await fetch(`${baseUrl}/api/v1/leave-reports/summary`);
+  assert.equal(unauthRes.status, 401);
+
+  const employeeHeaders = makeBearerHeader(30, [ROLES.EMPLOYEE]);
+  const forbiddenRes = await fetch(`${baseUrl}/api/v1/leave-reports/summary`, {
+    headers: employeeHeaders
+  });
+  assert.equal(forbiddenRes.status, 403);
+
+  const hrHeaders = makeBearerHeader(31, [ROLES.HR_MANAGER]);
+  replaceMethod(prisma.leaveRequest, 'findMany', async () => []);
+  const okRes = await fetch(`${baseUrl}/api/v1/leave-reports/summary`, {
+    headers: hrHeaders
+  });
+  const okBody = await okRes.json();
+  assert.equal(okRes.status, 200);
+  assert.equal(okBody.success, true);
+  assert.deepEqual(okBody.data, {
+    totals: { PENDING: 0, APPROVED: 0, REJECTED: 0 },
+    items: []
+  });
+});
