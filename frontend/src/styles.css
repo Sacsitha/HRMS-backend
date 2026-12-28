@@ -841,6 +841,11 @@ tbody tr:not(.total-row):hover {
   color: #fff;
 }
 
+.vacancy-status.draft {
+  background: #fff3d6;
+  color: #795e21;
+}
+
 .vacancy-date {
   margin-top: 9px;
   font-size: 8px;
@@ -867,6 +872,100 @@ tbody tr:not(.total-row):hover {
 .vacancy-applicants-button:hover {
   background: #eaf8fc;
   color: var(--brand-dark);
+}
+
+.vacancy-form-heading {
+  margin-bottom: 14px;
+}
+
+.vacancy-form-heading h1 {
+  margin-bottom: 5px;
+}
+
+.vacancy-form {
+  display: grid;
+  gap: 12px;
+}
+
+.vacancy-form-section {
+  min-width: 0;
+  border: 1px solid #edf0f2;
+  border-radius: 7px;
+  background: #f1f3f5;
+  padding: 15px 18px 17px;
+}
+
+.vacancy-form-section h2 {
+  margin: 0 0 13px;
+  color: #25323d;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.vacancy-basic-grid,
+.vacancy-application-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 22px;
+  row-gap: 9px;
+}
+
+.vacancy-description-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 28px;
+  row-gap: 8px;
+}
+
+.vacancy-form .vacancy-form-field {
+  min-width: 0;
+  gap: 6px;
+  margin-bottom: 0;
+  color: #47535e;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.vacancy-form .vacancy-form-field input,
+.vacancy-form .vacancy-form-field select {
+  height: 34px;
+  min-width: 0;
+  padding: 0 9px;
+  font-size: 10px;
+}
+
+.vacancy-form .vacancy-form-field textarea {
+  min-height: 68px;
+  font-size: 10px;
+}
+
+.vacancy-form .vacancy-inline-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 6px;
+}
+
+.vacancy-inline-field > span {
+  flex: 0 0 auto;
+}
+
+.vacancy-inline-field input {
+  flex: 1;
+}
+
+.vacancy-form-error {
+  margin: 0;
+}
+
+.vacancy-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.vacancy-form-actions .button {
+  min-width: 112px;
 }
 
 .vacancy-empty {
@@ -1041,6 +1140,11 @@ tbody tr:not(.total-row):hover {
   .workspace {
     padding: 32px 28px 40px;
   }
+
+  .vacancy-basic-grid,
+  .vacancy-application-grid {
+    column-gap: 14px;
+  }
 }
 
 @media (max-width: 760px) {
@@ -1091,6 +1195,11 @@ tbody tr:not(.total-row):hover {
   .vacancy-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .vacancy-basic-grid,
+  .vacancy-application-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 520px) {
@@ -1124,6 +1233,30 @@ tbody tr:not(.total-row):hover {
 
   .vacancy-grid {
     grid-template-columns: 1fr;
+  }
+
+  .vacancy-basic-grid,
+  .vacancy-description-grid,
+  .vacancy-application-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .vacancy-inline-field {
+    align-items: flex-start;
+    flex-direction: column;
+    margin: 0;
+  }
+
+  .vacancy-form-section {
+    padding: 14px;
+  }
+
+  .vacancy-form-actions {
+    flex-wrap: wrap;
+  }
+
+  .vacancy-form-actions .button {
+    flex: 1 1 auto;
   }
 
   .table-tools {

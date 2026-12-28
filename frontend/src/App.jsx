@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import RecruitmentWorkspace from "./components/RecruitmentWorkspace.jsx";
+import VacancyFormWorkspace from "./components/VacancyFormWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import { initialDepartments, initialPositions, initialVacancies } from "./data.js";
 
@@ -74,10 +75,14 @@ export default function App() {
 
   const managementPage =
     activeView === "departments" || activeView === "positions";
+  const navigationView = activeView === "vacancy-form" ? "recruitment" : activeView;
 
   return (
     <div className="app-shell">
-      <Sidebar activeView={activeView} onNavigate={setActiveView} />
+      <Sidebar
+        activeView={activeView === "vacancy-form" ? "recruitment" : activeView}
+        onNavigate={setActiveView}
+      />
       <main className="main-content">
         <header className="mobile-header">
           <a className="brand" href="#" onClick={() => setActiveView("dashboard")}>HRMS<span>.</span></a>
@@ -86,7 +91,7 @@ export default function App() {
             className="mobile-nav-select"
             id="mobile-navigation"
             onChange={(event) => setActiveView(event.target.value)}
-            value={activeView}
+            value={navigationView}
           >
             {Object.entries(pageLabels).map(([view, label]) => (
               <option key={view} value={view}>{label}</option>
@@ -105,9 +110,17 @@ export default function App() {
               onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
               type={activeView === "departments" ? "department" : "position"}
             />
+          ) : activeView === "vacancy-form" ? (
+            <VacancyFormWorkspace
+              onCancel={() => setActiveView("recruitment")}
+              onCreate={(values) => {
+                createVacancy(values);
+                setActiveView("recruitment");
+              }}
+            />
           ) : activeView === "recruitment" ? (
             <RecruitmentWorkspace
-              onCreate={createVacancy}
+              onPostVacancy={() => setActiveView("vacancy-form")}
               vacancies={vacancies}
             />
           ) : (

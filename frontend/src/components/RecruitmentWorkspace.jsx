@@ -9,72 +9,6 @@ function formatPostedDate(date) {
   }).format(new Date(year, month - 1, day));
 }
 
-function getLocalDate() {
-  const today = new Date();
-  return [
-    today.getFullYear(),
-    String(today.getMonth() + 1).padStart(2, "0"),
-    String(today.getDate()).padStart(2, "0"),
-  ].join("-");
-}
-
-function VacancyDialog({ onClose, onCreate }) {
-  const [error, setError] = useState("");
-
-  function handleSubmit(event) {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const title = String(formData.get("title")).trim();
-    const department = String(formData.get("department")).trim();
-
-    if (!title || !department) {
-      setError("Enter a job title and department.");
-      return;
-    }
-
-    onCreate({
-      title,
-      department,
-      postedDate: getLocalDate(),
-      applications: 0,
-      status: "Open",
-      applicants: [],
-    });
-    onClose();
-  }
-
-  return (
-    <form
-      aria-labelledby="recruitment-dialog-title"
-      aria-modal="true"
-      className="recruitment-dialog"
-      onSubmit={handleSubmit}
-      role="dialog"
-    >
-      <div className="recruitment-dialog-heading">
-        <div>
-          <p className="recruitment-eyebrow">RECRUITMENT</p>
-          <h2 id="recruitment-dialog-title">Post a new vacancy</h2>
-        </div>
-        <button aria-label="Close dialog" className="recruitment-dialog-close" onClick={onClose} type="button">×</button>
-      </div>
-      <label className="field">
-        <span>Job title <b>*</b></span>
-        <input autoFocus maxLength={100} name="title" placeholder="e.g. Product Designer" required />
-      </label>
-      <label className="field">
-        <span>Department <b>*</b></span>
-        <input maxLength={100} name="department" placeholder="e.g. Product & Design" required />
-      </label>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="form-actions">
-        <button className="button button-secondary" onClick={onClose} type="button">Cancel</button>
-        <button className="button button-primary" type="submit">Post vacancy</button>
-      </div>
-    </form>
-  );
-}
-
 function ApplicantsDialog({ vacancy, onClose }) {
   return (
     <section
@@ -117,7 +51,7 @@ function ApplicantsDialog({ vacancy, onClose }) {
   );
 }
 
-export default function RecruitmentWorkspace({ onCreate, vacancies }) {
+export default function RecruitmentWorkspace({ onPostVacancy, vacancies }) {
   const [dialog, setDialog] = useState(null);
 
   useEffect(() => {
@@ -138,7 +72,7 @@ export default function RecruitmentWorkspace({ onCreate, vacancies }) {
           <h1>Recruitment</h1>
           <p className="page-description">Manage vacancies and applications</p>
         </div>
-        <button className="button button-primary heading-action" onClick={() => setDialog({ type: "new" })} type="button">
+        <button className="button button-primary heading-action" onClick={onPostVacancy} type="button">
           <span aria-hidden="true">+</span> Post New Vacancy
         </button>
       </div>
@@ -173,11 +107,7 @@ export default function RecruitmentWorkspace({ onCreate, vacancies }) {
         <div className="recruitment-dialog-backdrop" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setDialog(null);
         }}>
-          {dialog.type === "new" ? (
-            <VacancyDialog onClose={() => setDialog(null)} onCreate={onCreate} />
-          ) : (
-            <ApplicantsDialog onClose={() => setDialog(null)} vacancy={dialog.vacancy} />
-          )}
+          <ApplicantsDialog onClose={() => setDialog(null)} vacancy={dialog.vacancy} />
         </div>
       )}
     </>
