@@ -1,3 +1,4 @@
+const LIMITS = require('../config/leaveAttendanceLimits');
 const { createError } = require('./leaveAttendanceErrors');
 
 // Strict positive-integer check rejects partial strings like "4x" or decimals.
@@ -40,7 +41,7 @@ const calculateInclusiveDays = (startDate, endDate) => {
   }
   const startDay = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
   const endDay = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
-  const days = Math.floor((endDay - startDay) / 86400000) + 1;
+  const days = Math.floor((endDay - startDay) / LIMITS.MS_PER_DAY) + 1;
 
   if (days < 1) {
     throw createError('endDate must be on or after startDate', 400, 'INVALID_DATE_RANGE');
@@ -58,7 +59,7 @@ const parseMonthAndYear = (query) => {
     ? now.getUTCFullYear()
     : parsePositiveInteger(query.year, 'year');
 
-  if (month > 12 || year < 2000 || year > 9999) {
+  if (month > LIMITS.MAX_MONTH || year < LIMITS.MIN_YEAR || year > LIMITS.MAX_YEAR) {
     throw createError('month or year is out of range', 400, 'INVALID_DATE_RANGE');
   }
 

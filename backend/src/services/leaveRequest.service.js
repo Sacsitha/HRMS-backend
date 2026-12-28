@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const { LEAVE_STATUS } = require('../config/leaveStatus');
+const LIMITS = require('../config/leaveAttendanceLimits');
 const { createError } = require('../utils/leaveAttendanceErrors');
 const { normalizeManagedEmployeeIds } = require('../utils/leaveAttendancePrincipal');
 const {
@@ -46,8 +47,12 @@ const applyLeave = async (employeeId, data) => {
   const totalDays = calculateInclusiveDays(startDate, endDate);
   const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
 
-  if (!reason || reason.length > 2000) {
-    throw createError('reason must be a non-empty string of at most 2000 characters', 400, 'INVALID_INPUT');
+  if (!reason || reason.length > LIMITS.MAX_REASON_LENGTH) {
+    throw createError(
+      `reason must be a non-empty string of at most ${LIMITS.MAX_REASON_LENGTH} characters`,
+      400,
+      'INVALID_INPUT'
+    );
   }
 
   try {

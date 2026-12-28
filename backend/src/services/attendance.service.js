@@ -1,4 +1,6 @@
 const prisma = require('../config/prisma');
+const { ATTENDANCE_STATUS } = require('../config/attendanceStatus');
+const LIMITS = require('../config/leaveAttendanceLimits');
 const { createError } = require('../utils/leaveAttendanceErrors');
 const { normalizeManagedEmployeeIds } = require('../utils/leaveAttendancePrincipal');
 const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
@@ -14,7 +16,7 @@ const requireEmployee = async (employeeId) => {
 const getDateRange = (month, year) => {
   const validMonth = parsePositiveInteger(month, 'month');
   const validYear = parsePositiveInteger(year, 'year');
-  if (validMonth > 12 || validYear < 2000 || validYear > 9999) {
+  if (validMonth > LIMITS.MAX_MONTH || validYear < LIMITS.MIN_YEAR || validYear > LIMITS.MAX_YEAR) {
     throw createError('month or year is out of range', 400, 'INVALID_DATE_RANGE');
   }
 
@@ -33,7 +35,7 @@ const checkIn = async (employeeId) => {
 
   try {
     return await prisma.attendance.create({
-      data: { employeeId: id, date: today, checkIn: now, status: 'PRESENT' }
+      data: { employeeId: id, date: today, checkIn: now, status: ATTENDANCE_STATUS.PRESENT }
     });
   } catch (error) {
     if (error.code === 'P2002') {
@@ -57,7 +59,7 @@ const checkOut = async (employeeId) => {
   if (!record.checkIn) throw createError('Check-in time is missing', 409, 'INVALID_ATTENDANCE_STATE');
   if (record.checkOut) throw createError('Already checked out today', 409, 'ALREADY_CHECKED_OUT');
 
-  const hoursWorked = Math.round(((now - record.checkIn) / 3600000) * 100) / 100;
+  const hoursWorked = Math.round(((now - record.checkIn) / LIMITS.MS_PER_HOUR) * 100) / 100;
   if (hoursWorked < 0) {
     throw createError('Check-out cannot be before check-in', 409, 'INVALID_ATTENDANCE_STATE');
   }

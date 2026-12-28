@@ -1,25 +1,34 @@
 const prisma = require('../config/prisma');
+const LIMITS = require('../config/leaveAttendanceLimits');
 const { createError } = require('../utils/leaveAttendanceErrors');
 const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
 
 const validateName = (name) => {
-  if (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 100) {
-    throw createError('name must be a non-empty string of at most 100 characters', 400, 'INVALID_INPUT');
+  if (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > LIMITS.MAX_LEAVE_TYPE_NAME_LENGTH) {
+    throw createError(
+      `name must be a non-empty string of at most ${LIMITS.MAX_LEAVE_TYPE_NAME_LENGTH} characters`,
+      400,
+      'INVALID_INPUT'
+    );
   }
   return name.trim();
 };
 
 const validateMaxDays = (maxDays) => {
-  if (!Number.isSafeInteger(maxDays) || maxDays < 1 || maxDays > 3650) {
-    throw createError('maxDays must be an integer between 1 and 3650', 400, 'INVALID_INPUT');
+  if (!Number.isSafeInteger(maxDays) || maxDays < 1 || maxDays > LIMITS.MAX_LEAVE_TYPE_DAYS) {
+    throw createError(`maxDays must be an integer between 1 and ${LIMITS.MAX_LEAVE_TYPE_DAYS}`, 400, 'INVALID_INPUT');
   }
   return maxDays;
 };
 
 const validateDescription = (description) => {
   if (description === undefined) return undefined;
-  if (description !== null && (typeof description !== 'string' || description.length > 4000)) {
-    throw createError('description must be a string of at most 4000 characters or null', 400, 'INVALID_INPUT');
+  if (description !== null && (typeof description !== 'string' || description.length > LIMITS.MAX_LEAVE_TYPE_DESCRIPTION_LENGTH)) {
+    throw createError(
+      `description must be a string of at most ${LIMITS.MAX_LEAVE_TYPE_DESCRIPTION_LENGTH} characters or null`,
+      400,
+      'INVALID_INPUT'
+    );
   }
   return description === null || description.trim() === '' ? null : description.trim();
 };
