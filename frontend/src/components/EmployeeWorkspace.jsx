@@ -128,50 +128,351 @@ function EmployeeDetailsDialog({ employee, department, onClose }) {
   );
 }
 
-function QuickEditDialog({ employee, onClose, onSave }) {
-  const [values, setValues] = useState(() => ({
+const editDocuments = [
+  { id: "employment-contract", name: "Employment contract.pdf", size: "248 KB" },
+  { id: "national-id", name: "National ID.pdf", size: "186 KB" },
+];
+
+function getEditValues(employee) {
+  const isSampleEmployee = employee?.id === "EMP-001";
+  return {
     fullName: employee?.fullName ?? "",
-    email: employee?.email ?? "",
-    phone: employee?.phone ?? "",
-  }));
-  const [error, setError] = useState("");
+    dateOfBirth: isSampleEmployee ? "1995-05-18" : "1992-06-12",
+    gender: "Male",
+    nationalId: isSampleEmployee ? "199513900456" : "199206120456",
+    nationality: "Sri Lankan",
+    maritalStatus: "Married",
+    workEmail: employee?.email ?? "",
+    personalEmail: isSampleEmployee ? "nimal.perera@gmail.com" : employee?.email ?? "",
+    mobileNumber: employee?.phone || "",
+    residentialAddress: "42 Temple Road, Nugegoda",
+    city: "Colombo",
+    postalCode: "10250",
+    departmentId: String(employee?.departmentId ?? ""),
+    position: employee?.jobTitle || "",
+    dateJoined: employee?.joined || "2023-02-12",
+    employmentType: "Full-time · Permanent",
+    status: employee?.status ?? "Active",
+    reportingManager: "Kasun Silva",
+    workLocation: "Colombo · Hybrid",
+    company: "HRMS Lanka",
+    emergencyName: "Ama Perera",
+    relationship: "Spouse",
+    emergencyPhone: "+94 71 234 5678",
+    alternativePhone: "+94 11 282 4581",
+  };
+}
 
-  if (!employee) return null;
+function normalizeSriLankaMobile(value) {
+  const compact = value.trim().replace(/[\s()-]/g, "");
+  let internationalNumber = compact;
+  if (/^0?7\d{8}$/.test(compact)) {
+    internationalNumber = `+94${compact.startsWith("0") ? compact.slice(1) : compact}`;
+  }
+  if (!/^\+947\d{8}$/.test(internationalNumber)) return null;
+  const nationalNumber = internationalNumber.slice(3);
+  return `+94 ${nationalNumber.slice(0, 2)} ${nationalNumber.slice(2, 5)} ${nationalNumber.slice(5)}`;
+}
 
-  function submit(event) {
-    event.preventDefault();
-    const result = onSave(employee.id, values);
-    if (result?.error) {
-      setError(result.error);
-      return;
-    }
-    onClose();
+function isValidSriLankaContactNumber(value) {
+  const compact = value.trim().replace(/[\s()-]/g, "");
+  return /^(?:0\d{9}|\+94\d{9})$/.test(compact);
+}
+
+function EditField({
+  error,
+  hint,
+  label,
+  name,
+  onChange,
+  options,
+  readOnly = false,
+  required = false,
+  type = "text",
+  value,
+}) {
+  const className = `employee-form-field employee-edit-field${error ? " has-error" : ""}${readOnly ? " is-readonly" : ""}`;
+  return (
+    <label className={className}>
+      <span>{label}{required && <> <b>*</b></>}</span>
+      {options ? (
+        <select name={name} onChange={onChange} required={required} value={value}>
+          {options.map((option) => {
+            const optionValue = typeof option === "string" ? option : option.value;
+            const optionLabel = typeof option === "string" ? option : option.label;
+            return <option key={optionValue} value={optionValue}>{optionLabel}</option>;
+          })}
+        </select>
+      ) : (
+        <input maxLength={name === "nationalId" ? 12 : undefined} name={name} onChange={onChange} readOnly={readOnly} required={required} type={type} value={value} />
+      )}
+      {readOnly && <span aria-hidden="true" className="employee-readonly-mark">⌑</span>}
+      {hint && <small className="employee-field-hint">{hint}</small>}
+      {error && <small className="employee-inline-error" role="alert">{error}</small>}
+    </label>
+  );
+}
+
+function EditSection({ children, index, title, confidential = false }) {
+  return (
+    <section aria-labelledby={`edit-employee-${index}`} className="employee-form-section employee-edit-section">
+      <div className="employee-form-section-heading employee-edit-section-heading">
+        <div><h2 id={`edit-employee-${index}`}>{title}</h2></div>
+        <span>{String(index).padStart(2, "0")} / 05{confidential ? " · Confidential" : ""}</span>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function EditEmployeeForm({ activeRole, employee, departments, positions, onNavigate, onUpdate }) {
+  const initialValues = useMemo(() => getEditValues(employee), [employee]);
+  const [values, setValues] = useState(initialValues);
+  const [documents, setDocuments] = useState(editDocuments);
+  const [errors, setErrors] = useState({});
+  const [formError, setFormError] = useState("");
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const currentPositions = positions.filter((position) => String(position.departmentId) === values.departmentId);
+  const isDirty = JSON.stringify(values) !== JSON.stringify(initialValues)
+    || JSON.stringify(documents) !== JSON.stringify(editDocuments);
+
+  function updateField(event) {
+    const { name, value } = event.target;
+    setValues((current) => {
+      if (name !== "departmentId") return { ...current, [name]: value };
+      const nextPositions = positions.filter((position) => String(position.departmentId) === value);
+      return { ...current, departmentId: value, position: nextPositions[0]?.name ?? "" };
+    });
+    setErrors((current) => ({ ...current, [name]: "" }));
+    setFormError("");
+    setConfirmDiscard(false);
   }
 
+  function updateDocument(index, event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    const validType = allowedDocumentTypes.has(file.type)
+      || ["pdf", "jpg", "jpeg", "png"].includes(extension);
+    if (!validType || file.size > maxDocumentSize) {
+      setFormError(file.size > maxDocumentSize
+        ? "Each document must be 5 MB or smaller."
+        : "Upload a PDF, JPG, or PNG document.");
+      event.target.value = "";
+      return;
+    }
+    setDocuments((current) => current.map((document, documentIndex) => (
+      index === documentIndex
+        ? { id: document.id, name: file.name, size: `${Math.max(1, Math.round(file.size / 1024))} KB` }
+        : document
+    )));
+    setFormError("");
+    setConfirmDiscard(false);
+  }
+
+  function addDocument(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    const validType = allowedDocumentTypes.has(file.type)
+      || ["pdf", "jpg", "jpeg", "png"].includes(extension);
+    if (!validType || file.size > maxDocumentSize) {
+      setFormError(file.size > maxDocumentSize
+        ? "Each document must be 5 MB or smaller."
+        : "Upload a PDF, JPG, or PNG document.");
+      event.target.value = "";
+      return;
+    }
+    setDocuments((current) => [
+      ...current,
+      { id: `document-${Date.now()}`, name: file.name, size: `${Math.max(1, Math.round(file.size / 1024))} KB` },
+    ]);
+    setFormError("");
+    setConfirmDiscard(false);
+    event.target.value = "";
+  }
+
+  function handleCancel() {
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onNavigate("directory");
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    const nextErrors = {};
+    const mobileNumber = normalizeSriLankaMobile(values.mobileNumber);
+    const emergencyNumber = normalizeSriLankaMobile(values.emergencyPhone);
+    const hasAlternativeNumber = values.alternativePhone.trim().length > 0;
+    if (!mobileNumber) nextErrors.mobileNumber = "Incomplete number. Use +94 77 123 4567.";
+    if (!/^(?:\d{12}|\d{9}[vVxX])$/.test(values.nationalId.trim())) {
+      nextErrors.nationalId = "Enter 12 digits or 9 digits followed by V / X.";
+    }
+    if (!emergencyNumber) nextErrors.emergencyPhone = "Enter a valid Sri Lankan mobile number.";
+    if (hasAlternativeNumber && !isValidSriLankaContactNumber(values.alternativePhone)) {
+      nextErrors.alternativePhone = "Enter a valid Sri Lankan contact number.";
+    }
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      setFormError("Check the highlighted fields before saving.");
+      return;
+    }
+
+    const result = onUpdate(employee.id, {
+      fullName: values.fullName,
+      email: values.workEmail,
+      phone: mobileNumber,
+      departmentId: Number(values.departmentId),
+      jobTitle: values.position,
+      joined: values.dateJoined,
+      status: values.status,
+    });
+    if (result?.error) {
+      setFormError(result.error);
+      return;
+    }
+    onNavigate("directory");
+  }
+
+  if (!employee) {
+    return (
+      <section className="placeholder panel">
+        <p className="eyebrow">EMPLOYEE DIRECTORY</p>
+        <h1>Employee not found</h1>
+        <button className="button button-primary" onClick={() => onNavigate("directory")} type="button">Return to directory</button>
+      </section>
+    );
+  }
+
+  const departmentOptions = departments.map((department) => ({
+    value: String(department.id),
+    label: department.name,
+  }));
+  const positionOptions = [
+    ...currentPositions.map((position) => ({ value: position.name, label: position.name })),
+    ...(values.position && !currentPositions.some((position) => position.name === values.position)
+      ? [{ value: values.position, label: values.position }]
+      : []),
+  ];
+
   return (
-    <div className="employee-dialog-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
-      <form aria-labelledby="employee-edit-title" aria-modal="true" className="employee-dialog" onSubmit={submit} role="dialog">
-        <div className="employee-dialog-heading">
-          <div>
-            <h2 id="employee-edit-title">Edit employee</h2>
-            <p>{employee.id} · Update basic directory details</p>
+    <>
+      <header className="employee-page-heading employee-edit-page-heading">
+        <div>
+          <p className="employee-breadcrumb">EMPLOYEE MANAGEMENT <span>/</span> EDIT EMPLOYEE</p>
+          <h1>Edit Employee</h1>
+          <p className="employee-page-description">{employee.fullName} · {employee.id} · {departments.find((department) => department.id === employee.departmentId)?.name ?? "Unassigned"}</p>
+        </div>
+        <div className="employee-heading-actions">
+          <button className="button button-secondary" onClick={handleCancel} type="button">Cancel</button>
+          <button className="button button-primary" form="edit-employee-form" type="submit">Save Changes</button>
+        </div>
+      </header>
+
+      <div className="employee-edit-access-banner">
+        <span aria-hidden="true">i</span>
+        <p><strong>{activeRole} · Edit preview</strong><span>Update this employee’s personal and work information. Fields marked * are required. Employee ID is read-only.</span></p>
+      </div>
+
+      {formError && (
+        <div aria-live="polite" className="employee-edit-validation">
+          <span aria-hidden="true">!</span>
+          <p><strong>Validation required · Check the highlighted fields</strong><span>{formError}</span></p>
+        </div>
+      )}
+
+      <form className="employee-edit-form" id="edit-employee-form" onSubmit={handleSubmit}>
+        <EditSection index={1} title="Personal details" confidential>
+          <div className="employee-edit-grid">
+            <EditField label="Full name" name="fullName" onChange={updateField} required value={values.fullName} />
+            <EditField label="Date of birth" name="dateOfBirth" onChange={updateField} required type="date" value={values.dateOfBirth} />
+            <EditField label="Gender" name="gender" onChange={updateField} options={["Female", "Male", "Non-binary", "Prefer not to say"]} value={values.gender} />
+            <EditField error={errors.nationalId} hint="12 digits or 9 digits followed by V / X." label="National ID" name="nationalId" onChange={updateField} required value={values.nationalId} />
+            <EditField label="Nationality" name="nationality" onChange={updateField} options={["Sri Lankan", "Indian", "Other"]} value={values.nationality} />
+            <EditField label="Marital status" name="maritalStatus" onChange={updateField} options={["Single", "Married", "Divorced", "Widowed", "Prefer not to say"]} value={values.maritalStatus} />
           </div>
-          <button aria-label="Close edit employee" className="employee-dialog-close" onClick={onClose} type="button">×</button>
-        </div>
-        <div className="employee-dialog-fields">
-          <label className="employee-form-field"><span>Full name <b>*</b></span><input maxLength="150" onChange={(event) => setValues({ ...values, fullName: event.target.value })} required value={values.fullName} /></label>
-          <label className="employee-form-field"><span>Email <b>*</b></span><input maxLength="150" onChange={(event) => setValues({ ...values, email: event.target.value })} required type="email" value={values.email} /></label>
-          <label className="employee-form-field"><span>Phone</span><input maxLength="20" onChange={(event) => setValues({ ...values, phone: event.target.value })} type="tel" value={values.phone} /></label>
-        </div>
-        {error && <p className="employee-form-error" role="alert">{error}</p>}
-        <div className="employee-form-actions">
-          <button className="button button-secondary" onClick={onClose} type="button">Cancel</button>
-          <button className="button button-primary" type="submit">Save changes</button>
+        </EditSection>
+
+        <EditSection index={2} title="Contact information">
+          <div className="employee-edit-grid">
+            <EditField label="Work email" name="workEmail" onChange={updateField} required type="email" value={values.workEmail} />
+            <EditField label="Personal email" name="personalEmail" onChange={updateField} type="email" value={values.personalEmail} />
+            <EditField error={errors.mobileNumber} hint={errors.mobileNumber ? "" : "Must be unique within the organization."} label="Mobile number" name="mobileNumber" onChange={updateField} required type="tel" value={values.mobileNumber} />
+            <EditField label="Residential address" name="residentialAddress" onChange={updateField} required value={values.residentialAddress} />
+            <EditField label="City" name="city" onChange={updateField} required value={values.city} />
+            <EditField label="Postal code" name="postalCode" onChange={updateField} required value={values.postalCode} />
+          </div>
+        </EditSection>
+
+        <EditSection index={3} title="Employment details">
+          <div className="employee-edit-grid">
+            <EditField label="Employee ID · Read-only" name="employeeId" onChange={() => {}} readOnly value={employee.id} />
+            <EditField label="Department" name="departmentId" onChange={updateField} options={departmentOptions} required value={values.departmentId} />
+            <EditField label="Job position" name="position" onChange={updateField} options={positionOptions} required value={values.position} />
+            <EditField label="Date joined" name="dateJoined" onChange={updateField} required type="date" value={values.dateJoined} />
+            <EditField label="Employment type" name="employmentType" onChange={updateField} options={["Full-time · Permanent", "Part-time · Permanent", "Contract", "Intern"]} required value={values.employmentType} />
+            <EditField label="Status" name="status" onChange={updateField} options={["Active", "Inactive"]} required value={values.status} />
+            <EditField label="Reporting manager" name="reportingManager" onChange={updateField} options={["Kasun Silva", "Jane Doe", "No manager"]} required value={values.reportingManager} />
+            <EditField label="Work location" name="workLocation" onChange={updateField} options={["Colombo · Hybrid", "Colombo · On-site", "Remote"]} value={values.workLocation} />
+            <EditField label="Company" name="company" onChange={updateField} value={values.company} />
+          </div>
+        </EditSection>
+
+        <EditSection index={4} title="Emergency contact" confidential>
+          <div className="employee-edit-grid">
+            <EditField label="Contact name" name="emergencyName" onChange={updateField} required value={values.emergencyName} />
+            <EditField label="Relationship" name="relationship" onChange={updateField} options={["Spouse", "Parent", "Sibling", "Child", "Other"]} required value={values.relationship} />
+            <EditField error={errors.emergencyPhone} label="Phone number" name="emergencyPhone" onChange={updateField} required type="tel" value={values.emergencyPhone} />
+            <div className="employee-edit-full-width">
+              <EditField error={errors.alternativePhone} hint="Optional · Include the country code." label="Alternative number" name="alternativePhone" onChange={updateField} type="tel" value={values.alternativePhone} />
+            </div>
+          </div>
+        </EditSection>
+
+        <EditSection index={5} title="Documents">
+          <div className="employee-edit-document-list">
+            {documents.map((document, index) => (
+              <div className="employee-edit-document-row" key={document.id}>
+                <span aria-hidden="true" className="employee-document-icon">↗</span>
+                <div><strong>{document.name}</strong><span>PDF · {document.size}</span></div>
+                <label className="employee-replace-document">Replace<input accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(event) => updateDocument(index, event)} type="file" /></label>
+              </div>
+            ))}
+          </div>
+          <div className="employee-document-actions">
+            <p>PDF, JPG or PNG · Maximum 5 MB per file · Documents remain confidential.</p>
+            <label className="button button-secondary employee-upload-document">
+              <input accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={addDocument} type="file" />
+              Upload Document
+            </label>
+          </div>
+        </EditSection>
+
+        {formError && <p className="employee-form-error" role="alert">{formError}</p>}
+
+        <div className="employee-edit-bottom-actions">
+          <p>Changes are held in this browser preview and are not submitted to the HRMS database.</p>
+          <div>
+            <button className="button button-secondary" onClick={handleCancel} type="button">Cancel</button>
+            <button className="button button-primary" type="submit">Save Changes</button>
+          </div>
         </div>
       </form>
-    </div>
+
+      {confirmDiscard && (
+        <section aria-label="Confirm discard changes" className="employee-discard-warning" role="alert">
+          <div><strong>Discard changes?</strong><span>Your unsaved edits will be lost. Keep editing to return to the form, or discard changes to return to the directory.</span></div>
+          <div>
+            <button className="button button-secondary" onClick={() => setConfirmDiscard(false)} type="button">Keep Editing</button>
+            <button className="button button-danger" onClick={() => onNavigate("directory")} type="button">Discard Changes</button>
+          </div>
+        </section>
+      )}
+      <p className="employee-permission-note">HR-only edit view. Backend authorization is required; this static preview does not enforce permissions.</p>
+    </>
   );
 }
 
@@ -180,15 +481,14 @@ function EmployeeDirectory({
   departments,
   employees,
   notice,
+  onEdit,
   onNavigate,
-  onUpdate,
 }) {
   const [query, setQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [page, setPage] = useState(() => Math.max(1, Math.ceil(employees.length / pageSize)));
   const [viewingEmployee, setViewingEmployee] = useState(null);
-  const [editingEmployee, setEditingEmployee] = useState(null);
 
   const filteredEmployees = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -282,7 +582,7 @@ function EmployeeDirectory({
                     <td>
                       <div className="employee-row-actions">
                         <button aria-label={`View ${employee.fullName}`} className="employee-icon-button" onClick={() => setViewingEmployee(employee)} type="button"><EyeIcon /></button>
-                        <button aria-label={`Edit ${employee.fullName}`} className="employee-icon-button" onClick={() => setEditingEmployee(employee)} type="button"><EditIcon /></button>
+                        <button aria-label={`Edit ${employee.fullName}`} className="employee-icon-button" onClick={() => onEdit(employee.id)} type="button"><EditIcon /></button>
                       </div>
                     </td>
                   </tr>
@@ -321,7 +621,6 @@ function EmployeeDirectory({
         employee={viewingEmployee}
         onClose={() => setViewingEmployee(null)}
       />
-      <QuickEditDialog key={editingEmployee?.id ?? "closed"} employee={editingEmployee} onClose={() => setEditingEmployee(null)} onSave={onUpdate} />
     </>
   );
 }
@@ -523,16 +822,26 @@ function EmployeeForm({ departments, employees, onCreate, onNavigate }) {
 }
 
 export default function EmployeeWorkspace({
+  activeRole,
   activeView,
   departments,
+  editingEmployeeId,
   employees,
   notice,
   onCreate,
+  onEdit,
   onNavigate,
   onUpdate,
+  positions,
 }) {
   if (activeView === "addEmployee") {
     return <EmployeeForm departments={departments} employees={employees} onCreate={onCreate} onNavigate={onNavigate} />;
+  }
+  if (activeView === "editEmployee") {
+    const employee = employees.find((entry) => entry.id === editingEmployeeId);
+    return employee
+      ? <EditEmployeeForm key={employee.id} activeRole={activeRole} employee={employee} departments={departments} positions={positions} onNavigate={onNavigate} onUpdate={onUpdate} />
+      : <EditEmployeeForm activeRole={activeRole} employee={null} departments={departments} positions={positions} onNavigate={onNavigate} onUpdate={onUpdate} />;
   }
 
   return (
@@ -541,8 +850,8 @@ export default function EmployeeWorkspace({
       departments={departments}
       employees={employees}
       notice={notice}
+      onEdit={onEdit}
       onNavigate={onNavigate}
-      onUpdate={onUpdate}
     />
   );
 }

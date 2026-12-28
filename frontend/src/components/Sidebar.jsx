@@ -93,8 +93,8 @@ export default function Sidebar({ activeRole, activeView, onNavigate }) {
       <nav aria-label="Main navigation" className="sidebar-nav">
         {links.map(([label, view]) => (
           <button
-            aria-current={activeView === view || (view === "directory" && activeView === "addEmployee") ? "page" : undefined}
-            className={`nav-link ${activeView === view || (view === "directory" && activeView === "addEmployee") ? "is-current" : ""}`}
+            aria-current={activeView === view || (view === "directory" && ["addEmployee", "editEmployee"].includes(activeView)) ? "page" : undefined}
+            className={`nav-link ${activeView === view || (view === "directory" && ["addEmployee", "editEmployee"].includes(activeView)) ? "is-current" : ""}`}
             key={view}
             onClick={() => onNavigate(view)}
             type="button"

@@ -36,7 +36,13 @@ export default function App() {
   const [departments, setDepartments] = useState(initialDepartments);
   const [employees, setEmployees] = useState(initialEmployees);
   const [employeeNotice, setEmployeeNotice] = useState("");
+  const [editingEmployeeId, setEditingEmployeeId] = useState(null);
   const [positions, setPositions] = useState(initialPositions);
+
+  function navigateToView(view) {
+    setActiveView(view);
+    window.scrollTo(0, 0);
+  }
 
   const departmentItems = useMemo(() => departments, [departments]);
   const positionItems = useMemo(
@@ -107,28 +113,42 @@ export default function App() {
 
     setEmployees((current) =>
       current.map((employee) => employee.id === id
-        ? { ...employee, fullName: values.fullName.trim(), email: values.email.trim().toLowerCase(), phone: values.phone.trim() }
+        ? {
+            ...employee,
+            fullName: values.fullName.trim(),
+            email: values.email.trim().toLowerCase(),
+            phone: values.phone.trim(),
+            departmentId: values.departmentId,
+            jobTitle: values.jobTitle.trim(),
+            joined: values.joined,
+            status: values.status,
+          }
         : employee),
     );
     setEmployeeNotice("Employee directory details were updated.");
     return undefined;
   }
 
+  function beginEditEmployee(id) {
+    setEditingEmployeeId(id);
+    navigateToView("editEmployee");
+  }
+
   function changeRole(role) {
     setActiveRole(role);
-    setActiveView("dashboard");
+    navigateToView("dashboard");
   }
 
   const managementPage =
     activeView === "departments" || activeView === "positions";
-  const employeePage = activeView === "directory" || activeView === "addEmployee";
+  const employeePage = ["directory", "addEmployee", "editEmployee"].includes(activeView);
 
   return (
     <div className="app-shell">
-      <Sidebar activeRole={activeRole} activeView={activeView} onNavigate={setActiveView} />
+      <Sidebar activeRole={activeRole} activeView={activeView} onNavigate={navigateToView} />
       <main className="main-content">
         <header className="mobile-header">
-          <a className="brand" href="#" onClick={() => setActiveView("dashboard")}>HRMS<span>.</span></a>
+          <a className="brand" href="#" onClick={() => navigateToView("dashboard")}>HRMS<span>.</span></a>
           <span className="mobile-role">{activeRole}</span>
         </header>
         <div className="workspace">
@@ -136,13 +156,17 @@ export default function App() {
             <Dashboard activeRole={activeRole} onRoleChange={changeRole} />
           ) : employeePage ? (
             <EmployeeWorkspace
+              activeRole={activeRole}
               activeView={activeView}
               departments={departments}
+              editingEmployeeId={editingEmployeeId}
               employees={employees}
               notice={activeView === "directory" ? employeeNotice : ""}
               onCreate={createEmployee}
-              onNavigate={setActiveView}
+              onEdit={beginEditEmployee}
+              onNavigate={navigateToView}
               onUpdate={updateEmployee}
+              positions={positions}
             />
           ) : managementPage ? (
             <ManagementWorkspace
