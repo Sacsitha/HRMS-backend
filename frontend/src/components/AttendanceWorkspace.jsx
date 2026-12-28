@@ -1,0 +1,506 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  checkInEmployee,
+  checkOutEmployee,
+  getAttendanceReport,
+  getEmployeeAttendance,
+  getMyAttendance,
+} from "../api/leaveAttendanceApi.js";
+import {
+  formatDate,
+  formatTime,
+  getCurrentMonthAndYear,
+  getMonthOptions,
+} from "../utils/dateUtils.js";
+import { StatusBadge, WorkspaceNotice } from "./LeaveAttendanceUI.jsx";
+
+const MONTH_OPTIONS = getMonthOptions();
+
+function AttendanceTable({ records, showEmployee = false }) {
+  return (
+    <div className="data-table-wrap">
+      <table className="data-table">
+        <thead>
+          <tr>
+            {showEmployee && <th>Employee ID</th>}
+            <th>Date</th>
+            <th>Check In</th>
+            <th>Check Out</th>
+            <th>Hours Worked</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {records.map((record) => (
+            <tr key={record.id}>
+              {showEmployee && <td>#{record.employeeId}</td>}
+              <td>{formatDate(record.date)}</td>
+              <td>{formatTime(record.checkIn)}</td>
+              <td>{formatTime(record.checkOut)}</td>
+              <td>{record.hoursWorked != null ? record.hoursWorked.toFixed(2) : "—"}</td>
+              <td>
+                <StatusBadge status={record.status} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Self-service monthly attendance history for the authenticated employee.
+function MyAttendanceTab() {
+  const initial = getCurrentMonthAndYear();
+  const [month, setMonth] = useState(initial.month);
+  const [year, setYear] = useState(initial.year);
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const loadHistory = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await getMyAttendance(month, year);
+      setRecords(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setError(err.message);
+      setRecords([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [month, year]);
+
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory]);
+
+  const summary = useMemo(() => {
+    const totalHours = records.reduce((sum, r) => sum + (Number(r.hoursWorked) || 0), 0);
+    const completedDays = records.filter((r) => r.hoursWorked != null).length;
+    return {
+      days: records.length,
+      totalHours: totalHours.toFixed(2),
+      avgHours: completedDays > 0 ? (totalHours / completedDays).toFixed(2) : "0.00",
+    };
+  }, [records]);
+
+  return (
+    <>
+      {error && (
+        <WorkspaceNotice variant="error">
+          <strong>Unable to load attendance</strong>
+          <span>{error}</span>
+        </WorkspaceNotice>
+      )}
+
+      <div className="stats-grid" aria-label="Monthly attendance summary">
+        <article className="stat-card">
+          <span className="stat-label">Days Recorded</span>
+          <strong className="stat-value">{summary.days}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="stat-label">Total Hours</span>
+          <strong className="stat-value">{summary.totalHours}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="stat-label">Average Hours / Completed Day</span>
+          <strong className="stat-value">{summary.avgHours}</strong>
+        </article>
+      </div>
+
+      <section className="panel list-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>My Attendance History</h2>
+            <p>Attendance is recorded by your Department Manager using server time.</p>
+          </div>
+          <div className="action-group">
+            <select
+              aria-label="Select month"
+              onChange={(e) => setMonth(Number(e.target.value))}
+              value={month}
+            >
+              {MONTH_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <input
+              aria-label="Select year"
+              max={9999}
+              min={2000}
+              onChange={(e) => setYear(Number(e.target.value))}
+              style={{ width: 84 }}
+              type="number"
+              value={year}
+            />
+            <button
+              className="button button-secondary button-sm"
+              disabled={loading}
+              onClick={loadHistory}
+              type="button"
+            >
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="empty-state">Loading attendance records...</div>
+        ) : records.length === 0 ? (
+          <div className="empty-state">No attendance records found for this month.</div>
+        ) : (
+          <AttendanceTable records={records} />
+        )}
+      </section>
+    </>
+  );
+}
+
+// Department Manager check-in/check-out & individual employee lookup.
+function RecordAttendanceTab() {
+  const initial = getCurrentMonthAndYear();
+  const [employeeId, setEmployeeId] = useState("");
+  const [lookupId, setLookupId] = useState("");
+  const [month, setMonth] = useState(initial.month);
+  const [year, setYear] = useState(initial.year);
+  const [records, setRecords] = useState([]);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [busyAction, setBusyAction] = useState("");
+  const [loadingLookup, setLoadingLookup] = useState(false);
+  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState("");
+
+  async function handleRecord(action) {
+    setError("");
+    setFeedback("");
+    if (!/^[1-9]\d*$/.test(employeeId.trim())) {
+      setError("Enter a valid positive integer Employee ID.");
+      return;
+    }
+
+    setBusyAction(action);
+    try {
+      const id = Number(employeeId.trim());
+      if (action === "checkin") {
+        const record = await checkInEmployee(id);
+        setFeedback(`Checked in employee #${id} at ${formatTime(record.checkIn)}.`);
+      } else {
+        const record = await checkOutEmployee(id);
+        setFeedback(
+          `Checked out employee #${id}. Hours worked: ${
+            record.hoursWorked != null ? record.hoursWorked.toFixed(2) : "—"
+          }.`,
+        );
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function handleLookup(event) {
+    event.preventDefault();
+    setError("");
+    setFeedback("");
+    if (!/^[1-9]\d*$/.test(lookupId.trim())) {
+      setError("Enter a valid positive integer Employee ID to look up.");
+      return;
+    }
+
+    setLoadingLookup(true);
+    setHasSearched(true);
+    try {
+      const data = await getEmployeeAttendance(Number(lookupId.trim()), month, year);
+      setRecords(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setError(err.message);
+      setRecords([]);
+    } finally {
+      setLoadingLookup(false);
+    }
+  }
+
+  return (
+    <>
+      <WorkspaceNotice variant="info">
+        <strong>Client business rule</strong>
+        <span>
+          Only the Department Manager records check-in and check-out using the current server
+          time. Corrections must be requested from the HR Officer (out of scope for now).
+        </span>
+      </WorkspaceNotice>
+
+      {error && (
+        <WorkspaceNotice variant="error">
+          <strong>Attendance action failed</strong>
+          <span>{error}</span>
+        </WorkspaceNotice>
+      )}
+
+      <div className="split-grid">
+        <div className="form-card">
+          <div className="form-card-heading">
+            <div>
+              <h3>Record Check-In / Check-Out</h3>
+              <p>Server UTC timestamp is used automatically.</p>
+            </div>
+          </div>
+
+          <label className="field">
+            <span>Employee ID <b>*</b></span>
+            <input
+              inputMode="numeric"
+              min="1"
+              onChange={(e) => {
+                setEmployeeId(e.target.value);
+                setError("");
+                setFeedback("");
+              }}
+              placeholder="e.g. 12"
+              type="number"
+              value={employeeId}
+            />
+          </label>
+
+          <div className="form-actions">
+            <button
+              className="button button-primary"
+              disabled={Boolean(busyAction)}
+              onClick={() => handleRecord("checkin")}
+              type="button"
+            >
+              {busyAction === "checkin" ? "Recording..." : "Check In"}
+            </button>
+            <button
+              className="button button-secondary"
+              disabled={Boolean(busyAction)}
+              onClick={() => handleRecord("checkout")}
+              type="button"
+            >
+              {busyAction === "checkout" ? "Recording..." : "Check Out"}
+            </button>
+          </div>
+
+          {feedback && (
+            <WorkspaceNotice variant="success">
+              <strong>Recorded</strong>
+              <span>{feedback}</span>
+            </WorkspaceNotice>
+          )}
+        </div>
+
+        <section className="panel list-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Employee Attendance Lookup</h2>
+              <p>View monthly records for an employee in your department scope.</p>
+            </div>
+          </div>
+
+          <form className="inline-filters" onSubmit={handleLookup}>
+            <label className="field">
+              <span>Employee ID</span>
+              <input
+                inputMode="numeric"
+                min="1"
+                onChange={(e) => setLookupId(e.target.value)}
+                placeholder="e.g. 12"
+                required
+                type="number"
+                value={lookupId}
+              />
+            </label>
+            <label className="field">
+              <span>Month</span>
+              <select onChange={(e) => setMonth(Number(e.target.value))} value={month}>
+                {MONTH_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Year</span>
+              <input
+                max={9999}
+                min={2000}
+                onChange={(e) => setYear(Number(e.target.value))}
+                type="number"
+                value={year}
+              />
+            </label>
+            <button className="button button-primary" disabled={loadingLookup} type="submit">
+              {loadingLookup ? "Loading..." : "Search"}
+            </button>
+          </form>
+
+          {loadingLookup ? (
+            <div className="empty-state">Loading employee attendance...</div>
+          ) : !hasSearched ? (
+            <div className="empty-state">Enter an Employee ID and click Search.</div>
+          ) : records.length === 0 ? (
+            <div className="empty-state">No attendance records found for this employee.</div>
+          ) : (
+            <AttendanceTable records={records} />
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+// Monthly attendance report scoped to the manager's department.
+function TeamReportTab() {
+  const initial = getCurrentMonthAndYear();
+  const [month, setMonth] = useState(initial.month);
+  const [year, setYear] = useState(initial.year);
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const loadReport = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await getAttendanceReport(month, year);
+      setRecords(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setError(err.message);
+      setRecords([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [month, year]);
+
+  useEffect(() => {
+    loadReport();
+  }, [loadReport]);
+
+  return (
+    <>
+      <WorkspaceNotice variant="info">
+        <strong>Department Manager scope</strong>
+        <span>
+          Team report returns records only for employees in your verified department scope.
+          Until employee department mapping is merged, this list remains empty.
+        </span>
+      </WorkspaceNotice>
+
+      {error && (
+        <WorkspaceNotice variant="error">
+          <strong>Unable to load team report</strong>
+          <span>{error}</span>
+        </WorkspaceNotice>
+      )}
+
+      <section className="panel list-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Monthly Team Attendance Report</h2>
+            <p>Ordered by employee ID and latest attendance date.</p>
+          </div>
+          <div className="action-group">
+            <select
+              aria-label="Select month"
+              onChange={(e) => setMonth(Number(e.target.value))}
+              value={month}
+            >
+              {MONTH_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <input
+              aria-label="Select year"
+              max={9999}
+              min={2000}
+              onChange={(e) => setYear(Number(e.target.value))}
+              style={{ width: 84 }}
+              type="number"
+              value={year}
+            />
+            <button
+              className="button button-secondary button-sm"
+              disabled={loading}
+              onClick={loadReport}
+              type="button"
+            >
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="empty-state">Loading monthly team report...</div>
+        ) : records.length === 0 ? (
+          <div className="empty-state">
+            No attendance records in your department scope for this period.
+          </div>
+        ) : (
+          <AttendanceTable records={records} showEmployee />
+        )}
+      </section>
+    </>
+  );
+}
+
+export default function AttendanceWorkspace() {
+  const [activeTab, setActiveTab] = useState("my");
+
+  return (
+    <section>
+      <header className="page-heading">
+        <div>
+          <p className="breadcrumbs">
+            HRMS <span>/</span> Attendance
+          </p>
+          <h1>Attendance</h1>
+          <p className="page-description">
+            Review monthly attendance history, record check-in/out, and inspect team reports.
+          </p>
+        </div>
+      </header>
+
+      <div className="tab-bar" role="tablist" aria-label="Attendance views">
+        <button
+          aria-selected={activeTab === "my"}
+          className={`tab-button ${activeTab === "my" ? "is-active" : ""}`}
+          onClick={() => setActiveTab("my")}
+          role="tab"
+          type="button"
+        >
+          My Attendance
+        </button>
+        <button
+          aria-selected={activeTab === "record"}
+          className={`tab-button ${activeTab === "record" ? "is-active" : ""}`}
+          onClick={() => setActiveTab("record")}
+          role="tab"
+          type="button"
+        >
+          Record Attendance
+        </button>
+        <button
+          aria-selected={activeTab === "report"}
+          className={`tab-button ${activeTab === "report" ? "is-active" : ""}`}
+          onClick={() => setActiveTab("report")}
+          role="tab"
+          type="button"
+        >
+          Team Report
+        </button>
+      </div>
+
+      {activeTab === "my" && <MyAttendanceTab />}
+      {activeTab === "record" && <RecordAttendanceTab />}
+      {activeTab === "report" && <TeamReportTab />}
+    </section>
+  );
+}

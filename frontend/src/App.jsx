@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import AttendanceWorkspace from "./components/AttendanceWorkspace.jsx";
+import LeaveWorkspace from "./components/LeaveWorkspace.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import { initialDepartments, initialPositions } from "./data.js";
@@ -89,6 +91,10 @@ export default function App() {
               onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
               type={activeView === "departments" ? "department" : "position"}
             />
+          ) : activeView === "leave" ? (
+            <LeaveWorkspace />
+          ) : activeView === "attendance" ? (
+            <AttendanceWorkspace />
           ) : (
             <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
           )}
