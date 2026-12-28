@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import AuthExperience from "./components/AuthExperience.jsx";
 import Dashboard from "./components/Dashboard.jsx";
 import EmployeeWorkspace from "./components/EmployeeWorkspace.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
@@ -31,6 +32,7 @@ function PlaceholderPage({ name }) {
 }
 
 export default function App() {
+  const [authSession, setAuthSession] = useState(null);
   const [activeView, setActiveView] = useState("dashboard");
   const [activeRole, setActiveRole] = useState("HR Manager");
   const [departments, setDepartments] = useState(initialDepartments);
@@ -151,6 +153,10 @@ export default function App() {
   const managementPage =
     activeView === "departments" || activeView === "positions";
   const employeePage = ["directory", "addEmployee", "editEmployee", "viewEmployee"].includes(activeView);
+
+  if (!authSession) {
+    return <AuthExperience onAuthenticated={setAuthSession} />;
+  }
 
   return (
     <div className="app-shell">
