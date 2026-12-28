@@ -5,6 +5,7 @@ const {
 } = require('../utils/leaveAttendancePrincipal');
 
 const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
+
 const applyLeave = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
@@ -81,6 +82,12 @@ const rejectLeave = async (req, res, next) => {
 };
 
 module.exports = {
-  applyLeave, getMyLeaves, getLeaveBalance, cancelLeave,
-  getPendingLeaves, getAllLeaves, approveLeave, rejectLeave
+  applyLeave,
+  getMyLeaves,
+  getLeaveBalance,
+  cancelLeave,
+  getPendingLeaves,
+  getAllLeaves,
+  approveLeave,
+  rejectLeave
 };

@@ -1,6 +1,7 @@
 const prisma = require('../config/prisma');
 const { LEAVE_STATUS } = require('../config/leaveStatus');
 const { createError } = require('../utils/leaveAttendanceErrors');
+const { normalizeManagedEmployeeIds } = require('../utils/leaveAttendancePrincipal');
 const {
   calculateInclusiveDays,
   parseIsoDate,
@@ -14,13 +15,6 @@ const requireEmployee = async (employeeId) => {
     throw createError('Employee not found', 404, 'NOT_FOUND');
   }
   return id;
-};
-
-const normalizeManagedEmployeeIds = (ids) => {
-  if (!Array.isArray(ids)) {
-    throw createError('Verified manager scope is not configured', 503, 'AUTHORIZATION_NOT_CONFIGURED');
-  }
-  return [...new Set(ids.map((id) => parsePositiveInteger(id, 'managedEmployeeId')))];
 };
 
 const requireManagedEmployee = (employeeIds, employeeId) => {

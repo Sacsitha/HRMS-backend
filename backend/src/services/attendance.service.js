@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const { createError } = require('../utils/leaveAttendanceErrors');
+const { normalizeManagedEmployeeIds } = require('../utils/leaveAttendancePrincipal');
 const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
 
 const requireEmployee = async (employeeId) => {
@@ -86,12 +87,7 @@ const getEmployeeAttendance = async (employeeId, month, year) => {
 };
 
 const getAttendanceReport = async (month, year, managedEmployeeIds) => {
-  if (!Array.isArray(managedEmployeeIds)) {
-    throw createError('Verified manager scope is not configured', 503, 'AUTHORIZATION_NOT_CONFIGURED');
-  }
-  const employeeIds = [...new Set(
-    managedEmployeeIds.map((id) => parsePositiveInteger(id, 'managedEmployeeId'))
-  )];
+  const employeeIds = normalizeManagedEmployeeIds(managedEmployeeIds);
   const { start, end } = getDateRange(month, year);
 
   return prisma.attendance.findMany({

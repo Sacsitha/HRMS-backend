@@ -7,7 +7,7 @@ const leaveTypeController = require('../controllers/leaveType.controller');
 
 const canManageLeaveTypes = authorizeRole(ROLES.HR_MANAGER, ROLES.SYSTEM_ADMIN);
 
-// Any logged-in user may read leave types; only HR may change them
+// Any logged-in user may read leave types; only HR Manager and System Admin may change them
 router.use(authenticate);
 
 router.get('/', leaveTypeController.getAllLeaveTypes);
