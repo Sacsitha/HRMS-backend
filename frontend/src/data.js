@@ -81,3 +81,65 @@ export const initialPositions = [
     description: "Support people operations and recruitment.",
   },
 ];
+
+export const initialVacancies = [
+  {
+    id: 1,
+    title: "Software Engineer",
+    department: "Engineering",
+    postedDate: "2026-10-01",
+    applications: 12,
+    status: "Open",
+    applicants: [
+      { name: "Alex Morgan", email: "alex.morgan@example.com", stage: "Review" },
+      { name: "Sam Taylor", email: "sam.taylor@example.com", stage: "Interview" },
+    ],
+  },
+  {
+    id: 2,
+    title: "UI/UX Designer",
+    department: "Design",
+    postedDate: "2026-10-15",
+    applications: 25,
+    status: "Open",
+    applicants: [
+      { name: "Jamie Chen", email: "jamie.chen@example.com", stage: "Review" },
+      { name: "Riley Patel", email: "riley.patel@example.com", stage: "Interview" },
+    ],
+  },
+  {
+    id: 3,
+    title: "HR Executive",
+    department: "HR",
+    postedDate: "2026-11-10",
+    applications: 15,
+    status: "Closed",
+    applicants: [
+      { name: "Morgan Lee", email: "morgan.lee@example.com", stage: "Review" },
+    ],
+  },
+  {
+    id: 4,
+    title: "Accountant",
+    department: "Finance",
+    postedDate: "2026-04-11",
+    applications: 42,
+    status: "Open",
+    applicants: [
+      { name: "Casey Rivera", email: "casey.rivera@example.com", stage: "Review" },
+      { name: "Jordan Kim", email: "jordan.kim@example.com", stage: "Interview" },
+    ],
+  },
+  {
+    id: 5,
+    title: "QA Engineer",
+    department: "Engineering",
+    postedDate: "2026-09-23",
+    applications: 22,
+    status: "Open",
+    applicants: [
+      { name: "Taylor Brooks", email: "taylor.brooks@example.com", stage: "Review" },
+      { name: "Avery Singh", email: "avery.singh@example.com", stage: "Interview" },
+    ],
+  },
+];

@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
+import RecruitmentWorkspace from "./components/RecruitmentWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
-import { initialDepartments, initialPositions } from "./data.js";
+import { initialDepartments, initialPositions, initialVacancies } from "./data.js";
 
 const pageLabels = {
   dashboard: "Dashboard",
@@ -32,6 +33,7 @@ export default function App() {
   const [activeView, setActiveView] = useState("departments");
   const [departments, setDepartments] = useState(initialDepartments);
   const [positions, setPositions] = useState(initialPositions);
+  const [vacancies, setVacancies] = useState(initialVacancies);
 
   const departmentItems = useMemo(() => departments, [departments]);
   const positionItems = useMemo(
@@ -66,6 +68,10 @@ export default function App() {
     );
   }
 
+  function createVacancy(values) {
+    setVacancies((current) => [{ ...values, id: Date.now() }, ...current]);
+  }
+
   const managementPage =
     activeView === "departments" || activeView === "positions";
 
@@ -75,9 +81,19 @@ export default function App() {
       <main className="main-content">
         <header className="mobile-header">
           <a className="brand" href="#" onClick={() => setActiveView("dashboard")}>HRMS<span>.</span></a>
-          <button className="mobile-nav-button" onClick={() => setActiveView(activeView === "departments" ? "positions" : "departments")} type="button">
-            {activeView === "positions" ? "Departments" : "Job positions"}
-          </button>
+          <label className="sr-only" htmlFor="mobile-navigation">Navigate to</label>
+          <select
+            className="mobile-nav-select"
+            id="mobile-navigation"
+            onChange={(event) => setActiveView(event.target.value)}
+            value={activeView}
+          >
+            {Object.entries(pageLabels).map(([view, label]) => (
+              <option key={view} value={view}>{label}</option>
+            ))}
+            <option value="departments">Departments</option>
+            <option value="positions">Job Positions</option>
+          </select>
         </header>
         <div className="workspace">
           {managementPage ? (
@@ -88,6 +104,11 @@ export default function App() {
               onCreate={activeView === "departments" ? createDepartment : createPosition}
               onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
               type={activeView === "departments" ? "department" : "position"}
+            />
+          ) : activeView === "recruitment" ? (
+            <RecruitmentWorkspace
+              onCreate={createVacancy}
+              vacancies={vacancies}
             />
           ) : (
             <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
