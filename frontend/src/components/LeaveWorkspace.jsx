@@ -12,7 +12,12 @@ import {
   rejectLeave,
 } from "../api/leaveAttendanceApi.js";
 import {
+  APPROVAL_VIEWS,
   LEAVE_STATUS,
+  LEAVE_TABS,
+  VALIDATION_LIMITS,
+} from "../config/leaveAttendanceConstants.js";
+import {
   calculateInclusiveDays,
   formatDate,
   formatDateTime,
@@ -230,7 +235,7 @@ function MyLeaveTab() {
           <label className="field">
             <span>Reason <b>*</b></span>
             <textarea
-              maxLength={2000}
+              maxLength={VALIDATION_LIMITS.MAX_REASON_LENGTH}
               name="reason"
               onChange={updateField}
               placeholder="Briefly explain your leave request"
@@ -342,7 +347,7 @@ function MyLeaveTab() {
 // TC-FE09-03 (reject PENDING request / show scope or 409 conflict notice).
 function ApprovalsTab() {
   // Toggle between "pending" queue and "all" requests in the manager's department scope.
-  const [view, setView] = useState("pending");
+  const [view, setView] = useState(APPROVAL_VIEWS.PENDING);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actingId, setActingId] = useState(null);
@@ -354,7 +359,7 @@ function ApprovalsTab() {
     setLoading(true);
     setError("");
     try {
-      const data = view === "pending" ? await getPendingLeaves() : await getAllLeaves();
+      const data = view === APPROVAL_VIEWS.PENDING ? await getPendingLeaves() : await getAllLeaves();
       setRequests(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err.message);
@@ -417,23 +422,23 @@ function ApprovalsTab() {
       )}
 
       {/* Section: Manager approval table with Pending/All toggle and Approve/Reject actions */}
-      <section className="panel list-panel" style={{ marginTop: feedback ? 16 : 0 }}>
+      <section className={`panel list-panel ${feedback ? "panel-spaced" : ""}`}>
         <div className="panel-heading">
           <div>
-            <h2>{view === "pending" ? "Pending Leave Approvals" : "All Team Leave Requests"}</h2>
+            <h2>{view === APPROVAL_VIEWS.PENDING ? "Pending Leave Approvals" : "All Team Leave Requests"}</h2>
             <p>Decisions update PENDING requests atomically to prevent conflicts.</p>
           </div>
           <div className="action-group">
             <button
-              className={`button button-sm ${view === "pending" ? "button-primary" : "button-secondary"}`}
-              onClick={() => setView("pending")}
+              className={`button button-sm ${view === APPROVAL_VIEWS.PENDING ? "button-primary" : "button-secondary"}`}
+              onClick={() => setView(APPROVAL_VIEWS.PENDING)}
               type="button"
             >
               Pending
             </button>
             <button
-              className={`button button-sm ${view === "all" ? "button-primary" : "button-secondary"}`}
-              onClick={() => setView("all")}
+              className={`button button-sm ${view === APPROVAL_VIEWS.ALL ? "button-primary" : "button-secondary"}`}
+              onClick={() => setView(APPROVAL_VIEWS.ALL)}
               type="button"
             >
               All
@@ -453,7 +458,7 @@ function ApprovalsTab() {
           <div className="empty-state">Loading team leave requests...</div>
         ) : requests.length === 0 ? (
           <div className="empty-state">
-            No {view === "pending" ? "pending " : ""}leave requests in your department scope.
+            No {view === APPROVAL_VIEWS.PENDING ? "pending " : ""}leave requests in your department scope.
           </div>
         ) : (
           <div className="data-table-wrap">
@@ -687,7 +692,7 @@ function HrSummaryTab() {
 
 // Main Leave Management workspace container switching between Employee, Manager, and HR views.
 export default function LeaveWorkspace() {
-  const [activeTab, setActiveTab] = useState("my");
+  const [activeTab, setActiveTab] = useState(LEAVE_TABS.MY);
 
   return (
     <section>
@@ -707,27 +712,27 @@ export default function LeaveWorkspace() {
       {/* Role-based tab switcher: My Leave (FE-08), Manager Approvals & HR Summary (FE-09) */}
       <div className="tab-bar" role="tablist" aria-label="Leave views">
         <button
-          aria-selected={activeTab === "my"}
-          className={`tab-button ${activeTab === "my" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("my")}
+          aria-selected={activeTab === LEAVE_TABS.MY}
+          className={`tab-button ${activeTab === LEAVE_TABS.MY ? "is-active" : ""}`}
+          onClick={() => setActiveTab(LEAVE_TABS.MY)}
           role="tab"
           type="button"
         >
           My Leave
         </button>
         <button
-          aria-selected={activeTab === "approvals"}
-          className={`tab-button ${activeTab === "approvals" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("approvals")}
+          aria-selected={activeTab === LEAVE_TABS.APPROVALS}
+          className={`tab-button ${activeTab === LEAVE_TABS.APPROVALS ? "is-active" : ""}`}
+          onClick={() => setActiveTab(LEAVE_TABS.APPROVALS)}
           role="tab"
           type="button"
         >
           Manager Approvals
         </button>
         <button
-          aria-selected={activeTab === "summary"}
-          className={`tab-button ${activeTab === "summary" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("summary")}
+          aria-selected={activeTab === LEAVE_TABS.SUMMARY}
+          className={`tab-button ${activeTab === LEAVE_TABS.SUMMARY ? "is-active" : ""}`}
+          onClick={() => setActiveTab(LEAVE_TABS.SUMMARY)}
           role="tab"
           type="button"
         >
@@ -736,9 +741,9 @@ export default function LeaveWorkspace() {
       </div>
 
       {/* Render the selected tab panel */}
-      {activeTab === "my" && <MyLeaveTab />}
-      {activeTab === "approvals" && <ApprovalsTab />}
-      {activeTab === "summary" && <HrSummaryTab />}
+      {activeTab === LEAVE_TABS.MY && <MyLeaveTab />}
+      {activeTab === LEAVE_TABS.APPROVALS && <ApprovalsTab />}
+      {activeTab === LEAVE_TABS.SUMMARY && <HrSummaryTab />}
     </section>
   );
 }

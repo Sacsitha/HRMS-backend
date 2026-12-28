@@ -7,6 +7,11 @@ import {
   getMyAttendance,
 } from "../api/leaveAttendanceApi.js";
 import {
+  ATTENDANCE_ACTIONS,
+  ATTENDANCE_TABS,
+  VALIDATION_LIMITS,
+} from "../config/leaveAttendanceConstants.js";
+import {
   formatDate,
   formatTime,
   getCurrentMonthAndYear,
@@ -138,10 +143,10 @@ function MyAttendanceTab() {
             </select>
             <input
               aria-label="Select year"
-              max={9999}
-              min={2000}
+              className="year-input"
+              max={VALIDATION_LIMITS.MAX_YEAR}
+              min={VALIDATION_LIMITS.MIN_YEAR}
               onChange={(e) => setYear(Number(e.target.value))}
-              style={{ width: 84 }}
               type="number"
               value={year}
             />
@@ -191,7 +196,7 @@ function RecordAttendanceTab() {
   async function handleRecord(action) {
     setError("");
     setFeedback("");
-    if (!/^[1-9]\d*$/.test(employeeId.trim())) {
+    if (!VALIDATION_LIMITS.POSITIVE_INT_PATTERN.test(employeeId.trim())) {
       setError("Enter a valid positive integer Employee ID.");
       return;
     }
@@ -199,7 +204,7 @@ function RecordAttendanceTab() {
     setBusyAction(action);
     try {
       const id = Number(employeeId.trim());
-      if (action === "checkin") {
+      if (action === ATTENDANCE_ACTIONS.CHECK_IN) {
         const record = await checkInEmployee(id);
         setFeedback(`Checked in employee #${id} at ${formatTime(record.checkIn)}.`);
       } else {
@@ -222,7 +227,7 @@ function RecordAttendanceTab() {
     event.preventDefault();
     setError("");
     setFeedback("");
-    if (!/^[1-9]\d*$/.test(lookupId.trim())) {
+    if (!VALIDATION_LIMITS.POSITIVE_INT_PATTERN.test(lookupId.trim())) {
       setError("Enter a valid positive integer Employee ID to look up.");
       return;
     }
@@ -288,18 +293,18 @@ function RecordAttendanceTab() {
             <button
               className="button button-primary"
               disabled={Boolean(busyAction)}
-              onClick={() => handleRecord("checkin")}
+              onClick={() => handleRecord(ATTENDANCE_ACTIONS.CHECK_IN)}
               type="button"
             >
-              {busyAction === "checkin" ? "Recording..." : "Check In"}
+              {busyAction === ATTENDANCE_ACTIONS.CHECK_IN ? "Recording..." : "Check In"}
             </button>
             <button
               className="button button-secondary"
               disabled={Boolean(busyAction)}
-              onClick={() => handleRecord("checkout")}
+              onClick={() => handleRecord(ATTENDANCE_ACTIONS.CHECK_OUT)}
               type="button"
             >
-              {busyAction === "checkout" ? "Recording..." : "Check Out"}
+              {busyAction === ATTENDANCE_ACTIONS.CHECK_OUT ? "Recording..." : "Check Out"}
             </button>
           </div>
 
@@ -346,8 +351,8 @@ function RecordAttendanceTab() {
             <label className="field">
               <span>Year</span>
               <input
-                max={9999}
-                min={2000}
+                max={VALIDATION_LIMITS.MAX_YEAR}
+                min={VALIDATION_LIMITS.MIN_YEAR}
                 onChange={(e) => setYear(Number(e.target.value))}
                 type="number"
                 value={year}
@@ -443,10 +448,10 @@ function TeamReportTab() {
             </select>
             <input
               aria-label="Select year"
-              max={9999}
-              min={2000}
+              className="year-input"
+              max={VALIDATION_LIMITS.MAX_YEAR}
+              min={VALIDATION_LIMITS.MIN_YEAR}
               onChange={(e) => setYear(Number(e.target.value))}
-              style={{ width: 84 }}
               type="number"
               value={year}
             />
@@ -477,7 +482,7 @@ function TeamReportTab() {
 
 // Main Attendance Management workspace container switching between Employee and Manager views.
 export default function AttendanceWorkspace() {
-  const [activeTab, setActiveTab] = useState("my");
+  const [activeTab, setActiveTab] = useState(ATTENDANCE_TABS.MY);
 
   return (
     <section>
@@ -497,27 +502,27 @@ export default function AttendanceWorkspace() {
       {/* Tab switcher: My Attendance, Record Attendance, Team Report (FE-10) */}
       <div className="tab-bar" role="tablist" aria-label="Attendance views">
         <button
-          aria-selected={activeTab === "my"}
-          className={`tab-button ${activeTab === "my" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("my")}
+          aria-selected={activeTab === ATTENDANCE_TABS.MY}
+          className={`tab-button ${activeTab === ATTENDANCE_TABS.MY ? "is-active" : ""}`}
+          onClick={() => setActiveTab(ATTENDANCE_TABS.MY)}
           role="tab"
           type="button"
         >
           My Attendance
         </button>
         <button
-          aria-selected={activeTab === "record"}
-          className={`tab-button ${activeTab === "record" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("record")}
+          aria-selected={activeTab === ATTENDANCE_TABS.RECORD}
+          className={`tab-button ${activeTab === ATTENDANCE_TABS.RECORD ? "is-active" : ""}`}
+          onClick={() => setActiveTab(ATTENDANCE_TABS.RECORD)}
           role="tab"
           type="button"
         >
           Record Attendance
         </button>
         <button
-          aria-selected={activeTab === "report"}
-          className={`tab-button ${activeTab === "report" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("report")}
+          aria-selected={activeTab === ATTENDANCE_TABS.REPORT}
+          className={`tab-button ${activeTab === ATTENDANCE_TABS.REPORT ? "is-active" : ""}`}
+          onClick={() => setActiveTab(ATTENDANCE_TABS.REPORT)}
           role="tab"
           type="button"
         >
@@ -526,9 +531,9 @@ export default function AttendanceWorkspace() {
       </div>
 
       {/* Render the selected attendance tab panel */}
-      {activeTab === "my" && <MyAttendanceTab />}
-      {activeTab === "record" && <RecordAttendanceTab />}
-      {activeTab === "report" && <TeamReportTab />}
+      {activeTab === ATTENDANCE_TABS.MY && <MyAttendanceTab />}
+      {activeTab === ATTENDANCE_TABS.RECORD && <RecordAttendanceTab />}
+      {activeTab === ATTENDANCE_TABS.REPORT && <TeamReportTab />}
     </section>
   );
 }

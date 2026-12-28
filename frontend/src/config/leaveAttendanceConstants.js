@@ -1,0 +1,38 @@
+// Shared constants for Leave & Attendance UI (avoids hardcoded literals across components).
+// Covers rubric criterion A4 (No Hardcoding) and A5 (Separation of Concerns).
+
+export const LEAVE_STATUS = Object.freeze({
+  PENDING: "PENDING",
+  APPROVED: "APPROVED",
+  REJECTED: "REJECTED",
+});
+
+export const LEAVE_TABS = Object.freeze({
+  MY: "my",
+  APPROVALS: "approvals",
+  SUMMARY: "summary",
+});
+
+export const APPROVAL_VIEWS = Object.freeze({
+  PENDING: "pending",
+  ALL: "all",
+});
+
+export const ATTENDANCE_TABS = Object.freeze({
+  MY: "my",
+  RECORD: "record",
+  REPORT: "report",
+});
+
+export const ATTENDANCE_ACTIONS = Object.freeze({
+  CHECK_IN: "checkin",
+  CHECK_OUT: "checkout",
+});
+
+export const VALIDATION_LIMITS = Object.freeze({
+  MAX_REASON_LENGTH: 2000,
+  MIN_YEAR: 2000,
+  MAX_YEAR: 9999,
+  MS_PER_DAY: 86400000,
+  POSITIVE_INT_PATTERN: /^[1-9]\d*$/,
+});

@@ -1,3 +1,5 @@
+import { LEAVE_STATUS, VALIDATION_LIMITS } from "../config/leaveAttendanceConstants.js";
+
 // Date and formatting helpers matching the backend's UTC YYYY-MM-DD rules.
 
 // Counts both start and end dates at UTC midnight (used by FE-08 live preview, TC-FE08-03).
@@ -6,7 +8,7 @@ export function calculateInclusiveDays(startDate, endDate) {
   const start = new Date(`${startDate}T00:00:00.000Z`);
   const end = new Date(`${endDate}T00:00:00.000Z`);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
-  const diff = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
+  const diff = Math.floor((end.getTime() - start.getTime()) / VALIDATION_LIMITS.MS_PER_DAY) + 1;
   return diff >= 1 ? diff : null;
 }
 
@@ -56,8 +58,4 @@ export function getCurrentMonthAndYear() {
   return { month: now.getUTCMonth() + 1, year: now.getUTCFullYear() };
 }
 
-export const LEAVE_STATUS = Object.freeze({
-  PENDING: "PENDING",
-  APPROVED: "APPROVED",
-  REJECTED: "REJECTED",
-});
+export { LEAVE_STATUS };

@@ -249,6 +249,14 @@
   gap: 10px;
 }
 
+.panel-spaced {
+  margin-top: 16px;
+}
+
+.year-input {
+  width: 84px;
+}
+
 @media (max-width: 960px) {
   .split-grid {
     grid-template-columns: 1fr;
