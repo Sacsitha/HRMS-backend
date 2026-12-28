@@ -16,6 +16,7 @@ import { StatusBadge, WorkspaceNotice } from "./LeaveAttendanceUI.jsx";
 
 const MONTH_OPTIONS = getMonthOptions();
 
+// Reusable table displaying attendance records; shows Employee ID column for team reports.
 function AttendanceTable({ records, showEmployee = false }) {
   return (
     <div className="data-table-wrap">
@@ -52,6 +53,7 @@ function AttendanceTable({ records, showEmployee = false }) {
 // FE-10 / UC-G05: Self-service monthly attendance history for the authenticated employee.
 // Test cases: TC-FE10-01 (load monthly records & compute total/avg hours).
 function MyAttendanceTab() {
+  // Default month/year picker to the current UTC month and year.
   const initial = getCurrentMonthAndYear();
   const [month, setMonth] = useState(initial.month);
   const [year, setYear] = useState(initial.year);
@@ -59,6 +61,7 @@ function MyAttendanceTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // TC-FE10-01: Fetch the logged-in employee's monthly attendance history.
   const loadHistory = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -73,10 +76,12 @@ function MyAttendanceTab() {
     }
   }, [month, year]);
 
+  // Reload attendance automatically when the user changes month or year.
   useEffect(() => {
     loadHistory();
   }, [loadHistory]);
 
+  // Derive total days, total hours, and average hours per completed day for the KPI cards.
   const summary = useMemo(() => {
     const totalHours = records.reduce((sum, r) => sum + (Number(r.hoursWorked) || 0), 0);
     const completedDays = records.filter((r) => r.hoursWorked != null).length;
@@ -96,6 +101,7 @@ function MyAttendanceTab() {
         </WorkspaceNotice>
       )}
 
+      {/* Section: Monthly summary KPI cards (TC-FE10-01) */}
       <div className="stats-grid" aria-label="Monthly attendance summary">
         <article className="stat-card">
           <span className="stat-label">Days Recorded</span>
@@ -111,6 +117,7 @@ function MyAttendanceTab() {
         </article>
       </div>
 
+      {/* Section: Personal attendance history table with month/year controls */}
       <section className="panel list-panel">
         <div className="panel-heading">
           <div>
@@ -166,12 +173,15 @@ function MyAttendanceTab() {
 // TC-FE10-04 (lookup single employee attendance by month/year).
 function RecordAttendanceTab() {
   const initial = getCurrentMonthAndYear();
+  // Form state for manager Check-In / Check-Out recording (employeeId only; time is server-side).
   const [employeeId, setEmployeeId] = useState("");
+  // Filter & result state for single-employee attendance lookup.
   const [lookupId, setLookupId] = useState("");
   const [month, setMonth] = useState(initial.month);
   const [year, setYear] = useState(initial.year);
   const [records, setRecords] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
+  // Busy indicators & feedback banners.
   const [busyAction, setBusyAction] = useState("");
   const [loadingLookup, setLoadingLookup] = useState(false);
   const [error, setError] = useState("");
@@ -232,6 +242,7 @@ function RecordAttendanceTab() {
 
   return (
     <>
+      {/* Informational notice stating the agreed client attendance rule */}
       <WorkspaceNotice variant="info">
         <strong>Client business rule</strong>
         <span>
@@ -248,6 +259,7 @@ function RecordAttendanceTab() {
       )}
 
       <div className="split-grid">
+        {/* Section: Manager check-in / check-out action card (TC-FE10-02 / TC-FE10-03) */}
         <div className="form-card">
           <div className="form-card-heading">
             <div>
@@ -299,6 +311,7 @@ function RecordAttendanceTab() {
           )}
         </div>
 
+        {/* Section: Single-employee monthly attendance lookup (TC-FE10-04) */}
         <section className="panel list-panel">
           <div className="panel-heading">
             <div>
@@ -363,6 +376,7 @@ function RecordAttendanceTab() {
 // FE-10 / UC-G05: Monthly attendance report scoped to the manager's department.
 // Test cases: TC-FE10-05 (load and filter monthly team report by month/year).
 function TeamReportTab() {
+  // Month/year filter state and fetched team report rows.
   const initial = getCurrentMonthAndYear();
   const [month, setMonth] = useState(initial.month);
   const [year, setYear] = useState(initial.year);
@@ -370,6 +384,7 @@ function TeamReportTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // TC-FE10-05: Fetch monthly attendance report scoped to the manager's department.
   const loadReport = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -384,12 +399,14 @@ function TeamReportTab() {
     }
   }, [month, year]);
 
+  // Reload the team report whenever the selected month or year changes.
   useEffect(() => {
     loadReport();
   }, [loadReport]);
 
   return (
     <>
+      {/* Informational notice explaining Department Manager scope enforcement */}
       <WorkspaceNotice variant="info">
         <strong>Department Manager scope</strong>
         <span>
@@ -405,6 +422,7 @@ function TeamReportTab() {
         </WorkspaceNotice>
       )}
 
+      {/* Section: Department-scoped monthly attendance table (TC-FE10-05) */}
       <section className="panel list-panel">
         <div className="panel-heading">
           <div>
@@ -457,11 +475,13 @@ function TeamReportTab() {
   );
 }
 
+// Main Attendance Management workspace container switching between Employee and Manager views.
 export default function AttendanceWorkspace() {
   const [activeTab, setActiveTab] = useState("my");
 
   return (
     <section>
+      {/* Page breadcrumb and title header */}
       <header className="page-heading">
         <div>
           <p className="breadcrumbs">
@@ -474,6 +494,7 @@ export default function AttendanceWorkspace() {
         </div>
       </header>
 
+      {/* Tab switcher: My Attendance, Record Attendance, Team Report (FE-10) */}
       <div className="tab-bar" role="tablist" aria-label="Attendance views">
         <button
           aria-selected={activeTab === "my"}
@@ -504,6 +525,7 @@ export default function AttendanceWorkspace() {
         </button>
       </div>
 
+      {/* Render the selected attendance tab panel */}
       {activeTab === "my" && <MyAttendanceTab />}
       {activeTab === "record" && <RecordAttendanceTab />}
       {activeTab === "report" && <TeamReportTab />}

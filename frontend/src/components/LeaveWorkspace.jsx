@@ -19,6 +19,7 @@ import {
 } from "../utils/dateUtils.js";
 import { StatusBadge, WorkspaceNotice } from "./LeaveAttendanceUI.jsx";
 
+// Default blank values used to initialize and reset the leave application form.
 const EMPTY_FORM = {
   leaveTypeId: "",
   startDate: "",
@@ -26,6 +27,7 @@ const EMPTY_FORM = {
   reason: "",
 };
 
+// Default zeroed summary counts used before the HR report loads or on error.
 const EMPTY_TOTALS = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
 
 // FE-08 / UC-G04: Employee leave balance, application form, history, and cancel pending.
@@ -33,9 +35,11 @@ const EMPTY_TOTALS = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
 // TC-FE08-03 (reject invalid dates/empty reason), TC-FE08-04 (show 409 overlap error),
 // TC-FE08-05 (cancel own PENDING request only).
 function MyLeaveTab() {
+  // Data state: fetched leave types, derived balances, and employee's submitted requests.
   const [leaveTypes, setLeaveTypes] = useState([]);
   const [balances, setBalances] = useState([]);
   const [requests, setRequests] = useState([]);
+  // Form & UI status state: inputs, loading spinners, and user-facing alerts.
   const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -43,7 +47,7 @@ function MyLeaveTab() {
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
 
-  // TC-FE08-01: Fetch active leave types, derived balances, and personal request history.
+  // TC-FE08-01: Fetch active leave types, derived balances, and personal request history in parallel.
   const loadData = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -63,12 +67,15 @@ function MyLeaveTab() {
     }
   }, []);
 
+  // Load initial leave data once when the My Leave tab mounts.
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  // Live inclusive UTC day-count preview shown below the date inputs (TC-FE08-03).
   const previewDays = calculateInclusiveDays(form.startDate, form.endDate);
 
+  // Sync controlled form inputs and clear previous alert messages on edit.
   function updateField(event) {
     const { name, value } = event.target;
     setForm((current) => ({ ...current, [name]: value }));
@@ -132,6 +139,7 @@ function MyLeaveTab() {
 
   return (
     <>
+      {/* Global error banner for API or validation errors */}
       {error && (
         <WorkspaceNotice variant="error">
           <strong>Unable to complete request</strong>
@@ -139,6 +147,7 @@ function MyLeaveTab() {
         </WorkspaceNotice>
       )}
 
+      {/* Section: Leave balance summary cards with usage progress bar (TC-FE08-01) */}
       {balances.length > 0 && (
         <div className="stats-grid" aria-label="Leave balances">
           {balances.map((item) => {
@@ -162,6 +171,7 @@ function MyLeaveTab() {
       )}
 
       <div className="split-grid">
+        {/* Section: Leave application form (TC-FE08-02 / TC-FE08-03 / TC-FE08-04) */}
         <form className="form-card" onSubmit={handleSubmit}>
           <div className="form-card-heading">
             <div>
@@ -255,6 +265,7 @@ function MyLeaveTab() {
           )}
         </form>
 
+        {/* Section: Employee's own leave request history and cancel action (TC-FE08-05) */}
         <section className="panel list-panel">
           <div className="panel-heading">
             <div>
@@ -330,6 +341,7 @@ function MyLeaveTab() {
 // Test cases: TC-FE09-01 (toggle Pending/All queue), TC-FE09-02 (approve PENDING request),
 // TC-FE09-03 (reject PENDING request / show scope or 409 conflict notice).
 function ApprovalsTab() {
+  // Toggle between "pending" queue and "all" requests in the manager's department scope.
   const [view, setView] = useState("pending");
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -337,6 +349,7 @@ function ApprovalsTab() {
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
 
+  // TC-FE09-01: Fetch either pending or all team leave requests based on active view toggle.
   const loadQueue = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -351,6 +364,7 @@ function ApprovalsTab() {
     }
   }, [view]);
 
+  // Refetch queue whenever the Pending/All toggle changes.
   useEffect(() => {
     loadQueue();
   }, [loadQueue]);
@@ -378,6 +392,7 @@ function ApprovalsTab() {
 
   return (
     <>
+      {/* Informational notice explaining Department Manager scope enforcement */}
       <WorkspaceNotice variant="info">
         <strong>Department Manager scope</strong>
         <span>
@@ -401,6 +416,7 @@ function ApprovalsTab() {
         </WorkspaceNotice>
       )}
 
+      {/* Section: Manager approval table with Pending/All toggle and Approve/Reject actions */}
       <section className="panel list-panel" style={{ marginTop: feedback ? 16 : 0 }}>
         <div className="panel-heading">
           <div>
@@ -504,12 +520,14 @@ function ApprovalsTab() {
 // FE-09: HR Manager Leave Summary Report (GET /api/v1/leave-reports/summary).
 // Test cases: TC-FE09-04 (load summary totals & rows), TC-FE09-05 (filter by from/to/status).
 function HrSummaryTab() {
+  // Filter form state (from date, to date, leave status) and report response state.
   const [filters, setFilters] = useState({ from: "", to: "", status: "" });
   const [totals, setTotals] = useState(EMPTY_TOTALS);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // TC-FE09-04: Query HR Manager leave summary endpoint with optional filters.
   const loadSummary = useCallback(async (activeFilters) => {
     setLoading(true);
     setError("");
@@ -526,6 +544,7 @@ function HrSummaryTab() {
     }
   }, []);
 
+  // Load unfiltered summary report on initial tab mount.
   useEffect(() => {
     loadSummary({ from: "", to: "", status: "" });
   }, [loadSummary]);
@@ -536,12 +555,14 @@ function HrSummaryTab() {
     loadSummary(filters);
   }
 
+  // Clear all filters and reload the full HR leave summary.
   function handleReset() {
     const empty = { from: "", to: "", status: "" };
     setFilters(empty);
     loadSummary(empty);
   }
 
+  // Sum all status buckets to display total matching requests in the KPI strip.
   const grandTotal = totals.PENDING + totals.APPROVED + totals.REJECTED;
 
   return (
@@ -553,6 +574,7 @@ function HrSummaryTab() {
         </WorkspaceNotice>
       )}
 
+      {/* Section: Summary KPI cards showing totals by leave status (TC-FE09-04) */}
       <div className="stats-grid" aria-label="Leave summary totals">
         <article className="stat-card">
           <span className="stat-label">Total Requests</span>
@@ -572,6 +594,7 @@ function HrSummaryTab() {
         </article>
       </div>
 
+      {/* Section: Filterable HR leave summary table with reviewer details (TC-FE09-05) */}
       <section className="panel list-panel">
         <div className="panel-heading">
           <div>
@@ -662,11 +685,13 @@ function HrSummaryTab() {
   );
 }
 
+// Main Leave Management workspace container switching between Employee, Manager, and HR views.
 export default function LeaveWorkspace() {
   const [activeTab, setActiveTab] = useState("my");
 
   return (
     <section>
+      {/* Page breadcrumb and title header */}
       <header className="page-heading">
         <div>
           <p className="breadcrumbs">
@@ -679,6 +704,7 @@ export default function LeaveWorkspace() {
         </div>
       </header>
 
+      {/* Role-based tab switcher: My Leave (FE-08), Manager Approvals & HR Summary (FE-09) */}
       <div className="tab-bar" role="tablist" aria-label="Leave views">
         <button
           aria-selected={activeTab === "my"}
@@ -709,6 +735,7 @@ export default function LeaveWorkspace() {
         </button>
       </div>
 
+      {/* Render the selected tab panel */}
       {activeTab === "my" && <MyLeaveTab />}
       {activeTab === "approvals" && <ApprovalsTab />}
       {activeTab === "summary" && <HrSummaryTab />}

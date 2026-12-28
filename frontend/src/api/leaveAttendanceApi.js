@@ -1,14 +1,18 @@
 // Central API client for Leave, Attendance, and Leave Report endpoints.
 // Sends cookies by default so session-based authentication works via the Vite /api proxy.
 
+// Base URL comes from Vite env if set; otherwise relative /api uses the Vite dev proxy.
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 
+// Shared HTTP helper: sends JSON requests with cookies and normalizes backend errors.
 async function request(path, options = {}) {
+  // Attach JSON content-type only when sending a request body.
   const headers = {
     ...(options.body ? { "Content-Type": "application/json" } : {}),
     ...options.headers,
   };
 
+  // Send request with credentials so the HTTP-only session cookie is included.
   let response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -17,12 +21,14 @@ async function request(path, options = {}) {
       headers,
     });
   } catch {
+    // Network or offline server failure (backend unreachable).
     const error = new Error("Unable to reach the backend API. Make sure the server is running.");
     error.code = "NETWORK_ERROR";
     error.status = 0;
     throw error;
   }
 
+  // Safely parse JSON response; leave payload as null if the body is empty or non-JSON.
   let payload = null;
   try {
     payload = await response.json();
@@ -30,6 +36,7 @@ async function request(path, options = {}) {
     payload = null;
   }
 
+  // Convert HTTP errors or { success: false } envelopes into a thrown Error with status & code.
   if (!response.ok || (payload && payload.success === false)) {
     const message =
       payload?.message ||
@@ -42,9 +49,11 @@ async function request(path, options = {}) {
     throw error;
   }
 
+  // Unwrap the standard { success, message, data } envelope for callers.
   return payload?.data ?? payload;
 }
 
+// Converts non-empty filter fields into a URL query string (e.g. "?month=5&year=2026").
 function buildQuery(params) {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
