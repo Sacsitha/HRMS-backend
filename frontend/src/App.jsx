@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import Dashboard from "./components/Dashboard.jsx";
+import EmployeeWorkspace from "./components/EmployeeWorkspace.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
-import { initialDepartments, initialPositions } from "./data.js";
+import { initialDepartments, initialEmployees, initialPositions } from "./data.js";
 
 const pageLabels = {
   dashboard: "Dashboard",
@@ -33,6 +34,8 @@ export default function App() {
   const [activeView, setActiveView] = useState("dashboard");
   const [activeRole, setActiveRole] = useState("HR Manager");
   const [departments, setDepartments] = useState(initialDepartments);
+  const [employees, setEmployees] = useState(initialEmployees);
+  const [employeeNotice, setEmployeeNotice] = useState("");
   const [positions, setPositions] = useState(initialPositions);
 
   const departmentItems = useMemo(() => departments, [departments]);
@@ -68,6 +71,49 @@ export default function App() {
     );
   }
 
+  function createEmployee(values) {
+    const duplicateId = employees.some(
+      (employee) => employee.id.toLowerCase() === values.employeeId.trim().toLowerCase(),
+    );
+    const duplicateEmail = employees.some(
+      (employee) => employee.email.toLowerCase() === values.email.trim().toLowerCase(),
+    );
+    if (duplicateId || duplicateEmail) {
+      return { error: duplicateId ? "An employee with this ID already exists." : "An employee with this email already exists." };
+    }
+
+    const newEmployee = {
+      id: values.employeeId.trim(),
+      fullName: values.fullName.trim(),
+      email: values.email.trim().toLowerCase(),
+      phone: values.phone.trim(),
+      departmentId: values.departmentId,
+      jobTitle: values.jobTitle.trim(),
+      joined: values.joined,
+      status: values.status,
+    };
+    setEmployees((current) => [...current, newEmployee]);
+    setEmployeeNotice(`${newEmployee.fullName} was added to the employee directory.`);
+    return undefined;
+  }
+
+  function updateEmployee(id, values) {
+    const duplicateEmail = employees.some(
+      (employee) => employee.id !== id && employee.email.toLowerCase() === values.email.trim().toLowerCase(),
+    );
+    if (duplicateEmail) {
+      return { error: "Another employee already uses this email address." };
+    }
+
+    setEmployees((current) =>
+      current.map((employee) => employee.id === id
+        ? { ...employee, fullName: values.fullName.trim(), email: values.email.trim().toLowerCase(), phone: values.phone.trim() }
+        : employee),
+    );
+    setEmployeeNotice("Employee directory details were updated.");
+    return undefined;
+  }
+
   function changeRole(role) {
     setActiveRole(role);
     setActiveView("dashboard");
@@ -75,6 +121,7 @@ export default function App() {
 
   const managementPage =
     activeView === "departments" || activeView === "positions";
+  const employeePage = activeView === "directory" || activeView === "addEmployee";
 
   return (
     <div className="app-shell">
@@ -87,6 +134,16 @@ export default function App() {
         <div className="workspace">
           {activeView === "dashboard" ? (
             <Dashboard activeRole={activeRole} onRoleChange={changeRole} />
+          ) : employeePage ? (
+            <EmployeeWorkspace
+              activeView={activeView}
+              departments={departments}
+              employees={employees}
+              notice={activeView === "directory" ? employeeNotice : ""}
+              onCreate={createEmployee}
+              onNavigate={setActiveView}
+              onUpdate={updateEmployee}
+            />
           ) : managementPage ? (
             <ManagementWorkspace
               departments={departments}

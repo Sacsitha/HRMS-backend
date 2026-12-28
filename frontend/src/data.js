@@ -81,3 +81,46 @@ export const initialPositions = [
     description: "Support people operations and recruitment.",
   },
 ];
+
+export const initialEmployees = [
+  {
+    id: "EMP-001",
+    fullName: "Nimal Perera",
+    email: "nimal.perera@hrms.lk",
+    departmentId: 1,
+    jobTitle: "Software Engineer",
+    joined: "2023-02-12",
+    status: "Active",
+    phone: "+94 77 123 4567",
+  },
+  {
+    id: "EMP-012",
+    fullName: "Kamal Sharma",
+    email: "kamal.sharma@hrms.lk",
+    departmentId: 2,
+    jobTitle: "Assistant Designer",
+    joined: "2023-03-18",
+    status: "Active",
+    phone: "+94 71 234 5678",
+  },
+  {
+    id: "EMP-021",
+    fullName: "Vimal Perera",
+    email: "vimal.perera@hrms.lk",
+    departmentId: 5,
+    jobTitle: "Accountant",
+    joined: "2023-04-02",
+    status: "Active",
+    phone: "+94 76 345 6789",
+  },
+  {
+    id: "EMP-031",
+    fullName: "Nimal Kulavan",
+    email: "nimal.kulavan@hrms.lk",
+    departmentId: 5,
+    jobTitle: "Accountant",
+    joined: "2023-05-09",
+    status: "Active",
+    phone: "+94 75 456 7890",
+  },
+];
