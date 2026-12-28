@@ -1,0 +1,706 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  applyLeave,
+  approveLeave,
+  cancelLeave,
+  getAllLeaves,
+  getLeaveBalance,
+  getLeaveSummary,
+  getLeaveTypes,
+  getMyLeaves,
+  getPendingLeaves,
+  rejectLeave,
+} from "../api/leaveAttendanceApi.js";
+import {
+  LEAVE_STATUS,
+  calculateInclusiveDays,
+  formatDate,
+  formatDateTime,
+} from "../utils/dateUtils.js";
+import { StatusBadge, WorkspaceNotice } from "./LeaveAttendanceUI.jsx";
+
+const EMPTY_FORM = {
+  leaveTypeId: "",
+  startDate: "",
+  endDate: "",
+  reason: "",
+};
+
+const EMPTY_TOTALS = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
+
+// FE-08: Employee leave balance, application form, history, and cancel pending.
+function MyLeaveTab() {
+  const [leaveTypes, setLeaveTypes] = useState([]);
+  const [balances, setBalances] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [cancellingId, setCancellingId] = useState(null);
+  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState("");
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [typesData, balanceData, myData] = await Promise.all([
+        getLeaveTypes(),
+        getLeaveBalance(),
+        getMyLeaves(),
+      ]);
+      setLeaveTypes(Array.isArray(typesData) ? typesData : []);
+      setBalances(Array.isArray(balanceData) ? balanceData : []);
+      setRequests(Array.isArray(myData) ? myData : []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const previewDays = calculateInclusiveDays(form.startDate, form.endDate);
+
+  function updateField(event) {
+    const { name, value } = event.target;
+    setForm((current) => ({ ...current, [name]: value }));
+    setError("");
+    setFeedback("");
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+    setFeedback("");
+
+    if (!form.leaveTypeId) {
+      setError("Please select a leave type.");
+      return;
+    }
+    if (!previewDays) {
+      setError("End date must be on or after start date.");
+      return;
+    }
+    const trimmedReason = form.reason.trim();
+    if (!trimmedReason) {
+      setError("Please enter a reason for your leave request.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await applyLeave({
+        leaveTypeId: Number(form.leaveTypeId),
+        startDate: form.startDate,
+        endDate: form.endDate,
+        reason: trimmedReason,
+      });
+      setForm(EMPTY_FORM);
+      setFeedback("Leave request submitted for Department Manager review.");
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCancel(id) {
+    setError("");
+    setFeedback("");
+    setCancellingId(id);
+    try {
+      await cancelLeave(id);
+      setFeedback("Pending leave request cancelled.");
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
+  return (
+    <>
+      {error && (
+        <WorkspaceNotice variant="error">
+          <strong>Unable to complete request</strong>
+          <span>{error}</span>
+        </WorkspaceNotice>
+      )}
+
+      {balances.length > 0 && (
+        <div className="stats-grid" aria-label="Leave balances">
+          {balances.map((item) => {
+            const pct = item.maxDays > 0
+              ? Math.min(100, Math.round((item.used / item.maxDays) * 100))
+              : 0;
+            return (
+              <article className="stat-card" key={item.leaveType}>
+                <span className="stat-label">{item.leaveType}</span>
+                <strong className="stat-value">{item.remaining}</strong>
+                <span className="stat-meta">
+                  {item.used} used of {item.maxDays} days
+                </span>
+                <div className="progress-track" aria-hidden="true">
+                  <div className="progress-fill" style={{ width: `${pct}%` }} />
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="split-grid">
+        <form className="form-card" onSubmit={handleSubmit}>
+          <div className="form-card-heading">
+            <div>
+              <h3>Apply for Leave</h3>
+              <p>Both start and end dates are counted inclusively (UTC).</p>
+            </div>
+          </div>
+
+          <label className="field">
+            <span>Leave type <b>*</b></span>
+            <select
+              name="leaveTypeId"
+              onChange={updateField}
+              required
+              value={form.leaveTypeId}
+            >
+              <option value="">Select a leave type</option>
+              {leaveTypes.map((type) => (
+                <option key={type.leaveTypeId} value={type.leaveTypeId}>
+                  {type.name} ({type.maxDays} days/yr)
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="field-row">
+            <label className="field">
+              <span>Start date <b>*</b></span>
+              <input
+                name="startDate"
+                onChange={updateField}
+                required
+                type="date"
+                value={form.startDate}
+              />
+            </label>
+            <label className="field">
+              <span>End date <b>*</b></span>
+              <input
+                name="endDate"
+                min={form.startDate || undefined}
+                onChange={updateField}
+                required
+                type="date"
+                value={form.endDate}
+              />
+            </label>
+          </div>
+
+          {previewDays !== null && (
+            <div className="duration-pill">
+              Duration: {previewDays} {previewDays === 1 ? "day" : "days"}
+            </div>
+          )}
+
+          <label className="field">
+            <span>Reason <b>*</b></span>
+            <textarea
+              maxLength={2000}
+              name="reason"
+              onChange={updateField}
+              placeholder="Briefly explain your leave request"
+              required
+              rows="3"
+              value={form.reason}
+            />
+          </label>
+
+          <div className="form-actions">
+            <button
+              className="button button-secondary"
+              onClick={() => setForm(EMPTY_FORM)}
+              type="button"
+            >
+              Clear
+            </button>
+            <button
+              className="button button-primary"
+              disabled={submitting}
+              type="submit"
+            >
+              {submitting ? "Submitting..." : "Submit request"}
+            </button>
+          </div>
+
+          {feedback && (
+            <WorkspaceNotice variant="success">
+              <strong>Saved</strong>
+              <span>{feedback}</span>
+            </WorkspaceNotice>
+          )}
+        </form>
+
+        <section className="panel list-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>My Leave Requests</h2>
+              <p>Only pending requests can be cancelled.</p>
+            </div>
+            <button
+              className="button button-secondary button-sm"
+              disabled={loading}
+              onClick={loadData}
+              type="button"
+            >
+              Refresh
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="empty-state">Loading leave requests...</div>
+          ) : requests.length === 0 ? (
+            <div className="empty-state">You have not submitted any leave requests yet.</div>
+          ) : (
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th>Dates</th>
+                    <th>Days</th>
+                    <th>Reason</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {requests.map((req) => (
+                    <tr key={req.id}>
+                      <td>{req.leaveType?.name ?? `#${req.leaveTypeId}`}</td>
+                      <td>
+                        {formatDate(req.startDate)} – {formatDate(req.endDate)}
+                      </td>
+                      <td>{req.totalDays}</td>
+                      <td className="reason-cell">{req.reason}</td>
+                      <td>
+                        <StatusBadge status={req.status} />
+                      </td>
+                      <td>
+                        {req.status === LEAVE_STATUS.PENDING ? (
+                          <button
+                            className="button button-danger button-sm"
+                            disabled={cancellingId === req.id}
+                            onClick={() => handleCancel(req.id)}
+                            type="button"
+                          >
+                            {cancellingId === req.id ? "Cancelling..." : "Cancel"}
+                          </button>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+// FE-09: Department Manager approval queue (Pending / All).
+function ApprovalsTab() {
+  const [view, setView] = useState("pending");
+  const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [actingId, setActingId] = useState(null);
+  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState("");
+
+  const loadQueue = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = view === "pending" ? await getPendingLeaves() : await getAllLeaves();
+      setRequests(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setError(err.message);
+      setRequests([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [view]);
+
+  useEffect(() => {
+    loadQueue();
+  }, [loadQueue]);
+
+  async function handleDecision(id, action) {
+    setError("");
+    setFeedback("");
+    setActingId(id);
+    try {
+      if (action === "approve") {
+        await approveLeave(id);
+        setFeedback(`Leave request #${id} approved.`);
+      } else {
+        await rejectLeave(id);
+        setFeedback(`Leave request #${id} rejected.`);
+      }
+      await loadQueue();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setActingId(null);
+    }
+  }
+
+  return (
+    <>
+      <WorkspaceNotice variant="info">
+        <strong>Department Manager scope</strong>
+        <span>
+          Approvals are restricted to employees in your verified department scope. Until
+          employee department mapping is merged on the backend, this queue stays empty by
+          design.
+        </span>
+      </WorkspaceNotice>
+
+      {error && (
+        <WorkspaceNotice variant="error">
+          <strong>Unable to load manager queue</strong>
+          <span>{error}</span>
+        </WorkspaceNotice>
+      )}
+
+      {feedback && (
+        <WorkspaceNotice variant="success">
+          <strong>Decision recorded</strong>
+          <span>{feedback}</span>
+        </WorkspaceNotice>
+      )}
+
+      <section className="panel list-panel" style={{ marginTop: feedback ? 16 : 0 }}>
+        <div className="panel-heading">
+          <div>
+            <h2>{view === "pending" ? "Pending Leave Approvals" : "All Team Leave Requests"}</h2>
+            <p>Decisions update PENDING requests atomically to prevent conflicts.</p>
+          </div>
+          <div className="action-group">
+            <button
+              className={`button button-sm ${view === "pending" ? "button-primary" : "button-secondary"}`}
+              onClick={() => setView("pending")}
+              type="button"
+            >
+              Pending
+            </button>
+            <button
+              className={`button button-sm ${view === "all" ? "button-primary" : "button-secondary"}`}
+              onClick={() => setView("all")}
+              type="button"
+            >
+              All
+            </button>
+            <button
+              className="button button-secondary button-sm"
+              disabled={loading}
+              onClick={loadQueue}
+              type="button"
+            >
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="empty-state">Loading team leave requests...</div>
+        ) : requests.length === 0 ? (
+          <div className="empty-state">
+            No {view === "pending" ? "pending " : ""}leave requests in your department scope.
+          </div>
+        ) : (
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Employee ID</th>
+                  <th>Type</th>
+                  <th>Dates</th>
+                  <th>Days</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {requests.map((req) => (
+                  <tr key={req.id}>
+                    <td>#{req.employeeId}</td>
+                    <td>{req.leaveType?.name ?? `#${req.leaveTypeId}`}</td>
+                    <td>
+                      {formatDate(req.startDate)} – {formatDate(req.endDate)}
+                    </td>
+                    <td>{req.totalDays}</td>
+                    <td className="reason-cell">{req.reason}</td>
+                    <td>
+                      <StatusBadge status={req.status} />
+                    </td>
+                    <td>
+                      {req.status === LEAVE_STATUS.PENDING ? (
+                        <div className="action-group">
+                          <button
+                            className="button button-approve button-sm"
+                            disabled={actingId === req.id}
+                            onClick={() => handleDecision(req.id, "approve")}
+                            type="button"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            className="button button-danger button-sm"
+                            disabled={actingId === req.id}
+                            onClick={() => handleDecision(req.id, "reject")}
+                            type="button"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+// HR Manager Leave Summary Report (GET /api/v1/leave-reports/summary).
+function HrSummaryTab() {
+  const [filters, setFilters] = useState({ from: "", to: "", status: "" });
+  const [totals, setTotals] = useState(EMPTY_TOTALS);
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const loadSummary = useCallback(async (activeFilters) => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await getLeaveSummary(activeFilters);
+      setTotals(data?.totals ?? EMPTY_TOTALS);
+      setItems(Array.isArray(data?.items) ? data.items : []);
+    } catch (err) {
+      setError(err.message);
+      setTotals(EMPTY_TOTALS);
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSummary({ from: "", to: "", status: "" });
+  }, [loadSummary]);
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    loadSummary(filters);
+  }
+
+  function handleReset() {
+    const empty = { from: "", to: "", status: "" };
+    setFilters(empty);
+    loadSummary(empty);
+  }
+
+  const grandTotal = totals.PENDING + totals.APPROVED + totals.REJECTED;
+
+  return (
+    <>
+      {error && (
+        <WorkspaceNotice variant="error">
+          <strong>Unable to load HR leave summary</strong>
+          <span>{error}</span>
+        </WorkspaceNotice>
+      )}
+
+      <div className="stats-grid" aria-label="Leave summary totals">
+        <article className="stat-card">
+          <span className="stat-label">Total Requests</span>
+          <strong className="stat-value">{grandTotal}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="stat-label">Pending</span>
+          <strong className="stat-value">{totals.PENDING}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="stat-label">Approved</span>
+          <strong className="stat-value">{totals.APPROVED}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="stat-label">Rejected</span>
+          <strong className="stat-value">{totals.REJECTED}</strong>
+        </article>
+      </div>
+
+      <section className="panel list-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>HR Leave Summary Report</h2>
+            <p>Requires HR Manager role. Filters match overlapping leave periods.</p>
+          </div>
+        </div>
+
+        <form className="inline-filters" onSubmit={handleSubmit}>
+          <label className="field">
+            <span>From</span>
+            <input
+              onChange={(e) => setFilters((c) => ({ ...c, from: e.target.value }))}
+              type="date"
+              value={filters.from}
+            />
+          </label>
+          <label className="field">
+            <span>To</span>
+            <input
+              onChange={(e) => setFilters((c) => ({ ...c, to: e.target.value }))}
+              type="date"
+              value={filters.to}
+            />
+          </label>
+          <label className="field">
+            <span>Status</span>
+            <select
+              onChange={(e) => setFilters((c) => ({ ...c, status: e.target.value }))}
+              value={filters.status}
+            >
+              <option value="">All statuses</option>
+              <option value={LEAVE_STATUS.PENDING}>PENDING</option>
+              <option value={LEAVE_STATUS.APPROVED}>APPROVED</option>
+              <option value={LEAVE_STATUS.REJECTED}>REJECTED</option>
+            </select>
+          </label>
+          <button className="button button-primary" disabled={loading} type="submit">
+            Apply filters
+          </button>
+          <button className="button button-secondary" onClick={handleReset} type="button">
+            Reset
+          </button>
+        </form>
+
+        {loading ? (
+          <div className="empty-state">Loading summary report...</div>
+        ) : items.length === 0 ? (
+          <div className="empty-state">No leave records match the selected filters.</div>
+        ) : (
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Type</th>
+                  <th>Dates</th>
+                  <th>Days</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                  <th>Reviewed By</th>
+                  <th>Reviewed At</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.leaveRequestId}>
+                    <td>{item.employeeName || `#${item.employeeId}`}</td>
+                    <td>{item.leaveType}</td>
+                    <td>
+                      {formatDate(item.startDate)} – {formatDate(item.endDate)}
+                    </td>
+                    <td>{item.durationDays ?? "—"}</td>
+                    <td className="reason-cell">{item.reason}</td>
+                    <td>
+                      <StatusBadge status={item.status} />
+                    </td>
+                    <td>{item.reviewedBy || "—"}</td>
+                    <td>{formatDateTime(item.reviewedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+export default function LeaveWorkspace() {
+  const [activeTab, setActiveTab] = useState("my");
+
+  return (
+    <section>
+      <header className="page-heading">
+        <div>
+          <p className="breadcrumbs">
+            HRMS <span>/</span> Leave Management
+          </p>
+          <h1>Leave Management</h1>
+          <p className="page-description">
+            Apply for leave, track balances, review department requests, and view HR summaries.
+          </p>
+        </div>
+      </header>
+
+      <div className="tab-bar" role="tablist" aria-label="Leave views">
+        <button
+          aria-selected={activeTab === "my"}
+          className={`tab-button ${activeTab === "my" ? "is-active" : ""}`}
+          onClick={() => setActiveTab("my")}
+          role="tab"
+          type="button"
+        >
+          My Leave
+        </button>
+        <button
+          aria-selected={activeTab === "approvals"}
+          className={`tab-button ${activeTab === "approvals" ? "is-active" : ""}`}
+          onClick={() => setActiveTab("approvals")}
+          role="tab"
+          type="button"
+        >
+          Manager Approvals
+        </button>
+        <button
+          aria-selected={activeTab === "summary"}
+          className={`tab-button ${activeTab === "summary" ? "is-active" : ""}`}
+          onClick={() => setActiveTab("summary")}
+          role="tab"
+          type="button"
+        >
+          HR Summary
+        </button>
+      </div>
+
+      {activeTab === "my" && <MyLeaveTab />}
+      {activeTab === "approvals" && <ApprovalsTab />}
+      {activeTab === "summary" && <HrSummaryTab />}
+    </section>
+  );
+}
