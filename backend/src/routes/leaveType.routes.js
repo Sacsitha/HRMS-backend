@@ -2,9 +2,10 @@ const express = require('express');
 const router = express.Router();
 const authenticate = require('../middleware/authenticate');
 const authorizeRole = require('../middleware/authorizeRole');
+const ROLES = require('../config/roles');
 const leaveTypeController = require('../controllers/leaveType.controller');
 
-const canManageLeaveTypes = authorizeRole('HR Manager', 'System Admin');
+const canManageLeaveTypes = authorizeRole(ROLES.HR_MANAGER, ROLES.SYSTEM_ADMIN);
 
 // Any logged-in user may read leave types; only HR may change them
 router.use(authenticate);

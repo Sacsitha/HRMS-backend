@@ -1,7 +1,6 @@
 const prisma = require('../config/prisma');
+const ROLES = require('../config/roles');
 const { createError } = require('../utils/leaveAttendanceErrors');
-
-const MANAGER_ROLE = 'Department Manager';
 
 // TODO: when Employee has departmentId (feature/auth-employee-management),
 // return the ids of the other employees in the manager's department.
@@ -29,7 +28,7 @@ const attachLeaveAttendancePrincipal = async (req, res, next) => {
       where: { userId },
       select: { role: { select: { roleName: true } } }
     });
-    const isManager = assignments.some((item) => item.role.roleName === MANAGER_ROLE);
+    const isManager = assignments.some((item) => item.role.roleName === ROLES.DEPARTMENT_MANAGER);
 
     req.leaveAttendancePrincipal = {
       employeeId: employee.employeeId,
