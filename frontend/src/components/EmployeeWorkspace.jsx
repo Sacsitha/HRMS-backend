@@ -99,32 +99,160 @@ function EmployeeTabs({ activeView, onNavigate }) {
   );
 }
 
-function EmployeeDetailsDialog({ employee, department, onClose }) {
-  if (!employee) return null;
+function ProfileCard({ title, badge, children, className = "" }) {
+  return (
+    <section className={`employee-profile-card ${className}`}>
+      <header className="employee-profile-card-heading">
+        <h2>{title}</h2>
+        {badge && <span>{badge}</span>}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function ProfileDetails({ items }) {
+  return (
+    <dl className="employee-profile-details">
+      {items.map(([label, value]) => (
+        <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>
+      ))}
+    </dl>
+  );
+}
+
+function EmployeeProfilePage({
+  activeRole,
+  departments,
+  employee,
+  notice,
+  onEdit,
+  onNavigate,
+}) {
+  const [activeDocument, setActiveDocument] = useState(null);
+  const values = getEditValues(employee);
+  const department = departments.find((entry) => entry.id === employee.departmentId);
 
   return (
-    <div className="employee-dialog-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
-      <section aria-labelledby="employee-details-title" aria-modal="true" className="employee-dialog" role="dialog">
-        <div className="employee-dialog-heading">
-          <div className="employee-avatar employee-avatar-large">{initialsFor(employee.fullName)}</div>
-          <div>
-            <h2 id="employee-details-title">{employee.fullName}</h2>
-            <p>{employee.id} · {employee.jobTitle}</p>
-          </div>
-          <button aria-label="Close employee details" className="employee-dialog-close" onClick={onClose} type="button">×</button>
+    <>
+      <header className="employee-page-heading employee-profile-page-heading">
+        <div>
+          <p className="employee-breadcrumb">EMPLOYEE MANAGEMENT <span>/</span> EMPLOYEE PROFILE</p>
+          <h1>Employee Profile</h1>
+          <p className="employee-page-description">View employee information, employment records and documents.</p>
         </div>
-        <dl className="employee-detail-grid">
-          <div><dt>Email</dt><dd>{employee.email}</dd></div>
-          <div><dt>Phone</dt><dd>{employee.phone || "Not provided"}</dd></div>
-          <div><dt>Department</dt><dd>{department?.name ?? "Unassigned"}</dd></div>
-          <div><dt>Position</dt><dd>{employee.jobTitle || "Not provided"}</dd></div>
-          <div><dt>Joined</dt><dd>{displayDate(employee.joined)}</dd></div>
-          <div><dt>Status</dt><dd><span className={`employee-status status-${employee.status.toLowerCase()}`}>{employee.status}</span></dd></div>
-        </dl>
+        <div className="employee-heading-actions">
+          <button className="button button-secondary" onClick={() => onNavigate("directory")} type="button">Back</button>
+          <button className="button button-primary" onClick={() => onEdit(employee.id, "viewEmployee")} type="button">Edit Employee</button>
+        </div>
+      </header>
+
+      <section aria-label="Employee summary" className="employee-profile-summary">
+        <div className="employee-avatar employee-avatar-large">{initialsFor(employee.fullName)}</div>
+        <div className="employee-profile-identity">
+          <h2>{employee.fullName}</h2>
+          <p>{employee.id} <span>·</span> {employee.jobTitle} <span>·</span> {department?.name ?? "Unassigned"}</p>
+          <a href={`mailto:${employee.email}`}>{employee.email}</a>
+        </div>
+        <div className="employee-profile-status">
+          <span className={`employee-status status-${employee.status.toLowerCase()}`}>{employee.status}</span>
+          <span>Joined {displayDate(employee.joined)}</span>
+        </div>
       </section>
-    </div>
+
+      <div className="employee-edit-access-banner">
+        <span aria-hidden="true">i</span>
+        <p><strong>{activeRole} access · Jane Doe</strong><span>You may view this employee’s profile in this static preview. Role examples below are illustrative and do not enforce permissions.</span></p>
+      </div>
+
+      {notice && (
+        <div className="notice notice-success" role="status">
+          <span aria-hidden="true" className="notice-mark">✓</span>
+          <div><strong>Save confirmation · preview state</strong><span>{notice} No changes were sent to the HRMS server.</span></div>
+        </div>
+      )}
+
+      <div className="employee-profile-grid">
+        <ProfileCard badge="Confidential" title="Personal details">
+          <ProfileDetails items={[
+            ["Full name", values.fullName],
+            ["Date of birth", displayDate(values.dateOfBirth)],
+            ["Gender", values.gender],
+            ["National ID", values.nationalId],
+            ["Nationality", values.nationality],
+            ["Marital status", values.maritalStatus],
+          ]} />
+        </ProfileCard>
+
+        <ProfileCard title="Contact information">
+          <ProfileDetails items={[
+            ["Work email", values.workEmail],
+            ["Personal email", values.personalEmail],
+            ["Mobile number", values.mobileNumber],
+            ["City", values.city],
+            ["Residential address", values.residentialAddress],
+            ["Postal code", values.postalCode],
+          ]} />
+        </ProfileCard>
+
+        <ProfileCard className="employee-profile-employment" title="Employment details">
+          <ProfileDetails items={[
+            ["Employee ID", employee.id],
+            ["Department", department?.name],
+            ["Job position", employee.jobTitle],
+            ["Status", employee.status],
+            ["Date joined", displayDate(employee.joined)],
+            ["Employment type", values.employmentType],
+            ["Reporting manager", values.reportingManager],
+            ["Work location", values.workLocation],
+          ]} />
+        </ProfileCard>
+
+        <ProfileCard title="Emergency contact">
+          <ProfileDetails items={[
+            ["Contact name", values.emergencyName],
+            ["Relationship", values.relationship],
+            ["Phone number", values.emergencyPhone],
+            ["Alternative number", values.alternativePhone],
+          ]} />
+        </ProfileCard>
+
+        <ProfileCard badge="2 files · HR access" title="Documents">
+          <div className="employee-profile-documents">
+            {editDocuments.map((document) => (
+              <div className="employee-profile-document" key={document.id}>
+                <span aria-hidden="true" className="employee-document-icon">↗</span>
+                <div><strong>{document.name}</strong><span>PDF · {document.size} · Added 12 Feb 2023</span></div>
+                <button className="dashboard-text-button" onClick={() => setActiveDocument(document)} type="button">View</button>
+              </div>
+            ))}
+          </div>
+        </ProfileCard>
+      </div>
+
+      <ProfileCard badge="Role-based visibility" className="employee-profile-access-scope" title="Access scope">
+        <div className="employee-access-scope-grid">
+          <div><span>HR Manager · Jane Doe</span><p>All employee records; personal data and add/edit access.</p></div>
+          <div><span>Line Manager · Kasun Silva</span><p>Assigned-team work details only. Personal ID and documents are hidden.</p></div>
+          <div><span>Employee · Nimal Perera</span><p>Own personal profile only. Other employees’ personal information is hidden.</p></div>
+        </div>
+        <p className="employee-access-scope-note">Visibility examples only. Server-side authorization must verify role, record ownership and team assignment; this static UI does not enforce access.</p>
+      </ProfileCard>
+
+      {activeDocument && (
+        <div className="employee-dialog-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setActiveDocument(null);
+        }}>
+          <section aria-labelledby="profile-document-title" aria-modal="true" className="employee-dialog" role="dialog">
+            <div className="employee-dialog-heading">
+              <div><h2 id="profile-document-title">{activeDocument.name}</h2><p>Document preview unavailable</p></div>
+              <button aria-label="Close document preview" className="employee-dialog-close" onClick={() => setActiveDocument(null)} type="button">×</button>
+            </div>
+            <p className="employee-document-preview-note">This file is sample metadata only. Documents are not stored or accessible in this preview.</p>
+          </section>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -225,7 +353,7 @@ function EditSection({ children, index, title, confidential = false }) {
   );
 }
 
-function EditEmployeeForm({ activeRole, employee, departments, positions, onNavigate, onUpdate }) {
+function EditEmployeeForm({ activeRole, employee, departments, positions, returnView, onNavigate, onUpdate }) {
   const initialValues = useMemo(() => getEditValues(employee), [employee]);
   const [values, setValues] = useState(initialValues);
   const [documents, setDocuments] = useState(editDocuments);
@@ -298,7 +426,7 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, onNavi
       setConfirmDiscard(true);
       return;
     }
-    onNavigate("directory");
+    onNavigate(returnView);
   }
 
   function handleSubmit(event) {
@@ -334,7 +462,7 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, onNavi
       setFormError(result.error);
       return;
     }
-    onNavigate("directory");
+    onNavigate(returnView);
   }
 
   if (!employee) {
@@ -467,7 +595,7 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, onNavi
           <div><strong>Discard changes?</strong><span>Your unsaved edits will be lost. Keep editing to return to the form, or discard changes to return to the directory.</span></div>
           <div>
             <button className="button button-secondary" onClick={() => setConfirmDiscard(false)} type="button">Keep Editing</button>
-            <button className="button button-danger" onClick={() => onNavigate("directory")} type="button">Discard Changes</button>
+            <button className="button button-danger" onClick={() => onNavigate(returnView)} type="button">Discard Changes</button>
           </div>
         </section>
       )}
@@ -483,12 +611,12 @@ function EmployeeDirectory({
   notice,
   onEdit,
   onNavigate,
+  onView,
 }) {
   const [query, setQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [page, setPage] = useState(() => Math.max(1, Math.ceil(employees.length / pageSize)));
-  const [viewingEmployee, setViewingEmployee] = useState(null);
 
   const filteredEmployees = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -581,7 +709,7 @@ function EmployeeDirectory({
                     <td><span className={`employee-status status-${employee.status.toLowerCase()}`}>{employee.status}</span></td>
                     <td>
                       <div className="employee-row-actions">
-                        <button aria-label={`View ${employee.fullName}`} className="employee-icon-button" onClick={() => setViewingEmployee(employee)} type="button"><EyeIcon /></button>
+                        <button aria-label={`View ${employee.fullName}`} className="employee-icon-button" onClick={() => onView(employee.id)} type="button"><EyeIcon /></button>
                         <button aria-label={`Edit ${employee.fullName}`} className="employee-icon-button" onClick={() => onEdit(employee.id)} type="button"><EditIcon /></button>
                       </div>
                     </td>
@@ -616,11 +744,6 @@ function EmployeeDirectory({
       </section>
 
       {notice && <div className="notice notice-success" role="status"><span aria-hidden="true" className="notice-mark">✓</span><div><strong>{notice}</strong><span>Changes are visible in this browser preview only.</span></div></div>}
-      <EmployeeDetailsDialog
-        department={departments.find((entry) => entry.id === viewingEmployee?.departmentId)}
-        employee={viewingEmployee}
-        onClose={() => setViewingEmployee(null)}
-      />
     </>
   );
 }
@@ -825,23 +948,47 @@ export default function EmployeeWorkspace({
   activeRole,
   activeView,
   departments,
-  editingEmployeeId,
+  editReturnView,
   employees,
+  selectedEmployeeId,
   notice,
   onCreate,
   onEdit,
   onNavigate,
   onUpdate,
+  onView,
   positions,
 }) {
   if (activeView === "addEmployee") {
     return <EmployeeForm departments={departments} employees={employees} onCreate={onCreate} onNavigate={onNavigate} />;
   }
+  if (activeView === "viewEmployee") {
+    const employee = employees.find((entry) => entry.id === selectedEmployeeId);
+    if (!employee) {
+      return (
+        <section className="placeholder panel">
+          <p className="eyebrow">EMPLOYEE DIRECTORY</p>
+          <h1>Employee not found</h1>
+          <button className="button button-primary" onClick={() => onNavigate("directory")} type="button">Return to directory</button>
+        </section>
+      );
+    }
+    return (
+      <EmployeeProfilePage
+        activeRole={activeRole}
+        departments={departments}
+        employee={employee}
+        notice={notice}
+        onEdit={onEdit}
+        onNavigate={onNavigate}
+      />
+    );
+  }
   if (activeView === "editEmployee") {
-    const employee = employees.find((entry) => entry.id === editingEmployeeId);
+    const employee = employees.find((entry) => entry.id === selectedEmployeeId);
     return employee
-      ? <EditEmployeeForm key={employee.id} activeRole={activeRole} employee={employee} departments={departments} positions={positions} onNavigate={onNavigate} onUpdate={onUpdate} />
-      : <EditEmployeeForm activeRole={activeRole} employee={null} departments={departments} positions={positions} onNavigate={onNavigate} onUpdate={onUpdate} />;
+      ? <EditEmployeeForm key={employee.id} activeRole={activeRole} employee={employee} departments={departments} positions={positions} returnView={editReturnView} onNavigate={onNavigate} onUpdate={onUpdate} />
+      : <EditEmployeeForm activeRole={activeRole} employee={null} departments={departments} positions={positions} returnView={editReturnView} onNavigate={onNavigate} onUpdate={onUpdate} />;
   }
 
   return (
@@ -852,6 +999,7 @@ export default function EmployeeWorkspace({
       notice={notice}
       onEdit={onEdit}
       onNavigate={onNavigate}
+      onView={onView}
     />
   );
 }

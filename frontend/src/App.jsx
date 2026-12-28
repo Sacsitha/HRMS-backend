@@ -36,7 +36,8 @@ export default function App() {
   const [departments, setDepartments] = useState(initialDepartments);
   const [employees, setEmployees] = useState(initialEmployees);
   const [employeeNotice, setEmployeeNotice] = useState("");
-  const [editingEmployeeId, setEditingEmployeeId] = useState(null);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
+  const [editReturnView, setEditReturnView] = useState("directory");
   const [positions, setPositions] = useState(initialPositions);
 
   function navigateToView(view) {
@@ -129,9 +130,17 @@ export default function App() {
     return undefined;
   }
 
-  function beginEditEmployee(id) {
-    setEditingEmployeeId(id);
+  function beginEditEmployee(id, returnView = "directory") {
+    setSelectedEmployeeId(id);
+    setEditReturnView(returnView);
+    setEmployeeNotice("");
     navigateToView("editEmployee");
+  }
+
+  function beginViewEmployee(id) {
+    setSelectedEmployeeId(id);
+    setEmployeeNotice("");
+    navigateToView("viewEmployee");
   }
 
   function changeRole(role) {
@@ -141,7 +150,7 @@ export default function App() {
 
   const managementPage =
     activeView === "departments" || activeView === "positions";
-  const employeePage = ["directory", "addEmployee", "editEmployee"].includes(activeView);
+  const employeePage = ["directory", "addEmployee", "editEmployee", "viewEmployee"].includes(activeView);
 
   return (
     <div className="app-shell">
@@ -159,14 +168,16 @@ export default function App() {
               activeRole={activeRole}
               activeView={activeView}
               departments={departments}
-              editingEmployeeId={editingEmployeeId}
+              editReturnView={editReturnView}
               employees={employees}
-              notice={activeView === "directory" ? employeeNotice : ""}
+              notice={["directory", "viewEmployee"].includes(activeView) ? employeeNotice : ""}
               onCreate={createEmployee}
               onEdit={beginEditEmployee}
               onNavigate={navigateToView}
               onUpdate={updateEmployee}
+              onView={beginViewEmployee}
               positions={positions}
+              selectedEmployeeId={selectedEmployeeId}
             />
           ) : managementPage ? (
             <ManagementWorkspace
