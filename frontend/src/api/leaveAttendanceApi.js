@@ -127,14 +127,28 @@ export function checkOutEmployee(employeeId) {
   });
 }
 
-export function getMyAttendance(month, year) {
-  return request(`/api/v1/attendance/my${buildQuery({ month, year })}`);
+// Builds either from/to or month/year query params for attendance read APIs (BE-17 / UC-G05).
+function buildAttendanceQuery(month, year, range) {
+  if (range && (range.from || range.to)) {
+    return buildQuery({ from: range.from, to: range.to });
+  }
+  return buildQuery({ month, year });
 }
 
-export function getEmployeeAttendance(employeeId, month, year) {
-  return request(`/api/v1/attendance/employee/${employeeId}${buildQuery({ month, year })}`);
+export function getMyAttendance(month, year, range) {
+  return request(`/api/v1/attendance/my${buildAttendanceQuery(month, year, range)}`);
 }
 
-export function getAttendanceReport(month, year) {
-  return request(`/api/v1/attendance/report${buildQuery({ month, year })}`);
+export function getEmployeeAttendance(employeeId, month, year, range) {
+  return request(`/api/v1/attendance/employee/${employeeId}${buildAttendanceQuery(month, year, range)}`);
+}
+
+export function getAttendanceReport(month, year, range) {
+  return request(`/api/v1/attendance/report${buildAttendanceQuery(month, year, range)}`);
+}
+
+// --- Attendance Summary Report: HR Manager only (BE-17 / UC-G05) ---
+export function getAttendanceSummary({ month, year, from, to } = {}) {
+  const query = from || to ? buildQuery({ from, to }) : buildQuery({ month, year });
+  return request(`/api/v1/attendance/summary${query}`);
 }
