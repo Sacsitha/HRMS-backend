@@ -78,8 +78,9 @@ model Employee {
   interviews       Interview[]
   screeningReviews ScreeningReview[]
   leaveRequests    LeaveRequest[]   @relation("LeaveRequestEmployee")
-  reviewedLeaves   LeaveRequest[]   @relation("LeaveRequestReviewer")
-  attendance       Attendance[]
+  reviewedLeaves      LeaveRequest[]          @relation("LeaveRequestReviewer")
+  attendance          Attendance[]
+  scheduleAssignments ScheduleAssignment[]
     performanceGoals PerformanceGoal[]
      evaluations      PerformanceEvaluation[]
        feedbacks        PerformanceFeedback[]
@@ -315,6 +316,35 @@ model Attendance {
 
   @@unique([employeeId, date])
   @@map("attendance")
+}
+
+// Work schedules and effective-dated shift assignments (HP-5 / UC-G05).
+model WorkSchedule {
+  scheduleId   Int                  @id @default(autoincrement()) @map("schedule_id")
+  name         String               @unique @db.VarChar(100)
+  startTime    String               @map("start_time") @db.Char(5)
+  endTime      String               @map("end_time") @db.Char(5)
+  graceMinutes Int                  @default(15) @map("grace_minutes")
+  workDays     String               @default("MON,TUE,WED,THU,FRI") @map("work_days") @db.VarChar(60)
+  isActive     Boolean              @default(true) @map("is_active")
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamp(0)
+  assignments  ScheduleAssignment[]
+
+  @@map("work_schedules")
+}
+
+model ScheduleAssignment {
+  assignmentId  Int          @id @default(autoincrement()) @map("assignment_id")
+  employeeId    Int          @map("employee_id")
+  scheduleId    Int          @map("schedule_id")
+  effectiveFrom DateTime     @map("effective_from") @db.Date
+  effectiveTo   DateTime?    @map("effective_to") @db.Date
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamp(0)
+  employee      Employee     @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  schedule      WorkSchedule @relation(fields: [scheduleId], references: [scheduleId], onDelete: Restrict)
+
+  @@index([employeeId, effectiveFrom, effectiveTo])
+  @@map("schedule_assignments")
 }
 model UserRole {
   userId     Int      @map("user_id")
