@@ -573,3 +573,174 @@ test('TC-FE10-BE04: GET /api/v1/attendance/my rejects out-of-range month with 40
   assert.equal(body.success, false);
   assert.equal(body.error.code, 'INVALID_DATE_RANGE');
 });
+
+// --- BE-17 / UC-G05: Attendance history date-range filtering & HR Manager summary ---
+
+// TC-BE17-01: Optional from/to date-range filtering applies exact UTC gte/lte bounds.
+test('TC-BE17-01: GET /api/v1/attendance/my supports from and to YYYY-MM-DD filtering', async () => {
+  const headers = makeBearerHeader(60, [ROLES.EMPLOYEE]);
+  let capturedWhere;
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 110 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+  replaceMethod(prisma.attendance, 'findMany', async ({ where }) => {
+    capturedWhere = where;
+    return [];
+  });
+
+  const res = await fetch(`${baseUrl}/api/v1/attendance/my?from=2026-12-01&to=2026-12-15`, {
+    headers
+  });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(capturedWhere, {
+    employeeId: 110,
+    date: {
+      gte: new Date('2026-12-01T00:00:00.000Z'),
+      lte: new Date('2026-12-15T00:00:00.000Z')
+    }
+  });
+});
+
+// TC-BE17-02: Mixing from/to with month/year or reversed from/to returns 400 INVALID_DATE_RANGE.
+test('TC-BE17-02: GET /api/v1/attendance/my rejects reversed range and mixed filters with 400', async () => {
+  const headers = makeBearerHeader(61, [ROLES.EMPLOYEE]);
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 111 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+
+  const reversedRes = await fetch(
+    `${baseUrl}/api/v1/attendance/my?from=2026-12-20&to=2026-12-10`,
+    { headers }
+  );
+  assert.equal(reversedRes.status, 400);
+  assert.equal((await reversedRes.json()).error.code, 'INVALID_DATE_RANGE');
+
+  const mixedRes = await fetch(
+    `${baseUrl}/api/v1/attendance/my?from=2026-12-01&month=12`,
+    { headers }
+  );
+  assert.equal(mixedRes.status, 400);
+  assert.equal((await mixedRes.json()).error.code, 'INVALID_DATE_RANGE');
+});
+
+// TC-BE17-03: Leap-year February month boundary spans 2024-02-01 through 2024-02-29 inclusive.
+test('TC-BE17-03: GET /api/v1/attendance/my uses exact UTC month bounds for leap-year February', async () => {
+  const headers = makeBearerHeader(62, [ROLES.EMPLOYEE]);
+  let capturedWhere;
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 112 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+  replaceMethod(prisma.attendance, 'findMany', async ({ where }) => {
+    capturedWhere = where;
+    return [];
+  });
+
+  const res = await fetch(`${baseUrl}/api/v1/attendance/my?month=2&year=2024`, { headers });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(capturedWhere.date, {
+    gte: new Date('2024-02-01T00:00:00.000Z'),
+    lte: new Date('2024-02-29T00:00:00.000Z')
+  });
+});
+
+// TC-BE17-04: GET /api/v1/attendance/employee/:id rejects Employees and out-of-scope managers.
+test('TC-BE17-04: GET /api/v1/attendance/employee/:id enforces Department Manager scope', async () => {
+  const empHeaders = makeBearerHeader(63, [ROLES.EMPLOYEE]);
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 113 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+  const empRes = await fetch(`${baseUrl}/api/v1/attendance/employee/114?month=12&year=2026`, {
+    headers: empHeaders
+  });
+  assert.equal(empRes.status, 403);
+
+  const mgrHeaders = makeBearerHeader(64, [ROLES.DEPARTMENT_MANAGER]);
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.DEPARTMENT_MANAGER } }
+  ]);
+  const mgrRes = await fetch(`${baseUrl}/api/v1/attendance/employee/114?month=12&year=2026`, {
+    headers: mgrHeaders
+  });
+  assert.equal(mgrRes.status, 403);
+});
+
+// TC-BE17-05: GET /api/v1/attendance/summary rejects unauthenticated (401) and non-HR users (403).
+test('TC-BE17-05: GET /api/v1/attendance/summary requires authentication and HR Manager role', async () => {
+  const unauthRes = await fetch(`${baseUrl}/api/v1/attendance/summary`);
+  assert.equal(unauthRes.status, 401);
+
+  const empHeaders = makeBearerHeader(65, [ROLES.EMPLOYEE]);
+  const forbiddenRes = await fetch(`${baseUrl}/api/v1/attendance/summary`, {
+    headers: empHeaders
+  });
+  assert.equal(forbiddenRes.status, 403);
+});
+
+// TC-BE17-06: HR Manager receives aggregated org-wide attendance summary with from/to filtering.
+test('TC-BE17-06: GET /api/v1/attendance/summary aggregates per-employee totals for HR Manager', async () => {
+  const hrHeaders = makeBearerHeader(66, [ROLES.HR_MANAGER]);
+  let capturedWhere;
+  replaceMethod(prisma.attendance, 'findMany', async ({ where }) => {
+    capturedWhere = where;
+    return [
+      {
+        employeeId: 10,
+        hoursWorked: 8.25,
+        employee: { fullName: 'Ada Lovelace' }
+      },
+      {
+        employeeId: 10,
+        hoursWorked: null,
+        employee: { fullName: 'Ada Lovelace' }
+      },
+      {
+        employeeId: 11,
+        hoursWorked: 7.5,
+        employee: { fullName: 'Alan Turing' }
+      }
+    ];
+  });
+
+  const res = await fetch(
+    `${baseUrl}/api/v1/attendance/summary?from=2026-12-01&to=2026-12-31`,
+    { headers: hrHeaders }
+  );
+  const body = await res.json();
+
+  assert.equal(res.status, 200);
+  assert.equal(body.success, true);
+  assert.deepEqual(capturedWhere, {
+    date: {
+      gte: new Date('2026-12-01T00:00:00.000Z'),
+      lte: new Date('2026-12-31T00:00:00.000Z')
+    }
+  });
+  assert.deepEqual(body.data.totals, {
+    employeesCount: 2,
+    totalRecords: 3,
+    completedDays: 2,
+    totalHoursWorked: 15.75
+  });
+  assert.deepEqual(body.data.items, [
+    {
+      employeeId: 10,
+      employeeName: 'Ada Lovelace',
+      daysRecorded: 2,
+      completedDays: 1,
+      totalHoursWorked: 8.25
+    },
+    {
+      employeeId: 11,
+      employeeName: 'Alan Turing',
+      daysRecorded: 1,
+      completedDays: 1,
+      totalHoursWorked: 7.5
+    }
+  ]);
+});
