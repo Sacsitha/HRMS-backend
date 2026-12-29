@@ -204,3 +204,21 @@ Job application and leave request responses use the same `total`, records-array,
 
 Invalid or unsupported filters return HTTP 400 with `error.code` `INVALID_FILTERS`. Missing/invalid authentication returns HTTP 401; authenticated users without the required role receive HTTP 403. Database errors return HTTP 500 with `error.code` `INTERNAL_SERVER_ERROR`.
 The `departments`, `job_positions`, `employees`, `users`, and `roles` tables include minimal fields where their full definitions were not part of the supplied SQL; expand those models before relying on additional business attributes.
+
+## Leave and Attendance API (Member 2)
+
+Leave and attendance routes use session-backed authentication (`authenticate`) and derive `employeeId` strictly from the user's linked `Employee` record (`attachLeaveAttendancePrincipal`) — auth `userId`, request-body IDs, and spoofed headers are never trusted as `employeeId`.
+
+- **Response envelope:** `{ success: true, message, data }` on success and `{ success: false, message, error: { code } }` on error.
+- **Leave application (`POST /api/v1/leave/apply`, BE-14 / UC-G04):**
+  - Body: `{ "leaveTypeId": 1, "startDate": "2026-12-01", "endDate": "2026-12-03", "reason": "Family trip" }`
+  - Dates are parsed strictly as UTC `YYYY-MM-DD`; duration counts both start and end days inclusively.
+  - Runs inside a `Serializable` transaction rejecting overlapping non-rejected leave requests (`409 LEAVE_DATE_CONFLICT`, including Prisma `P2034`).
+  - Always saves with `status: "PENDING"` and returns HTTP `201`.
+  - Errors: `400` (`INVALID_INPUT`, `INVALID_DATE`, `INVALID_DATE_RANGE`), `401` (`UNAUTHENTICATED`), `403` (`EMPLOYEE_PROFILE_REQUIRED`), `404` (`NOT_FOUND` for missing employee or inactive leave type), `409` (`LEAVE_DATE_CONFLICT`).
+- **Other Leave endpoints:** `GET /api/v1/leave/my`, `GET /api/v1/leave/balance`, `DELETE /api/v1/leave/:id` (own `PENDING` only), `GET /api/v1/leave/pending`, `GET /api/v1/leave/all`, `PUT /api/v1/leave/:id/approve`, `PUT /api/v1/leave/:id/reject` (manager scope, atomic `PENDING`-only update).
+- **Leave Types endpoints (`/api/v1/leave-types`):** `GET` for any authenticated user; `POST`, `PUT`, `DELETE` (soft-deactivate) restricted to `HR Manager` and `System Admin`.
+- **HR Manager Leave Summary (`GET /api/v1/leave-reports/summary`):** `HR Manager` only; supports optional `from`, `to`, and `status` filters (overlap semantics) and returns `totals` plus detailed `items` (employee name, leave type, reason, duration, status, reviewer name).
+- **Attendance endpoints (`/api/v1/attendance`):** `POST /checkin`, `PUT /checkout` (Department Manager only, server UTC time, duplicate check-in returns `409`), `GET /my`, `GET /employee/:id`, `GET /report`.
+- **Manager scope note:** `resolveManagedEmployeeIds` intentionally returns `[]` until `Employee.departmentId` is added on `dev`.
+- **Frontend UI (`feature/leave-attendance-frontend-member2`):** **Leave Management** (`My Leave`, `Manager Approvals`, `HR Summary`) in `frontend/src/components/LeaveWorkspace.jsx` and **Attendance** (`My Attendance`, `Record Attendance`, `Team Report`) in `frontend/src/components/AttendanceWorkspace.jsx`.
