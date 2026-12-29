@@ -22,6 +22,12 @@ export const ATTENDANCE_TABS = Object.freeze({
   MY: "my",
   RECORD: "record",
   REPORT: "report",
+  SUMMARY: "summary",
+});
+
+export const DATE_FILTER_MODES = Object.freeze({
+  MONTH: "month",
+  RANGE: "range",
 });
 
 export const ATTENDANCE_ACTIONS = Object.freeze({

@@ -3,12 +3,14 @@ import {
   checkInEmployee,
   checkOutEmployee,
   getAttendanceReport,
+  getAttendanceSummary,
   getEmployeeAttendance,
   getMyAttendance,
 } from "../api/leaveAttendanceApi.js";
 import {
   ATTENDANCE_ACTIONS,
   ATTENDANCE_TABS,
+  DATE_FILTER_MODES,
   VALIDATION_LIMITS,
 } from "../config/leaveAttendanceConstants.js";
 import {
@@ -21,6 +23,106 @@ import {
 import { StatusBadge, WorkspaceNotice } from "./LeaveAttendanceUI.jsx";
 
 const MONTH_OPTIONS = getMonthOptions();
+
+const EMPTY_SUMMARY_TOTALS = {
+  employeesCount: 0,
+  totalRecords: 0,
+  completedDays: 0,
+  totalHoursWorked: 0,
+};
+
+// Reusable Month/Year vs From/To date filter toggle bar (BE-17 / UC-G05).
+function AttendanceDateFilterBar({
+  mode,
+  onModeChange,
+  month,
+  onMonthChange,
+  year,
+  onYearChange,
+  from,
+  onFromChange,
+  to,
+  onToChange,
+  loading,
+  onApply,
+  onReset,
+}) {
+  return (
+    <form className="inline-filters" onSubmit={onApply}>
+      <div className="action-group" role="group" aria-label="Date filter mode">
+        <button
+          className={`button button-sm ${mode === DATE_FILTER_MODES.MONTH ? "button-primary" : "button-secondary"}`}
+          onClick={() => onModeChange(DATE_FILTER_MODES.MONTH)}
+          type="button"
+        >
+          Month / Year
+        </button>
+        <button
+          className={`button button-sm ${mode === DATE_FILTER_MODES.RANGE ? "button-primary" : "button-secondary"}`}
+          onClick={() => onModeChange(DATE_FILTER_MODES.RANGE)}
+          type="button"
+        >
+          From / To
+        </button>
+      </div>
+
+      {mode === DATE_FILTER_MODES.MONTH ? (
+        <>
+          <label className="field">
+            <span>Month</span>
+            <select onChange={(e) => onMonthChange(Number(e.target.value))} value={month}>
+              {MONTH_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Year</span>
+            <input
+              className="year-input"
+              max={VALIDATION_LIMITS.MAX_YEAR}
+              min={VALIDATION_LIMITS.MIN_YEAR}
+              onChange={(e) => onYearChange(Number(e.target.value))}
+              type="number"
+              value={year}
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          <label className="field">
+            <span>From</span>
+            <input
+              onChange={(e) => onFromChange(e.target.value)}
+              type="date"
+              value={from}
+            />
+          </label>
+          <label className="field">
+            <span>To</span>
+            <input
+              min={from || undefined}
+              onChange={(e) => onToChange(e.target.value)}
+              type="date"
+              value={to}
+            />
+          </label>
+        </>
+      )}
+
+      <button className="button button-primary" disabled={loading} type="submit">
+        {loading ? "Loading..." : "Apply"}
+      </button>
+      {onReset && (
+        <button className="button button-secondary" onClick={onReset} type="button">
+          Reset
+        </button>
+      )}
+    </form>
+  );
+}
 
 // Reusable table displaying attendance records; shows Employee ID column for team reports.
 function AttendanceTable({ records, showEmployee = false }) {
@@ -56,23 +158,39 @@ function AttendanceTable({ records, showEmployee = false }) {
   );
 }
 
-// FE-10 / UC-G05: Self-service monthly attendance history for the authenticated employee.
-// Test cases: TC-FE10-01 (load monthly records & compute total/avg hours).
+// FE-10 / UC-G05: Self-service attendance history for the authenticated employee.
+// Test cases: TC-FE10-01 (monthly records & hours), TC-FE10-06 (today's status),
+// TC-BE17-FE01 (optional from/to date-range filtering toggle).
 function MyAttendanceTab() {
   // Default month/year picker to the current UTC month and year.
   const initial = getCurrentMonthAndYear();
+  const [mode, setMode] = useState(DATE_FILTER_MODES.MONTH);
   const [month, setMonth] = useState(initial.month);
   const [year, setYear] = useState(initial.year);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // TC-FE10-01: Fetch the logged-in employee's monthly attendance history.
-  const loadHistory = useCallback(async () => {
+  // TC-FE10-01 / TC-BE17-FE01: Fetch attendance by month/year or optional from/to range.
+  const loadHistory = useCallback(async (override = {}) => {
+    const activeMode = override.mode ?? mode;
+    const activeMonth = override.month ?? month;
+    const activeYear = override.year ?? year;
+    const activeFrom = override.from ?? from;
+    const activeTo = override.to ?? to;
+
+    if (activeMode === DATE_FILTER_MODES.RANGE && activeFrom && activeTo && activeTo < activeFrom) {
+      setError("To date must be on or after From date.");
+      return;
+    }
+
     setLoading(true);
     setError("");
     try {
-      const data = await getMyAttendance(month, year);
+      const range = activeMode === DATE_FILTER_MODES.RANGE ? { from: activeFrom, to: activeTo } : undefined;
+      const data = await getMyAttendance(activeMonth, activeYear, range);
       setRecords(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err.message);
@@ -80,12 +198,27 @@ function MyAttendanceTab() {
     } finally {
       setLoading(false);
     }
-  }, [month, year]);
+  }, [from, mode, month, to, year]);
 
-  // Reload attendance automatically when the user changes month or year.
+  // Load current month history on initial tab mount.
   useEffect(() => {
+    loadHistory({ mode: DATE_FILTER_MODES.MONTH, month: initial.month, year: initial.year });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function handleApply(event) {
+    event.preventDefault();
     loadHistory();
-  }, [loadHistory]);
+  }
+
+  function handleReset() {
+    setMode(DATE_FILTER_MODES.MONTH);
+    setMonth(initial.month);
+    setYear(initial.year);
+    setFrom("");
+    setTo("");
+    loadHistory({ mode: DATE_FILTER_MODES.MONTH, month: initial.month, year: initial.year, from: "", to: "" });
+  }
 
   // Derive total days, total hours, and average hours per completed day for the KPI cards.
   const summary = useMemo(() => {
@@ -99,7 +232,8 @@ function MyAttendanceTab() {
   }, [records]);
 
   // TC-FE10-06: Show today's status only when viewing the current UTC month and year.
-  const isCurrentMonth = month === initial.month && year === initial.year;
+  const isCurrentMonth =
+    mode === DATE_FILTER_MODES.MONTH && month === initial.month && year === initial.year;
   const todayStatus = useMemo(
     () => (isCurrentMonth ? getTodayAttendanceStatus(records) : null),
     [isCurrentMonth, records],
@@ -137,49 +271,43 @@ function MyAttendanceTab() {
         </article>
       </div>
 
-      {/* Section: Personal attendance history table with month/year controls */}
+      {/* Section: Personal attendance history table with Month/Year or From/To toggle */}
       <section className="panel list-panel">
         <div className="panel-heading">
           <div>
             <h2>My Attendance History</h2>
             <p>Attendance is recorded by your Department Manager using server time.</p>
           </div>
-          <div className="action-group">
-            <select
-              aria-label="Select month"
-              onChange={(e) => setMonth(Number(e.target.value))}
-              value={month}
-            >
-              {MONTH_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <input
-              aria-label="Select year"
-              className="year-input"
-              max={VALIDATION_LIMITS.MAX_YEAR}
-              min={VALIDATION_LIMITS.MIN_YEAR}
-              onChange={(e) => setYear(Number(e.target.value))}
-              type="number"
-              value={year}
-            />
-            <button
-              className="button button-secondary button-sm"
-              disabled={loading}
-              onClick={loadHistory}
-              type="button"
-            >
-              Refresh
-            </button>
-          </div>
+          <button
+            className="button button-secondary button-sm"
+            disabled={loading}
+            onClick={() => loadHistory()}
+            type="button"
+          >
+            Refresh
+          </button>
         </div>
+
+        <AttendanceDateFilterBar
+          from={from}
+          loading={loading}
+          mode={mode}
+          month={month}
+          onApply={handleApply}
+          onFromChange={setFrom}
+          onModeChange={setMode}
+          onMonthChange={setMonth}
+          onReset={handleReset}
+          onToChange={setTo}
+          onYearChange={setYear}
+          to={to}
+          year={year}
+        />
 
         {loading ? (
           <div className="empty-state">Loading attendance records...</div>
         ) : records.length === 0 ? (
-          <div className="empty-state">No attendance records found for this month.</div>
+          <div className="empty-state">No attendance records found for this period.</div>
         ) : (
           <AttendanceTable records={records} />
         )}
@@ -393,23 +521,38 @@ function RecordAttendanceTab() {
   );
 }
 
-// FE-10 / UC-G05: Monthly attendance report scoped to the manager's department.
-// Test cases: TC-FE10-05 (load and filter monthly team report by month/year).
+// FE-10 / UC-G05: Team attendance report scoped to the manager's department.
+// Test cases: TC-FE10-05 (monthly team report), TC-BE17-FE02 (from/to date-range toggle).
 function TeamReportTab() {
-  // Month/year filter state and fetched team report rows.
+  // Date filter mode and fetched team report rows.
   const initial = getCurrentMonthAndYear();
+  const [mode, setMode] = useState(DATE_FILTER_MODES.MONTH);
   const [month, setMonth] = useState(initial.month);
   const [year, setYear] = useState(initial.year);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // TC-FE10-05: Fetch monthly attendance report scoped to the manager's department.
-  const loadReport = useCallback(async () => {
+  // TC-FE10-05 / TC-BE17-FE02: Fetch department-scoped report by month/year or from/to range.
+  const loadReport = useCallback(async (override = {}) => {
+    const activeMode = override.mode ?? mode;
+    const activeMonth = override.month ?? month;
+    const activeYear = override.year ?? year;
+    const activeFrom = override.from ?? from;
+    const activeTo = override.to ?? to;
+
+    if (activeMode === DATE_FILTER_MODES.RANGE && activeFrom && activeTo && activeTo < activeFrom) {
+      setError("To date must be on or after From date.");
+      return;
+    }
+
     setLoading(true);
     setError("");
     try {
-      const data = await getAttendanceReport(month, year);
+      const range = activeMode === DATE_FILTER_MODES.RANGE ? { from: activeFrom, to: activeTo } : undefined;
+      const data = await getAttendanceReport(activeMonth, activeYear, range);
       setRecords(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err.message);
@@ -417,12 +560,27 @@ function TeamReportTab() {
     } finally {
       setLoading(false);
     }
-  }, [month, year]);
+  }, [from, mode, month, to, year]);
 
-  // Reload the team report whenever the selected month or year changes.
+  // Load current month team report on initial tab mount.
   useEffect(() => {
+    loadReport({ mode: DATE_FILTER_MODES.MONTH, month: initial.month, year: initial.year });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function handleApply(event) {
+    event.preventDefault();
     loadReport();
-  }, [loadReport]);
+  }
+
+  function handleReset() {
+    setMode(DATE_FILTER_MODES.MONTH);
+    setMonth(initial.month);
+    setYear(initial.year);
+    setFrom("");
+    setTo("");
+    loadReport({ mode: DATE_FILTER_MODES.MONTH, month: initial.month, year: initial.year, from: "", to: "" });
+  }
 
   return (
     <>
@@ -442,53 +600,208 @@ function TeamReportTab() {
         </WorkspaceNotice>
       )}
 
-      {/* Section: Department-scoped monthly attendance table (TC-FE10-05) */}
+      {/* Section: Department-scoped attendance table (TC-FE10-05 / TC-BE17-FE02) */}
       <section className="panel list-panel">
         <div className="panel-heading">
           <div>
-            <h2>Monthly Team Attendance Report</h2>
+            <h2>Team Attendance Report</h2>
             <p>Ordered by employee ID and latest attendance date.</p>
           </div>
-          <div className="action-group">
-            <select
-              aria-label="Select month"
-              onChange={(e) => setMonth(Number(e.target.value))}
-              value={month}
-            >
-              {MONTH_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <input
-              aria-label="Select year"
-              className="year-input"
-              max={VALIDATION_LIMITS.MAX_YEAR}
-              min={VALIDATION_LIMITS.MIN_YEAR}
-              onChange={(e) => setYear(Number(e.target.value))}
-              type="number"
-              value={year}
-            />
-            <button
-              className="button button-secondary button-sm"
-              disabled={loading}
-              onClick={loadReport}
-              type="button"
-            >
-              Refresh
-            </button>
-          </div>
+          <button
+            className="button button-secondary button-sm"
+            disabled={loading}
+            onClick={() => loadReport()}
+            type="button"
+          >
+            Refresh
+          </button>
         </div>
 
+        <AttendanceDateFilterBar
+          from={from}
+          loading={loading}
+          mode={mode}
+          month={month}
+          onApply={handleApply}
+          onFromChange={setFrom}
+          onModeChange={setMode}
+          onMonthChange={setMonth}
+          onReset={handleReset}
+          onToChange={setTo}
+          onYearChange={setYear}
+          to={to}
+          year={year}
+        />
+
         {loading ? (
-          <div className="empty-state">Loading monthly team report...</div>
+          <div className="empty-state">Loading team report...</div>
         ) : records.length === 0 ? (
           <div className="empty-state">
             No attendance records in your department scope for this period.
           </div>
         ) : (
           <AttendanceTable records={records} showEmployee />
+        )}
+      </section>
+    </>
+  );
+}
+
+// BE-17 / UC-G05: Org-wide HR Manager attendance summary report (GET /api/v1/attendance/summary).
+// Test cases: TC-BE17-FE03 (load totals & per-employee rows), TC-BE17-FE04 (filter by month/year or from/to).
+function HrAttendanceSummaryTab() {
+  const initial = getCurrentMonthAndYear();
+  const [mode, setMode] = useState(DATE_FILTER_MODES.MONTH);
+  const [month, setMonth] = useState(initial.month);
+  const [year, setYear] = useState(initial.year);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [totals, setTotals] = useState(EMPTY_SUMMARY_TOTALS);
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  // TC-BE17-FE03 / TC-BE17-FE04: Fetch org-wide attendance summary for HR Manager.
+  const loadSummary = useCallback(async (override = {}) => {
+    const activeMode = override.mode ?? mode;
+    const activeMonth = override.month ?? month;
+    const activeYear = override.year ?? year;
+    const activeFrom = override.from ?? from;
+    const activeTo = override.to ?? to;
+
+    if (activeMode === DATE_FILTER_MODES.RANGE && activeFrom && activeTo && activeTo < activeFrom) {
+      setError("To date must be on or after From date.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    try {
+      const params =
+        activeMode === DATE_FILTER_MODES.RANGE
+          ? { from: activeFrom, to: activeTo }
+          : { month: activeMonth, year: activeYear };
+      const data = await getAttendanceSummary(params);
+      setTotals(data?.totals ?? EMPTY_SUMMARY_TOTALS);
+      setItems(Array.isArray(data?.items) ? data.items : []);
+    } catch (err) {
+      setError(err.message);
+      setTotals(EMPTY_SUMMARY_TOTALS);
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [from, mode, month, to, year]);
+
+  // Load current month summary on initial mount.
+  useEffect(() => {
+    loadSummary({ mode: DATE_FILTER_MODES.MONTH, month: initial.month, year: initial.year });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function handleApply(event) {
+    event.preventDefault();
+    loadSummary();
+  }
+
+  function handleReset() {
+    setMode(DATE_FILTER_MODES.MONTH);
+    setMonth(initial.month);
+    setYear(initial.year);
+    setFrom("");
+    setTo("");
+    loadSummary({ mode: DATE_FILTER_MODES.MONTH, month: initial.month, year: initial.year, from: "", to: "" });
+  }
+
+  return (
+    <>
+      {error && (
+        <WorkspaceNotice variant="error">
+          <strong>Unable to load HR attendance summary</strong>
+          <span>{error}</span>
+        </WorkspaceNotice>
+      )}
+
+      {/* Section: Summary KPI cards for HR Manager (TC-BE17-FE03) */}
+      <div className="stats-grid" aria-label="Attendance summary totals">
+        <article className="stat-card">
+          <span className="stat-label">Employees</span>
+          <strong className="stat-value">{totals.employeesCount}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="stat-label">Total Records</span>
+          <strong className="stat-value">{totals.totalRecords}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="stat-label">Completed Days</span>
+          <strong className="stat-value">{totals.completedDays}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="stat-label">Total Hours Worked</span>
+          <strong className="stat-value">{Number(totals.totalHoursWorked).toFixed(2)}</strong>
+        </article>
+      </div>
+
+      {/* Section: Filterable per-employee summary table (TC-BE17-FE04) */}
+      <section className="panel list-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>HR Attendance Summary Report</h2>
+            <p>Requires HR Manager role. View org-wide totals by month or custom date range.</p>
+          </div>
+          <button
+            className="button button-secondary button-sm"
+            disabled={loading}
+            onClick={() => loadSummary()}
+            type="button"
+          >
+            Refresh
+          </button>
+        </div>
+
+        <AttendanceDateFilterBar
+          from={from}
+          loading={loading}
+          mode={mode}
+          month={month}
+          onApply={handleApply}
+          onFromChange={setFrom}
+          onModeChange={setMode}
+          onMonthChange={setMonth}
+          onReset={handleReset}
+          onToChange={setTo}
+          onYearChange={setYear}
+          to={to}
+          year={year}
+        />
+
+        {loading ? (
+          <div className="empty-state">Loading attendance summary...</div>
+        ) : items.length === 0 ? (
+          <div className="empty-state">No attendance records match the selected period.</div>
+        ) : (
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Days Recorded</th>
+                  <th>Completed Days</th>
+                  <th>Total Hours Worked</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.employeeId}>
+                    <td>{item.employeeName || `#${item.employeeId}`}</td>
+                    <td>{item.daysRecorded}</td>
+                    <td>{item.completedDays}</td>
+                    <td>{Number(item.totalHoursWorked).toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </>
@@ -543,12 +856,22 @@ export default function AttendanceWorkspace() {
         >
           Team Report
         </button>
+        <button
+          aria-selected={activeTab === ATTENDANCE_TABS.SUMMARY}
+          className={`tab-button ${activeTab === ATTENDANCE_TABS.SUMMARY ? "is-active" : ""}`}
+          onClick={() => setActiveTab(ATTENDANCE_TABS.SUMMARY)}
+          role="tab"
+          type="button"
+        >
+          HR Summary
+        </button>
       </div>
 
       {/* Render the selected attendance tab panel */}
       {activeTab === ATTENDANCE_TABS.MY && <MyAttendanceTab />}
       {activeTab === ATTENDANCE_TABS.RECORD && <RecordAttendanceTab />}
       {activeTab === ATTENDANCE_TABS.REPORT && <TeamReportTab />}
+      {activeTab === ATTENDANCE_TABS.SUMMARY && <HrAttendanceSummaryTab />}
     </section>
   );
 }
