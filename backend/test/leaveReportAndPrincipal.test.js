@@ -361,3 +361,112 @@ test('leave summary endpoint requires authentication and HR Manager role', async
     items: []
   });
 });
+
+// --- /api/v1/leave/apply authenticated HTTP route tests (BE-14 / UC-G04) ---
+
+// TC-BE14-01: Authenticated employee submits valid leave request -> 201 PENDING.
+// Also verifies any spoofed employeeId in the body is ignored in favor of the linked Employee profile.
+test('TC-BE14-01: POST /api/v1/leave/apply creates a PENDING request for the authenticated employee', async () => {
+  const headers = {
+    ...makeBearerHeader(40, [ROLES.EMPLOYEE]),
+    'Content-Type': 'application/json'
+  };
+  let createdData;
+  replaceMethod(prisma.employee, 'findUnique', async ({ where }) => {
+    if (where.userId === 40 || where.employeeId === 77) {
+      return { employeeId: 77 };
+    }
+    return null;
+  });
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+  replaceMethod(prisma, '$transaction', async (callback, options) => {
+    assert.equal(options.isolationLevel, 'Serializable');
+    return callback({
+      leaveType: {
+        findUnique: async () => ({ leaveTypeId: 1, name: 'Annual', isActive: true })
+      },
+      leaveRequest: {
+        findFirst: async () => null,
+        create: async ({ data }) => {
+          createdData = data;
+          return { id: 101, ...data, leaveType: { leaveTypeId: 1, name: 'Annual' } };
+        }
+      }
+    });
+  });
+
+  const res = await fetch(`${baseUrl}/api/v1/leave/apply`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      employeeId: 999,
+      leaveTypeId: 1,
+      startDate: '2026-12-01',
+      endDate: '2026-12-03',
+      reason: 'Family trip'
+    })
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 201);
+  assert.equal(body.success, true);
+  assert.equal(body.message, 'Leave request submitted');
+  assert.equal(body.data.status, LEAVE_STATUS.PENDING);
+  assert.equal(body.data.totalDays, 3);
+  assert.equal(createdData.employeeId, 77);
+});
+
+// TC-BE14-02: Authenticated user without a linked Employee profile cannot apply -> 403.
+test('TC-BE14-02: POST /api/v1/leave/apply returns 403 when user has no linked employee profile', async () => {
+  const headers = {
+    ...makeBearerHeader(41, [ROLES.EMPLOYEE]),
+    'Content-Type': 'application/json'
+  };
+  replaceMethod(prisma.employee, 'findUnique', async () => null);
+
+  const res = await fetch(`${baseUrl}/api/v1/leave/apply`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      leaveTypeId: 1,
+      startDate: '2026-12-01',
+      endDate: '2026-12-02',
+      reason: 'No profile test'
+    })
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 403);
+  assert.equal(body.success, false);
+  assert.equal(body.error.code, 'EMPLOYEE_PROFILE_REQUIRED');
+});
+
+// TC-BE14-03: Reversed leave dates return 400 INVALID_DATE_RANGE over HTTP.
+test('TC-BE14-03: POST /api/v1/leave/apply rejects reversed dates with 400', async () => {
+  const headers = {
+    ...makeBearerHeader(42, [ROLES.EMPLOYEE]),
+    'Content-Type': 'application/json'
+  };
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 88 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+
+  const res = await fetch(`${baseUrl}/api/v1/leave/apply`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      leaveTypeId: 1,
+      startDate: '2026-12-10',
+      endDate: '2026-12-05',
+      reason: 'Reversed dates'
+    })
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 400);
+  assert.equal(body.success, false);
+  assert.equal(body.error.code, 'INVALID_DATE_RANGE');
+});
