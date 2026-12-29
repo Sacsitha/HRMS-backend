@@ -66,8 +66,32 @@ const parseMonthAndYear = (query) => {
   return { month, year };
 };
 
+// Parses either optional from/to (YYYY-MM-DD) OR month/year filters (BE-17 / UC-G05).
+// Rejects mixing both styles or reversed ranges.
+const parseAttendanceDateFilter = (query = {}) => {
+  const hasRange = query.from !== undefined || query.to !== undefined;
+  const hasMonthYear = query.month !== undefined || query.year !== undefined;
+
+  if (hasRange && hasMonthYear) {
+    throw createError('Use either from/to dates or month/year, not both', 400, 'INVALID_DATE_RANGE');
+  }
+
+  if (hasRange) {
+    const from = query.from === undefined ? undefined : parseIsoDate(query.from, 'from');
+    const to = query.to === undefined ? undefined : parseIsoDate(query.to, 'to');
+    if (from && to && to < from) {
+      throw createError('to must be on or after from', 400, 'INVALID_DATE_RANGE');
+    }
+    return { from, to };
+  }
+
+  const { month, year } = parseMonthAndYear(query);
+  return { month, year };
+};
+
 module.exports = {
   calculateInclusiveDays,
+  parseAttendanceDateFilter,
   parseIsoDate,
   parseMonthAndYear,
   parsePositiveInteger

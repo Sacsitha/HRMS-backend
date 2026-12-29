@@ -5,7 +5,7 @@ const {
   getManagerPrincipal
 } = require('../utils/leaveAttendancePrincipal');
 const {
-  parseMonthAndYear,
+  parseAttendanceDateFilter,
   parsePositiveInteger
 } = require('../utils/leaveAttendanceValidation');
 
@@ -33,40 +33,70 @@ const checkOut = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-// Any logged-in employee can view only their own monthly attendance.
+// Any logged-in employee can view only their own attendance history (month/year or from/to).
 const getMyAttendance = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
-    const { month, year } = parseMonthAndYear(req.query);
-    const records = await attendanceService.getMyAttendance(principal.employeeId, month, year);
+    const filter = parseAttendanceDateFilter(req.query);
+    const range = filter.from !== undefined || filter.to !== undefined ? filter : undefined;
+    const records = await attendanceService.getMyAttendance(
+      principal.employeeId,
+      filter.month,
+      filter.year,
+      range
+    );
     res.status(200).json({ success: true, message: 'Attendance retrieved', data: records });
   } catch (err) { next(err); }
 };
 
-// Manager view is restricted to employees in the manager's verified scope.
+// Manager view is restricted to employees in the manager's verified scope (month/year or from/to).
 const getEmployeeAttendance = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
     const employeeId = parsePositiveInteger(req.params.id, 'id');
     assertCanManageEmployee(principal, employeeId);
-    const { month, year } = parseMonthAndYear(req.query);
-    const records = await attendanceService.getEmployeeAttendance(employeeId, month, year);
+    const filter = parseAttendanceDateFilter(req.query);
+    const range = filter.from !== undefined || filter.to !== undefined ? filter : undefined;
+    const records = await attendanceService.getEmployeeAttendance(
+      employeeId,
+      filter.month,
+      filter.year,
+      range
+    );
     res.status(200).json({ success: true, message: 'Employee attendance retrieved', data: records });
   } catch (err) { next(err); }
 };
 
-// Monthly team report scoped strictly to managedEmployeeIds.
+// Monthly or date-range team report scoped strictly to managedEmployeeIds.
 const getAttendanceReport = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
-    const { month, year } = parseMonthAndYear(req.query);
+    const filter = parseAttendanceDateFilter(req.query);
+    const range = filter.from !== undefined || filter.to !== undefined ? filter : undefined;
     const records = await attendanceService.getAttendanceReport(
-      month,
-      year,
-      principal.managedEmployeeIds
+      filter.month,
+      filter.year,
+      principal.managedEmployeeIds,
+      range
     );
     res.status(200).json({ success: true, message: 'Attendance report retrieved', data: records });
   } catch (err) { next(err); }
 };
 
-module.exports = { checkIn, checkOut, getMyAttendance, getEmployeeAttendance, getAttendanceReport };
+// Org-wide attendance summary report for HR Manager (auth & role enforced at router).
+const getAttendanceSummary = async (req, res, next) => {
+  try {
+    const filter = parseAttendanceDateFilter(req.query);
+    const summary = await attendanceService.getAttendanceSummary(filter);
+    res.status(200).json({ success: true, message: 'Attendance summary retrieved', data: summary });
+  } catch (err) { next(err); }
+};
+
+module.exports = {
+  checkIn,
+  checkOut,
+  getMyAttendance,
+  getEmployeeAttendance,
+  getAttendanceReport,
+  getAttendanceSummary
+};
