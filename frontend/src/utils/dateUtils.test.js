@@ -10,6 +10,7 @@ import {
   formatTime,
   getCurrentMonthAndYear,
   getMonthOptions,
+  getTodayAttendanceStatus,
 } from "./dateUtils.js";
 
 // TC-FE08-03: Inclusive UTC day calculation for single-day, multi-day, and leap-year ranges.
@@ -46,4 +47,30 @@ test("TC-FE10-01: getMonthOptions and getCurrentMonthAndYear return valid ranges
   const current = getCurrentMonthAndYear();
   assert.ok(current.month >= 1 && current.month <= 12);
   assert.ok(current.year >= 2000 && current.year <= 9999);
+});
+
+// TC-FE10-06: Current attendance status distinguishes Not recorded, Checked in, and Checked out.
+test("TC-FE10-06: getTodayAttendanceStatus returns accurate label and detail for today", () => {
+  const today = "2026-12-29";
+  assert.equal(getTodayAttendanceStatus([], today).label, "Not recorded");
+
+  const checkedIn = getTodayAttendanceStatus(
+    [{ date: `${today}T00:00:00.000Z`, checkIn: `${today}T09:00:00.000Z`, checkOut: null }],
+    today,
+  );
+  assert.equal(checkedIn.label, "Checked in");
+
+  const checkedOut = getTodayAttendanceStatus(
+    [
+      {
+        date: `${today}T00:00:00.000Z`,
+        checkIn: `${today}T09:00:00.000Z`,
+        checkOut: `${today}T17:30:00.000Z`,
+        hoursWorked: 8.5,
+      },
+    ],
+    today,
+  );
+  assert.equal(checkedOut.label, "Checked out");
+  assert.ok(checkedOut.detail.includes("8.50 hrs"));
 });

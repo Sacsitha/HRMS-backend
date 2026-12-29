@@ -16,6 +16,7 @@ import {
   formatTime,
   getCurrentMonthAndYear,
   getMonthOptions,
+  getTodayAttendanceStatus,
 } from "../utils/dateUtils.js";
 import { StatusBadge, WorkspaceNotice } from "./LeaveAttendanceUI.jsx";
 
@@ -97,6 +98,13 @@ function MyAttendanceTab() {
     };
   }, [records]);
 
+  // TC-FE10-06: Show today's status only when viewing the current UTC month and year.
+  const isCurrentMonth = month === initial.month && year === initial.year;
+  const todayStatus = useMemo(
+    () => (isCurrentMonth ? getTodayAttendanceStatus(records) : null),
+    [isCurrentMonth, records],
+  );
+
   return (
     <>
       {error && (
@@ -106,8 +114,15 @@ function MyAttendanceTab() {
         </WorkspaceNotice>
       )}
 
-      {/* Section: Monthly summary KPI cards (TC-FE10-01) */}
+      {/* Section: Monthly summary KPI cards incl. Today's Status (TC-FE10-01 / TC-FE10-06) */}
       <div className="stats-grid" aria-label="Monthly attendance summary">
+        {todayStatus && (
+          <article className="stat-card">
+            <span className="stat-label">Today&apos;s Status</span>
+            <strong className="stat-value">{todayStatus.label}</strong>
+            <span className="stat-meta">{todayStatus.detail}</span>
+          </article>
+        )}
         <article className="stat-card">
           <span className="stat-label">Days Recorded</span>
           <strong className="stat-value">{summary.days}</strong>
