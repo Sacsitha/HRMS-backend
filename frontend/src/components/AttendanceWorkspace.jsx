@@ -21,6 +21,7 @@ import {
   getTodayAttendanceStatus,
 } from "../utils/dateUtils.js";
 import { StatusBadge, WorkspaceNotice } from "./LeaveAttendanceUI.jsx";
+import WorkSchedulesTab from "./WorkSchedulesTab.jsx";
 
 const MONTH_OPTIONS = getMonthOptions();
 
@@ -865,6 +866,15 @@ export default function AttendanceWorkspace() {
         >
           HR Summary
         </button>
+        <button
+          aria-selected={activeTab === ATTENDANCE_TABS.SCHEDULES}
+          className={`tab-button ${activeTab === ATTENDANCE_TABS.SCHEDULES ? "is-active" : ""}`}
+          onClick={() => setActiveTab(ATTENDANCE_TABS.SCHEDULES)}
+          role="tab"
+          type="button"
+        >
+          Schedules
+        </button>
       </div>
 
       {/* Render the selected attendance tab panel */}
@@ -872,6 +882,7 @@ export default function AttendanceWorkspace() {
       {activeTab === ATTENDANCE_TABS.RECORD && <RecordAttendanceTab />}
       {activeTab === ATTENDANCE_TABS.REPORT && <TeamReportTab />}
       {activeTab === ATTENDANCE_TABS.SUMMARY && <HrAttendanceSummaryTab />}
+      {activeTab === ATTENDANCE_TABS.SCHEDULES && <WorkSchedulesTab />}
     </section>
   );
 }

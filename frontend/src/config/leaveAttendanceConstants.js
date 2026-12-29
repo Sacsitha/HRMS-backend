@@ -23,6 +23,17 @@ export const ATTENDANCE_TABS = Object.freeze({
   RECORD: "record",
   REPORT: "report",
   SUMMARY: "summary",
+  SCHEDULES: "schedules",
+});
+
+export const WORK_SCHEDULE_DEFAULTS = Object.freeze({
+  START_TIME: "09:00",
+  END_TIME: "17:00",
+  GRACE_MINUTES: 15,
+  MAX_GRACE_MINUTES: 240,
+  MAX_NAME_LENGTH: 100,
+  DEFAULT_DAYS: Object.freeze(["MON", "TUE", "WED", "THU", "FRI"]),
+  ALL_DAYS: Object.freeze(["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]),
 });
 
 export const DATE_FILTER_MODES = Object.freeze({

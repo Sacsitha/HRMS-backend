@@ -152,3 +152,45 @@ export function getAttendanceSummary({ month, year, from, to } = {}) {
   const query = from || to ? buildQuery({ from, to }) : buildQuery({ month, year });
   return request(`/api/v1/attendance/summary${query}`);
 }
+
+// --- Work Schedules & Effective-Dated Assignments (HP-5 / UC-G05 / TC-WS-FE01 to FE05) ---
+export function getWorkSchedules() {
+  return request("/api/v1/work-schedules");
+}
+
+export function createWorkSchedule(payload) {
+  return request("/api/v1/work-schedules", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateWorkSchedule(id, payload) {
+  return request(`/api/v1/work-schedules/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteWorkSchedule(id) {
+  return request(`/api/v1/work-schedules/${id}`, { method: "DELETE" });
+}
+
+export function getScheduleAssignments({ employeeId, scheduleId } = {}) {
+  return request(`/api/v1/work-schedules/assignments${buildQuery({ employeeId, scheduleId })}`);
+}
+
+export function getEffectiveSchedule(employeeId, date) {
+  return request(`/api/v1/work-schedules/assignments/effective${buildQuery({ employeeId, date })}`);
+}
+
+export function assignWorkSchedule(payload) {
+  return request("/api/v1/work-schedules/assignments", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteScheduleAssignment(assignmentId) {
+  return request(`/api/v1/work-schedules/assignments/${assignmentId}`, { method: "DELETE" });
+}

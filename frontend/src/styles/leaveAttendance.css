@@ -257,6 +257,34 @@
   width: 84px;
 }
 
+.day-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.day-chip {
+  min-height: 28px;
+  border: 1px solid #d7e2ea;
+  border-radius: 6px;
+  background: #fff;
+  color: #4f6070;
+  padding: 0 9px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.day-chip.is-selected {
+  border-color: var(--brand);
+  background: #e7f7fa;
+  color: var(--brand-dark);
+}
+
+.section-stack {
+  display: grid;
+  gap: 20px;
+}
+
 @media (max-width: 960px) {
   .split-grid {
     grid-template-columns: 1fr;
