@@ -8,6 +8,7 @@ process.env.JWT_SECRET = JWT_SECRET;
 const app = require('../src/app');
 const prisma = require('../src/config/prisma');
 const ROLES = require('../src/config/roles');
+const { ATTENDANCE_STATUS } = require('../src/config/attendanceStatus');
 const { LEAVE_STATUS } = require('../src/config/leaveStatus');
 const leaveReportService = require('../src/services/leaveReport.service');
 const attachLeaveAttendancePrincipal = require('../src/middleware/leaveAttendancePrincipal');
@@ -464,6 +465,108 @@ test('TC-BE14-03: POST /api/v1/leave/apply rejects reversed dates with 400', asy
       reason: 'Reversed dates'
     })
   });
+  const body = await res.json();
+
+  assert.equal(res.status, 400);
+  assert.equal(body.success, false);
+  assert.equal(body.error.code, 'INVALID_DATE_RANGE');
+});
+
+// --- /api/v1/attendance authenticated HTTP route tests (FE-10 / UC-G05) ---
+
+// TC-FE10-BE01: Employees cannot self-check-in; only Department Managers may record attendance.
+test('TC-FE10-BE01: POST /api/v1/attendance/checkin rejects Employee role with 403', async () => {
+  const headers = {
+    ...makeBearerHeader(50, [ROLES.EMPLOYEE]),
+    'Content-Type': 'application/json'
+  };
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 50 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+
+  const res = await fetch(`${baseUrl}/api/v1/attendance/checkin`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ employeeId: 50 })
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 403);
+  assert.equal(body.success, false);
+  assert.equal(body.error.code, 'FORBIDDEN');
+});
+
+// TC-FE10-BE02: Department Manager cannot check in an employee outside their verified scope.
+test('TC-FE10-BE02: POST /api/v1/attendance/checkin rejects out-of-scope manager with 403', async () => {
+  const headers = {
+    ...makeBearerHeader(51, [ROLES.DEPARTMENT_MANAGER]),
+    'Content-Type': 'application/json'
+  };
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 51 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.DEPARTMENT_MANAGER } }
+  ]);
+
+  const res = await fetch(`${baseUrl}/api/v1/attendance/checkin`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ employeeId: 999 })
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 403);
+  assert.equal(body.success, false);
+  assert.equal(body.error.code, 'FORBIDDEN');
+});
+
+// TC-FE10-BE03: Authenticated employee retrieves only their own monthly attendance history.
+test('TC-FE10-BE03: GET /api/v1/attendance/my returns records for the linked employee', async () => {
+  const headers = makeBearerHeader(52, [ROLES.EMPLOYEE]);
+  let capturedWhere;
+  replaceMethod(prisma.employee, 'findUnique', async ({ where }) => {
+    if (where.userId === 52 || where.employeeId === 102) {
+      return { employeeId: 102 };
+    }
+    return null;
+  });
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+  replaceMethod(prisma.attendance, 'findMany', async ({ where }) => {
+    capturedWhere = where;
+    return [
+      {
+        id: 1,
+        employeeId: 102,
+        date: new Date('2026-12-29T00:00:00.000Z'),
+        checkIn: new Date('2026-12-29T09:00:00.000Z'),
+        checkOut: null,
+        hoursWorked: null,
+        status: ATTENDANCE_STATUS.PRESENT
+      }
+    ];
+  });
+
+  const res = await fetch(`${baseUrl}/api/v1/attendance/my?month=12&year=2026`, { headers });
+  const body = await res.json();
+
+  assert.equal(res.status, 200);
+  assert.equal(body.success, true);
+  assert.equal(capturedWhere.employeeId, 102);
+  assert.equal(body.data.length, 1);
+  assert.equal(body.data[0].status, ATTENDANCE_STATUS.PRESENT);
+});
+
+// TC-FE10-BE04: Invalid month query parameter returns 400 INVALID_DATE_RANGE.
+test('TC-FE10-BE04: GET /api/v1/attendance/my rejects out-of-range month with 400', async () => {
+  const headers = makeBearerHeader(53, [ROLES.EMPLOYEE]);
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 103 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+
+  const res = await fetch(`${baseUrl}/api/v1/attendance/my?month=13&year=2026`, { headers });
   const body = await res.json();
 
   assert.equal(res.status, 400);
