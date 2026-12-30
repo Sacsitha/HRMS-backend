@@ -292,58 +292,78 @@ test('getMyAttendance rejects out-of-range month or year with 400', async () => 
 // Validation and duplicate-name conflict (P2002) for leave type creation.
 test('createLeaveType validates fields and maps duplicate P2002 to 409', async () => {
   await assert.rejects(
-    leaveTypeService.createLeaveType({ name: '  ', maxDays: 10 }),
+    leaveTypeService.createLeaveType({ name: '  ', maxDays: 10 }, 1),
     { statusCode: 400, code: 'INVALID_INPUT' }
   );
   await assert.rejects(
-    leaveTypeService.createLeaveType({ name: 'Annual', maxDays: 0 }),
+    leaveTypeService.createLeaveType({ name: 'Annual', maxDays: 0 }, 1),
     { statusCode: 400, code: 'INVALID_INPUT' }
   );
   await assert.rejects(
-    leaveTypeService.createLeaveType({ name: 'Annual', maxDays: 10, isActive: false }),
+    leaveTypeService.createLeaveType({ name: 'Annual', maxDays: 10, isActive: false }, 1),
     { statusCode: 400, code: 'INVALID_INPUT' }
   );
 
-  replaceMethod(prisma.leaveType, 'create', async () => {
-    const error = new Error('Unique constraint');
-    error.code = 'P2002';
-    throw error;
-  });
+  replaceMethod(prisma, '$transaction', async (callback) => callback({
+    leaveType: {
+      create: async () => {
+        const error = new Error('Unique constraint');
+        error.code = 'P2002';
+        throw error;
+      }
+    },
+    leaveTypeAudit: { create: async () => ({}) }
+  }));
   await assert.rejects(
-    leaveTypeService.createLeaveType({ name: 'Annual', maxDays: 14 }),
+    leaveTypeService.createLeaveType({ name: 'Annual', maxDays: 14 }, 1),
     { statusCode: 409, code: 'DUPLICATE_LEAVE_TYPE' }
   );
 });
 
-// updateLeaveType rejects empty bodies and maps missing records (P2025) to 404.
-test('updateLeaveType rejects empty payload and maps P2025 to 404', async () => {
+// updateLeaveType rejects empty bodies and returns 404 when the record does not exist.
+test('updateLeaveType rejects empty payload and returns 404 when missing', async () => {
   await assert.rejects(
-    leaveTypeService.updateLeaveType(1, {}),
+    leaveTypeService.updateLeaveType(1, {}, 1),
     { statusCode: 400, code: 'INVALID_INPUT' }
   );
 
-  replaceMethod(prisma.leaveType, 'update', async () => {
-    const error = new Error('Record not found');
-    error.code = 'P2025';
-    throw error;
-  });
+  replaceMethod(prisma, '$transaction', async (callback) => callback({
+    leaveType: {
+      findUnique: async () => null
+    },
+    leaveTypeAudit: { create: async () => ({}) }
+  }));
   await assert.rejects(
-    leaveTypeService.updateLeaveType(999, { maxDays: 12 }),
+    leaveTypeService.updateLeaveType(999, { maxDays: 12 }, 1),
     { statusCode: 404, code: 'NOT_FOUND' }
   );
 });
 
-// deleteLeaveType performs a soft-delete by setting isActive to false.
+// deleteLeaveType performs a soft-delete by setting isActive to false and records an audit entry.
 test('deleteLeaveType soft-deactivates instead of deleting the record', async () => {
   let capturedArgs;
-  replaceMethod(prisma.leaveType, 'update', async (args) => {
-    capturedArgs = args;
-    return { leaveTypeId: 3, isActive: false };
-  });
+  let capturedAudit;
+  replaceMethod(prisma, '$transaction', async (callback) => callback({
+    leaveType: {
+      findUnique: async () => ({ leaveTypeId: 3, name: 'Casual', maxDays: 7, isActive: true }),
+      update: async (args) => {
+        capturedArgs = args;
+        return { leaveTypeId: 3, name: 'Casual', maxDays: 7, isActive: false };
+      }
+    },
+    leaveTypeAudit: {
+      create: async ({ data }) => {
+        capturedAudit = data;
+        return data;
+      }
+    }
+  }));
 
-  await leaveTypeService.deleteLeaveType(3);
+  await leaveTypeService.deleteLeaveType(3, 9);
   assert.deepEqual(capturedArgs, {
     where: { leaveTypeId: 3 },
     data: { isActive: false }
   });
+  assert.equal(capturedAudit.action, 'DEACTIVATE');
+  assert.equal(capturedAudit.actorUserId, 9);
 });

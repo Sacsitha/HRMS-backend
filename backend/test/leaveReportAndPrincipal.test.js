@@ -297,10 +297,11 @@ test('HR Manager can create leave types and System Admin can update and deactiva
     ...makeBearerHeader(22, [ROLES.HR_MANAGER]),
     'Content-Type': 'application/json'
   };
-  replaceMethod(prisma.leaveType, 'create', async ({ data }) => ({
-    leaveTypeId: 5,
-    ...data,
-    isActive: true
+  replaceMethod(prisma, '$transaction', async (callback) => callback({
+    leaveType: {
+      create: async ({ data }) => ({ leaveTypeId: 5, ...data, isActive: true })
+    },
+    leaveTypeAudit: { create: async () => ({}) }
   }));
 
   const createRes = await fetch(`${baseUrl}/api/v1/leave-types`, {
@@ -316,11 +317,24 @@ test('HR Manager can create leave types and System Admin can update and deactiva
     ...makeBearerHeader(23, [ROLES.SYSTEM_ADMIN]),
     'Content-Type': 'application/json'
   };
-  replaceMethod(prisma.leaveType, 'update', async ({ where, data }) => ({
-    leaveTypeId: where.leaveTypeId,
-    name: 'Study',
-    maxDays: 10,
-    ...data
+  replaceMethod(prisma, '$transaction', async (callback) => callback({
+    leaveType: {
+      findUnique: async () => ({
+        leaveTypeId: 5,
+        name: 'Study',
+        maxDays: 5,
+        allowCarryForward: false,
+        maxCarryForwardDays: 0,
+        isActive: true
+      }),
+      update: async ({ where, data }) => ({
+        leaveTypeId: where.leaveTypeId,
+        name: 'Study',
+        maxDays: 10,
+        ...data
+      })
+    },
+    leaveTypeAudit: { create: async () => ({}) }
   }));
 
   const updateRes = await fetch(`${baseUrl}/api/v1/leave-types/5`, {
