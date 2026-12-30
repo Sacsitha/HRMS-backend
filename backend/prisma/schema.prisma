@@ -265,6 +265,7 @@ enum LeaveStatus {
   PENDING
   APPROVED
   REJECTED
+  CANCELLED
 }
 
 enum LeaveTypeAuditAction {

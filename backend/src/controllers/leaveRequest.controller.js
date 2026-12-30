@@ -36,13 +36,13 @@ const getLeaveBalance = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-// Only the owner of a PENDING leave request can cancel it.
+// Only the owner of a PENDING leave request can cancel it (soft-cancelled to preserve history).
 const cancelLeave = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
     const leaveRequestId = parsePositiveInteger(req.params.id, 'id');
-    await leaveRequestService.cancelLeave(principal.employeeId, leaveRequestId);
-    res.status(200).json({ success: true, message: 'Leave request cancelled', data: null });
+    const cancelled = await leaveRequestService.cancelLeave(principal.employeeId, leaveRequestId);
+    res.status(200).json({ success: true, message: 'Leave request cancelled', data: cancelled });
   } catch (err) { next(err); }
 };
 

@@ -8,7 +8,7 @@ const getLeaveSummary = async ({ from, to, status } = {}) => {
 
   if (status !== undefined) {
     if (!LEAVE_STATUSES.includes(status)) {
-      throw createError('status must be PENDING, APPROVED or REJECTED', 400, 'INVALID_INPUT');
+      throw createError('status must be PENDING, APPROVED, REJECTED or CANCELLED', 400, 'INVALID_INPUT');
     }
     where.status = status;
   }
@@ -57,7 +57,8 @@ const getLeaveSummary = async ({ from, to, status } = {}) => {
   const totals = {
     [LEAVE_STATUS.PENDING]: 0,
     [LEAVE_STATUS.APPROVED]: 0,
-    [LEAVE_STATUS.REJECTED]: 0
+    [LEAVE_STATUS.REJECTED]: 0,
+    [LEAVE_STATUS.CANCELLED]: 0
   };
   items.forEach((item) => { totals[item.status] += 1; });
 

@@ -62,10 +62,11 @@ const applyLeave = async (employeeId, data) => {
         throw createError('Active leave type not found', 404, 'NOT_FOUND');
       }
 
+      // Only PENDING and APPROVED requests block overlapping dates; REJECTED and CANCELLED free them up.
       const overlap = await transaction.leaveRequest.findFirst({
         where: {
           employeeId: id,
-          status: { not: LEAVE_STATUS.REJECTED },
+          status: { in: [LEAVE_STATUS.PENDING, LEAVE_STATUS.APPROVED] },
           startDate: { lte: endDate },
           endDate: { gte: startDate }
         }
@@ -173,6 +174,8 @@ const getLeaveBalance = async (employeeId, year) => {
   });
 };
 
+// Soft-cancels only a PENDING request owned by the caller so it remains visible in history.
+// Runs atomically with a conditional updateMany to prevent race conditions with manager approval.
 const cancelLeave = async (employeeId, leaveRequestId) => {
   const id = await requireEmployee(employeeId);
   const requestId = parsePositiveInteger(leaveRequestId, 'leaveRequestId');
@@ -184,12 +187,18 @@ const cancelLeave = async (employeeId, leaveRequestId) => {
     throw createError('Only pending requests can be cancelled', 409, 'INVALID_LEAVE_STATE');
   }
 
-  const result = await prisma.leaveRequest.deleteMany({
-    where: { id: requestId, employeeId: id, status: LEAVE_STATUS.PENDING }
+  const result = await prisma.leaveRequest.updateMany({
+    where: { id: requestId, employeeId: id, status: LEAVE_STATUS.PENDING },
+    data: { status: LEAVE_STATUS.CANCELLED }
   });
   if (result.count !== 1) {
     throw createError('Leave request is no longer pending', 409, 'INVALID_LEAVE_STATE');
   }
+
+  return prisma.leaveRequest.findUnique({
+    where: { id: requestId },
+    include: { leaveType: true }
+  });
 };
 
 const getPendingLeaves = async (managedEmployeeIds) => {
