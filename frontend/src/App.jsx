@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import EnrollCourseWorkspace from "./components/EnrollCourseWorkspace.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
+import ReportsWorkspace from "./components/ReportsWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import TrainingEnrollmentConfirmation from "./components/TrainingEnrollmentConfirmation.jsx";
 import TrainingWorkspace from "./components/TrainingWorkspace.jsx";
@@ -46,6 +47,7 @@ export default function App() {
   const [courses, setCourses] = useState(initialCourses);
   const [enrollmentCourseId, setEnrollmentCourseId] = useState(null);
   const [enrollmentConfirmation, setEnrollmentConfirmation] = useState(null);
+  const [generatedReports, setGeneratedReports] = useState([]);
 
   const departmentItems = useMemo(() => departments, [departments]);
   const positionItems = useMemo(
@@ -118,6 +120,10 @@ export default function App() {
     return true;
   }
 
+  function recordGeneratedReport(report) {
+    setGeneratedReports((current) => [report, ...current]);
+  }
+
   const managementPage =
     activeView === "departments" || activeView === "positions";
 
@@ -159,6 +165,11 @@ export default function App() {
             <TrainingEnrollmentConfirmation
               course={enrollmentConfirmation}
               onNavigateToTrainings={() => setActiveView("training")}
+            />
+          ) : activeView === "reports" ? (
+            <ReportsWorkspace
+              onGenerate={recordGeneratedReport}
+              reports={generatedReports}
             />
           ) : (
             <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
