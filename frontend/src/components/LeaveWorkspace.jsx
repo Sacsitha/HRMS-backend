@@ -401,19 +401,21 @@ function ApprovalsTab() {
     loadQueue();
   }, [loadQueue]);
 
-  // TC-FE09-02 / TC-FE09-03: Submit atomic approve or reject decision and refresh queue.
+  // TC-FE09-02 / TC-FE09-03: Submit atomic approve/reject decision, show updated balance, and refresh queue.
   async function handleDecision(id, action) {
     setError("");
     setFeedback("");
     setActingId(id);
     try {
-      if (action === "approve") {
-        await approveLeave(id);
-        setFeedback(`Leave request #${id} approved.`);
-      } else {
-        await rejectLeave(id);
-        setFeedback(`Leave request #${id} rejected.`);
-      }
+      const updated = action === "approve" ? await approveLeave(id) : await rejectLeave(id);
+      const balanceNote = updated && updated.remainingBalance != null
+        ? ` Updated balance: ${updated.remainingBalance} days remaining.`
+        : "";
+      setFeedback(
+        action === "approve"
+          ? `Leave request #${id} approved.${balanceNote}`
+          : `Leave request #${id} rejected.${balanceNote}`,
+      );
       await loadQueue();
     } catch (err) {
       setError(err.message);
@@ -492,10 +494,11 @@ function ApprovalsTab() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Employee ID</th>
+                  <th>Employee</th>
                   <th>Type</th>
                   <th>Dates</th>
                   <th>Days</th>
+                  <th>Balance</th>
                   <th>Reason</th>
                   <th>Status</th>
                   <th>Actions</th>
@@ -504,12 +507,24 @@ function ApprovalsTab() {
               <tbody>
                 {requests.map((req) => (
                   <tr key={req.id}>
-                    <td>#{req.employeeId}</td>
+                    <td>{req.employeeName || `#${req.employeeId}`}</td>
                     <td>{req.leaveType?.name ?? `#${req.leaveTypeId}`}</td>
                     <td>
                       {formatDate(req.startDate)} – {formatDate(req.endDate)}
                     </td>
                     <td>{req.totalDays}</td>
+                    <td>
+                      {req.remainingBalance != null ? (
+                        <>
+                          {req.remainingBalance} left
+                          {req.projectedRemaining != null
+                            ? ` (→ ${req.projectedRemaining})`
+                            : ""}
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td className="reason-cell">{req.reason}</td>
                     <td>
                       <StatusBadge status={req.status} />
