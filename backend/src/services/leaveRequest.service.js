@@ -122,6 +122,87 @@ const getDaysInYear = (request, targetYear) => {
   return calculateInclusiveDays(clampedStart, clampedEnd);
 };
 
+// Reusable per-leave-type balance calculator (annual entitlement + capped prior-year carry-forward).
+const computeBalanceForLeaveType = (leaveType, typeRequests, targetYear) => {
+  const used = typeRequests.reduce((sum, request) => sum + getDaysInYear(request, targetYear), 0);
+
+  let carriedForward = 0;
+  const allowCarryForward = Boolean(leaveType.allowCarryForward);
+  const maxCarryForwardDays = leaveType.maxCarryForwardDays ?? 0;
+  if (allowCarryForward && maxCarryForwardDays > 0) {
+    const priorYearUsed = typeRequests.reduce((sum, request) => sum + getDaysInYear(request, targetYear - 1), 0);
+    const priorRemaining = Math.max(0, leaveType.maxDays - priorYearUsed);
+    carriedForward = Math.min(priorRemaining, maxCarryForwardDays);
+  }
+
+  const totalEntitlement = leaveType.maxDays + carriedForward;
+  return {
+    leaveTypeId: leaveType.leaveTypeId,
+    leaveType: leaveType.name,
+    year: targetYear,
+    maxDays: leaveType.maxDays,
+    allowCarryForward,
+    maxCarryForwardDays,
+    carriedForward,
+    totalEntitlement,
+    used,
+    remaining: totalEntitlement - used
+  };
+};
+
+// Enriches manager queue/decision rows with employeeName and live remaining balance in one batch query.
+const attachManagerQueueContext = async (requests) => {
+  if (!Array.isArray(requests) || requests.length === 0) return requests;
+
+  const employeeIds = [...new Set(requests.map((request) => request.employeeId))];
+  const years = requests
+    .map((request) => (request.startDate ? new Date(request.startDate).getUTCFullYear() : NaN))
+    .filter((yr) => Number.isInteger(yr));
+
+  let approved = [];
+  if (years.length > 0) {
+    const minPriorYearStart = new Date(Date.UTC(Math.min(...years) - 1, 0, 1));
+    const maxYearEnd = new Date(Date.UTC(Math.max(...years), 11, 31));
+    approved = await prisma.leaveRequest.findMany({
+      where: {
+        employeeId: { in: employeeIds },
+        status: LEAVE_STATUS.APPROVED,
+        startDate: { lte: maxYearEnd },
+        endDate: { gte: minPriorYearStart }
+      },
+      select: { employeeId: true, leaveTypeId: true, startDate: true, endDate: true }
+    });
+  }
+
+  return requests.map((request) => {
+    const employeeName = request.employee ? request.employee.fullName : null;
+    if (!request.leaveType || !request.startDate) {
+      return { ...request, employeeName, remainingBalance: null, projectedRemaining: null };
+    }
+
+    const targetYear = new Date(request.startDate).getUTCFullYear();
+    const matchingApproved = approved.filter(
+      (item) => item.employeeId === request.employeeId && item.leaveTypeId === request.leaveTypeId
+    );
+    const balance = computeBalanceForLeaveType(request.leaveType, matchingApproved, targetYear);
+    let projectedRemaining = null;
+    if (request.status === LEAVE_STATUS.PENDING) {
+      try {
+        projectedRemaining = balance.remaining - getDaysInYear(request, targetYear);
+      } catch {
+        projectedRemaining = null;
+      }
+    }
+
+    return {
+      ...request,
+      employeeName,
+      remainingBalance: balance.remaining,
+      projectedRemaining
+    };
+  });
+};
+
 // Derives annual entitlement, carry-forward from the prior year (capped), used days, and remaining days.
 const getLeaveBalance = async (employeeId, year) => {
   const id = await requireEmployee(employeeId);
@@ -147,30 +228,7 @@ const getLeaveBalance = async (employeeId, year) => {
   // Balance is derived from APPROVED requests on every read so it cannot drift.
   return leaveTypes.map((leaveType) => {
     const typeRequests = approved.filter((request) => request.leaveTypeId === leaveType.leaveTypeId);
-    const used = typeRequests.reduce((sum, request) => sum + getDaysInYear(request, targetYear), 0);
-
-    let carriedForward = 0;
-    const allowCarryForward = Boolean(leaveType.allowCarryForward);
-    const maxCarryForwardDays = leaveType.maxCarryForwardDays ?? 0;
-    if (allowCarryForward && maxCarryForwardDays > 0) {
-      const priorYearUsed = typeRequests.reduce((sum, request) => sum + getDaysInYear(request, targetYear - 1), 0);
-      const priorRemaining = Math.max(0, leaveType.maxDays - priorYearUsed);
-      carriedForward = Math.min(priorRemaining, maxCarryForwardDays);
-    }
-
-    const totalEntitlement = leaveType.maxDays + carriedForward;
-    return {
-      leaveTypeId: leaveType.leaveTypeId,
-      leaveType: leaveType.name,
-      year: targetYear,
-      maxDays: leaveType.maxDays,
-      allowCarryForward,
-      maxCarryForwardDays,
-      carriedForward,
-      totalEntitlement,
-      used,
-      remaining: totalEntitlement - used
-    };
+    return computeBalanceForLeaveType(leaveType, typeRequests, targetYear);
   });
 };
 
@@ -203,20 +261,28 @@ const cancelLeave = async (employeeId, leaveRequestId) => {
 
 const getPendingLeaves = async (managedEmployeeIds) => {
   const employeeIds = normalizeManagedEmployeeIds(managedEmployeeIds);
-  return prisma.leaveRequest.findMany({
+  const requests = await prisma.leaveRequest.findMany({
     where: { status: LEAVE_STATUS.PENDING, employeeId: { in: employeeIds } },
-    include: { leaveType: true },
+    include: {
+      leaveType: true,
+      employee: { select: { fullName: true } }
+    },
     orderBy: { createdAt: 'asc' }
   });
+  return attachManagerQueueContext(requests);
 };
 
 const getAllLeaves = async (managedEmployeeIds) => {
   const employeeIds = normalizeManagedEmployeeIds(managedEmployeeIds);
-  return prisma.leaveRequest.findMany({
+  const requests = await prisma.leaveRequest.findMany({
     where: { employeeId: { in: employeeIds } },
-    include: { leaveType: true },
+    include: {
+      leaveType: true,
+      employee: { select: { fullName: true } }
+    },
     orderBy: { createdAt: 'desc' }
   });
+  return attachManagerQueueContext(requests);
 };
 
 // Conditional updateMany on status = PENDING prevents two managers deciding the same request.
@@ -246,10 +312,16 @@ const reviewLeave = async (leaveRequestId, reviewerEmployeeId, managedEmployeeId
     throw createError('Request is no longer pending', 409, 'INVALID_LEAVE_STATE');
   }
 
-  return prisma.leaveRequest.findUnique({
+  const updated = await prisma.leaveRequest.findUnique({
     where: { id: requestId },
-    include: { leaveType: true }
+    include: {
+      leaveType: true,
+      employee: { select: { fullName: true } }
+    }
   });
+  if (!updated) return updated;
+  const [enriched] = await attachManagerQueueContext([updated]);
+  return enriched;
 };
 
 const approveLeave = (leaveRequestId, reviewerEmployeeId, managedEmployeeIds) => (
