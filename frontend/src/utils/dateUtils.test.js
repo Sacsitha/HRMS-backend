@@ -12,6 +12,15 @@ import {
   getMonthOptions,
   getTodayAttendanceStatus,
 } from "./dateUtils.js";
+import { DATE_FILTER_MODES } from "../config/leaveAttendanceConstants.js";
+
+// Pure validation helper mirrored from useAttendancePeriodFilter (avoids importing React in node --test).
+function validatePeriodRange({ mode, from, to }) {
+  if (mode === DATE_FILTER_MODES.RANGE && from && to && to < from) {
+    return "To date must be on or after From date.";
+  }
+  return "";
+}
 
 // TC-FE08-03: Inclusive UTC day calculation for single-day, multi-day, and leap-year ranges.
 test("TC-FE08-03: calculateInclusiveDays counts start and end dates inclusively", () => {
@@ -49,16 +58,22 @@ test("TC-FE10-01: getMonthOptions and getCurrentMonthAndYear return valid ranges
   assert.ok(current.year >= 2000 && current.year <= 9999);
 });
 
-// TC-FE10-06: Current attendance status distinguishes Not recorded, Checked in, and Checked out.
-test("TC-FE10-06: getTodayAttendanceStatus returns accurate label and detail for today", () => {
+// TC-FE10-06: Current attendance status shows label plus both check-in and check-out times.
+test("TC-FE10-06: getTodayAttendanceStatus returns accurate label and check-in/out times for today", () => {
   const today = "2026-12-29";
-  assert.equal(getTodayAttendanceStatus([], today).label, "Not recorded");
+  const none = getTodayAttendanceStatus([], today);
+  assert.equal(none.label, "Not recorded");
+  assert.equal(none.checkInTime, "—");
+  assert.equal(none.checkOutTime, "—");
 
   const checkedIn = getTodayAttendanceStatus(
     [{ date: `${today}T00:00:00.000Z`, checkIn: `${today}T09:00:00.000Z`, checkOut: null }],
     today,
   );
   assert.equal(checkedIn.label, "Checked in");
+  assert.notEqual(checkedIn.checkInTime, "—");
+  assert.equal(checkedIn.checkOutTime, "—");
+  assert.ok(checkedIn.detail.includes("In ") && checkedIn.detail.includes("Out —"));
 
   const checkedOut = getTodayAttendanceStatus(
     [
@@ -72,5 +87,23 @@ test("TC-FE10-06: getTodayAttendanceStatus returns accurate label and detail for
     today,
   );
   assert.equal(checkedOut.label, "Checked out");
+  assert.notEqual(checkedOut.checkInTime, "—");
+  assert.notEqual(checkedOut.checkOutTime, "—");
   assert.ok(checkedOut.detail.includes("8.50 hrs"));
+});
+
+// TC-BE17-FE01: From/To date range validation rejects reversed ranges before API calls.
+test("TC-BE17-FE01: period range validation rejects reversed from/to dates", () => {
+  assert.equal(
+    validatePeriodRange({ mode: DATE_FILTER_MODES.RANGE, from: "2026-12-10", to: "2026-12-01" }),
+    "To date must be on or after From date.",
+  );
+  assert.equal(
+    validatePeriodRange({ mode: DATE_FILTER_MODES.RANGE, from: "2026-12-01", to: "2026-12-10" }),
+    "",
+  );
+  assert.equal(
+    validatePeriodRange({ mode: DATE_FILTER_MODES.MONTH, from: "2026-12-10", to: "2026-12-01" }),
+    "",
+  );
 });

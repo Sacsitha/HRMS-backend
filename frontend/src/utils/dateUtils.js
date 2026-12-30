@@ -58,7 +58,7 @@ export function getCurrentMonthAndYear() {
   return { month: now.getUTCMonth() + 1, year: now.getUTCFullYear() };
 }
 
-// Summarizes today's attendance status from monthly records (FE-10 / TC-FE10-06).
+// Summarizes today's attendance status with check-in and check-out times (FE-10 / TC-FE10-06).
 export function getTodayAttendanceStatus(
   records,
   todayIso = new Date().toISOString().slice(0, 10),
@@ -68,15 +68,34 @@ export function getTodayAttendanceStatus(
     : null;
 
   if (!todayRecord || !todayRecord.checkIn) {
-    return { label: "Not recorded", detail: "No check-in logged today" };
+    return {
+      label: "Not recorded",
+      detail: "No check-in logged today",
+      checkInTime: "—",
+      checkOutTime: "—",
+    };
   }
+
+  const checkInTime = formatTime(todayRecord.checkIn);
   if (!todayRecord.checkOut) {
-    return { label: "Checked in", detail: `Since ${formatTime(todayRecord.checkIn)}` };
+    return {
+      label: "Checked in",
+      detail: `In ${checkInTime} · Out —`,
+      checkInTime,
+      checkOutTime: "—",
+    };
   }
+
+  const checkOutTime = formatTime(todayRecord.checkOut);
   const hours = todayRecord.hoursWorked != null
     ? `${todayRecord.hoursWorked.toFixed(2)} hrs`
     : "Completed";
-  return { label: "Checked out", detail: `${formatTime(todayRecord.checkOut)} (${hours})` };
+  return {
+    label: "Checked out",
+    detail: `In ${checkInTime} · Out ${checkOutTime} (${hours})`,
+    checkInTime,
+    checkOutTime,
+  };
 }
 
 export { LEAVE_STATUS };
