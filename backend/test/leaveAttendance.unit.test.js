@@ -202,6 +202,7 @@ test('approveLeave and rejectLeave update atomically and guard against race cond
     return { count: 1 };
   });
   replaceMethod(prisma.leaveRequest, 'findUnique', async () => pendingRequest);
+  replaceMethod(prisma.leaveRequest, 'findMany', async () => []);
 
   await leaveRequestService.rejectLeave(12, 3, [7]);
   assert.equal(updatePayload.where.status, LEAVE_STATUS.PENDING);

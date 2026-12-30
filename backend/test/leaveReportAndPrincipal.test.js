@@ -873,3 +873,110 @@ test('TC-CL-04: applyLeave overlap query only checks PENDING and APPROVED reques
     in: [LEAVE_STATUS.PENDING, LEAVE_STATUS.APPROVED]
   });
 });
+
+// --- FE-09 / UC-G04: Manager approval queue balances & authorization tests ---
+
+// TC-FE09-BE01: getPendingLeaves includes employeeName, remainingBalance, and projectedRemaining.
+test('TC-FE09-BE01: getPendingLeaves enriches queue with employeeName and projected balance', async () => {
+  const leaveRequestService = require('../src/services/leaveRequest.service');
+  let queryNum = 0;
+  replaceMethod(prisma.leaveRequest, 'findMany', async () => {
+    queryNum += 1;
+    if (queryNum === 1) {
+      return [
+        {
+          id: 7,
+          employeeId: 12,
+          leaveTypeId: 1,
+          status: LEAVE_STATUS.PENDING,
+          startDate: new Date('2026-12-01T00:00:00.000Z'),
+          endDate: new Date('2026-12-03T00:00:00.000Z'),
+          totalDays: 3,
+          employee: { fullName: 'Ada Lovelace' },
+          leaveType: { leaveTypeId: 1, name: 'Annual', maxDays: 20, allowCarryForward: false, maxCarryForwardDays: 0 }
+        }
+      ];
+    }
+    return [
+      {
+        employeeId: 12,
+        leaveTypeId: 1,
+        startDate: new Date('2026-06-01T00:00:00.000Z'),
+        endDate: new Date('2026-06-05T00:00:00.000Z')
+      }
+    ];
+  });
+
+  const [item] = await leaveRequestService.getPendingLeaves([12]);
+  assert.equal(item.employeeName, 'Ada Lovelace');
+  assert.equal(item.remainingBalance, 15);
+  assert.equal(item.projectedRemaining, 12);
+});
+
+// TC-FE09-BE02: approveLeave returns updated APPROVED status and recalculated remainingBalance.
+test('TC-FE09-BE02: approveLeave returns updated balance after approval', async () => {
+  const leaveRequestService = require('../src/services/leaveRequest.service');
+  let findCount = 0;
+  replaceMethod(prisma.leaveRequest, 'findUnique', async () => {
+    findCount += 1;
+    if (findCount === 1) {
+      return {
+        id: 21,
+        employeeId: 12,
+        leaveTypeId: 1,
+        status: LEAVE_STATUS.PENDING,
+        startDate: new Date('2026-12-01T00:00:00.000Z'),
+        endDate: new Date('2026-12-03T00:00:00.000Z')
+      };
+    }
+    return {
+      id: 21,
+      employeeId: 12,
+      leaveTypeId: 1,
+      status: LEAVE_STATUS.APPROVED,
+      startDate: new Date('2026-12-01T00:00:00.000Z'),
+      endDate: new Date('2026-12-03T00:00:00.000Z'),
+      employee: { fullName: 'Ada Lovelace' },
+      leaveType: { leaveTypeId: 1, name: 'Annual', maxDays: 20, allowCarryForward: false, maxCarryForwardDays: 0 }
+    };
+  });
+  replaceMethod(prisma.leaveRequest, 'updateMany', async () => ({ count: 1 }));
+  replaceMethod(prisma.leaveRequest, 'findMany', async () => [
+    {
+      employeeId: 12,
+      leaveTypeId: 1,
+      startDate: new Date('2026-12-01T00:00:00.000Z'),
+      endDate: new Date('2026-12-03T00:00:00.000Z')
+    }
+  ]);
+
+  const result = await leaveRequestService.approveLeave(21, 5, [12]);
+  assert.equal(result.status, LEAVE_STATUS.APPROVED);
+  assert.equal(result.employeeName, 'Ada Lovelace');
+  assert.equal(result.remainingBalance, 17);
+  assert.equal(result.projectedRemaining, null);
+});
+
+// TC-FE09-BE03: Manager leave endpoints reject Employees with 403.
+test('TC-FE09-BE03: manager leave endpoints reject Employee role with 403', async () => {
+  const empHeaders = makeBearerHeader(85, [ROLES.EMPLOYEE]);
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 185 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+
+  const pendingRes = await fetch(`${baseUrl}/api/v1/leave/pending`, { headers: empHeaders });
+  assert.equal(pendingRes.status, 403);
+
+  const approveRes = await fetch(`${baseUrl}/api/v1/leave/1/approve`, {
+    method: 'PUT',
+    headers: empHeaders
+  });
+  assert.equal(approveRes.status, 403);
+
+  const rejectRes = await fetch(`${baseUrl}/api/v1/leave/1/reject`, {
+    method: 'PUT',
+    headers: empHeaders
+  });
+  assert.equal(rejectRes.status, 403);
+});
