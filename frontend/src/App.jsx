@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
+import InterviewScheduleFormWorkspace from "./components/InterviewScheduleFormWorkspace.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import InterviewSchedulingWorkspace from "./components/InterviewSchedulingWorkspace.jsx";
+import ApplicantsWorkspace from "./components/ApplicantsWorkspace.jsx";
 import RecruitmentWorkspace from "./components/RecruitmentWorkspace.jsx";
 import VacancyFormWorkspace from "./components/VacancyFormWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
@@ -41,6 +43,7 @@ export default function App() {
   const [departments, setDepartments] = useState(initialDepartments);
   const [positions, setPositions] = useState(initialPositions);
   const [vacancies, setVacancies] = useState(initialVacancies);
+  const [selectedVacancy, setSelectedVacancy] = useState(null);
   const [interviews, setInterviews] = useState(initialInterviews);
   const [interviewSummary, setInterviewSummary] = useState({
     total: 28,
@@ -115,7 +118,10 @@ export default function App() {
   const managementPage =
     activeView === "departments" || activeView === "positions";
   const navigationView =
-    activeView === "vacancy-form" || activeView === "interviews"
+    activeView === "vacancy-form" ||
+    activeView === "applicants" ||
+    activeView === "interviews" ||
+    activeView === "interview-form"
       ? "recruitment"
       : activeView;
 
@@ -160,19 +166,39 @@ export default function App() {
                 setActiveView("recruitment");
               }}
             />
+          ) : activeView === "applicants" && selectedVacancy ? (
+            <ApplicantsWorkspace
+              onBack={() => setActiveView("recruitment")}
+              onPostVacancy={() => setActiveView("vacancy-form")}
+              vacancy={selectedVacancy}
+            />
           ) : activeView === "interviews" ? (
             <InterviewSchedulingWorkspace
               interviews={interviews}
               onBack={() => setActiveView("recruitment")}
-              onSchedule={scheduleInterview}
+              onOpenSchedule={() => setActiveView("interview-form")}
               onUpdateStatus={updateInterviewStatus}
               summary={interviewSummary}
+              vacancies={vacancies}
+            />
+          ) : activeView === "interview-form" ? (
+            <InterviewScheduleFormWorkspace
+              interviews={interviews}
+              onCancel={() => setActiveView("interviews")}
+              onSchedule={(values) => {
+                scheduleInterview(values);
+                setActiveView("interviews");
+              }}
               vacancies={vacancies}
             />
           ) : activeView === "recruitment" ? (
             <RecruitmentWorkspace
               onOpenInterviews={() => setActiveView("interviews")}
               onPostVacancy={() => setActiveView("vacancy-form")}
+              onViewApplicants={(vacancy) => {
+                setSelectedVacancy(vacancy);
+                setActiveView("applicants");
+              }}
               vacancies={vacancies}
             />
           ) : (

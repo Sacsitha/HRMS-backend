@@ -140,83 +140,6 @@ function CalendarPanel({
   );
 }
 
-function ScheduleInterviewDialog({ onClose, onSchedule, vacancies, interviews }) {
-  const jobRoles = [...new Set([
-    ...vacancies.map((vacancy) => vacancy.title),
-    ...interviews.map((interview) => interview.jobRole),
-  ])];
-
-  function handleSubmit(event) {
-    event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    onSchedule({
-      candidate: String(values.get("candidate")).trim(),
-      jobRole: String(values.get("jobRole")),
-      date: String(values.get("date")),
-      time: String(values.get("time")),
-      type: String(values.get("type")),
-      location: String(values.get("location")).trim(),
-      status: "Upcoming",
-    });
-    onClose();
-  }
-
-  return (
-    <form
-      aria-labelledby="schedule-interview-title"
-      aria-modal="true"
-      className="recruitment-dialog interview-schedule-dialog"
-      onSubmit={handleSubmit}
-      role="dialog"
-    >
-      <div className="recruitment-dialog-heading">
-        <div>
-          <p className="recruitment-eyebrow">RECRUITMENT</p>
-          <h2 id="schedule-interview-title">Schedule Interview</h2>
-          <p className="page-description">Add a candidate interview to the schedule.</p>
-        </div>
-        <button aria-label="Close dialog" className="recruitment-dialog-close" onClick={onClose} type="button">×</button>
-      </div>
-      <label className="field">
-        <span>Candidate name <b>*</b></span>
-        <input autoFocus maxLength={100} name="candidate" placeholder="Enter candidate name" required />
-      </label>
-      <label className="field">
-        <span>Job role <b>*</b></span>
-        <select name="jobRole" required defaultValue="">
-          <option disabled value="">Select a job role</option>
-          {jobRoles.map((role) => <option key={role}>{role}</option>)}
-        </select>
-      </label>
-      <div className="interview-schedule-fields">
-        <label className="field">
-          <span>Date <b>*</b></span>
-          <input name="date" required type="date" />
-        </label>
-        <label className="field">
-          <span>Time <b>*</b></span>
-          <input name="time" required type="time" />
-        </label>
-      </div>
-      <label className="field">
-        <span>Interview type</span>
-        <select defaultValue="Online" name="type">
-          <option>Online</option>
-          <option>On-site</option>
-        </select>
-      </label>
-      <label className="field">
-        <span>Location or meeting link</span>
-        <input maxLength={160} name="location" placeholder="e.g. Google Meet or Main Office" />
-      </label>
-      <div className="form-actions">
-        <button className="button button-secondary" onClick={onClose} type="button">Cancel</button>
-        <button className="button button-primary" type="submit">Schedule Interview</button>
-      </div>
-    </form>
-  );
-}
-
 function InterviewRows({ interviews, onUpdateStatus }) {
   const [openActions, setOpenActions] = useState(null);
 
@@ -309,7 +232,7 @@ function InterviewRows({ interviews, onUpdateStatus }) {
 export default function InterviewSchedulingWorkspace({
   interviews,
   onBack,
-  onSchedule,
+  onOpenSchedule,
   onUpdateStatus,
   summary,
   vacancies,
@@ -319,7 +242,6 @@ export default function InterviewSchedulingWorkspace({
   const [activeTab, setActiveTab] = useState("Upcoming");
   const [draftFilters, setDraftFilters] = useState({ vacancy: "all", status: "all", dateRange: "all" });
   const [filters, setFilters] = useState({ vacancy: "all", status: "all", dateRange: "all" });
-  const [dialogOpen, setDialogOpen] = useState(false);
 
   const filteredInterviews = useMemo(() => interviews.filter((interview) => {
     if (filters.status === "all" && interview.status !== activeTab) return false;
@@ -369,7 +291,7 @@ export default function InterviewSchedulingWorkspace({
           <h1>Interview Scheduling</h1>
           <p className="page-description">Schedule and manage interviews for candidates</p>
         </div>
-        <button className="button button-primary interview-schedule-button" onClick={() => setDialogOpen(true)} type="button">
+        <button className="button button-primary interview-schedule-button" onClick={onOpenSchedule} type="button">
           <span aria-hidden="true">+</span> Schedule Interview
         </button>
       </div>
@@ -422,18 +344,6 @@ export default function InterviewSchedulingWorkspace({
         </section>
       </div>
 
-      {dialogOpen && (
-        <div className="recruitment-dialog-backdrop" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setDialogOpen(false);
-        }}>
-          <ScheduleInterviewDialog
-            interviews={interviews}
-            onClose={() => setDialogOpen(false)}
-            onSchedule={onSchedule}
-            vacancies={vacancies}
-          />
-        </div>
-      )}
     </>
   );
 }

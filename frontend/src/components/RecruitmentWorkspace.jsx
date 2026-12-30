@@ -1,5 +1,3 @@
-import { useEffect, useState } from "react";
-
 function formatPostedDate(date) {
   const [year, month, day] = date.split("-").map(Number);
   return new Intl.DateTimeFormat("en-GB", {
@@ -9,62 +7,12 @@ function formatPostedDate(date) {
   }).format(new Date(year, month - 1, day));
 }
 
-function ApplicantsDialog({ vacancy, onClose }) {
-  return (
-    <section
-      aria-labelledby="recruitment-dialog-title"
-      aria-modal="true"
-      className="recruitment-dialog applicants-dialog"
-      role="dialog"
-    >
-      <div className="recruitment-dialog-heading">
-        <div>
-          <p className="recruitment-eyebrow">SAMPLE APPLICANTS</p>
-          <h2 id="recruitment-dialog-title">{vacancy.title}</h2>
-          <p className="page-description">{vacancy.applications} applications · {vacancy.department}</p>
-        </div>
-        <button aria-label="Close dialog" className="recruitment-dialog-close" onClick={onClose} type="button">×</button>
-      </div>
-      {vacancy.applicants.length ? (
-        <>
-          <ul className="applicant-list">
-            {vacancy.applicants.map((applicant) => (
-              <li key={applicant.email}>
-                <span aria-hidden="true" className="applicant-avatar">{applicant.name.split(" ").map((part) => part[0]).join("")}</span>
-                <span className="applicant-copy">
-                  <strong>{applicant.name}</strong>
-                  <span>{applicant.email}</span>
-                </span>
-                <span className="applicant-stage">{applicant.stage}</span>
-              </li>
-            ))}
-          </ul>
-          <p className="applicant-sample-note">Showing {vacancy.applicants.length} sample applicants.</p>
-        </>
-      ) : (
-        <p className="applicant-empty">No applicants yet. New applications will appear here.</p>
-      )}
-      <div className="form-actions">
-        <button className="button button-secondary" onClick={onClose} type="button">Close</button>
-      </div>
-    </section>
-  );
-}
-
-export default function RecruitmentWorkspace({ onOpenInterviews, onPostVacancy, vacancies }) {
-  const [dialog, setDialog] = useState(null);
-
-  useEffect(() => {
-    if (!dialog) return undefined;
-
-    function closeOnEscape(event) {
-      if (event.key === "Escape") setDialog(null);
-    }
-
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [dialog]);
-
+export default function RecruitmentWorkspace({
+  onOpenInterviews,
+  onPostVacancy,
+  onViewApplicants,
+  vacancies,
+}) {
   return (
     <>
       <div className="page-heading recruitment-heading">
@@ -94,7 +42,7 @@ export default function RecruitmentWorkspace({ onOpenInterviews, onPostVacancy, 
             <p className="vacancy-applications">{vacancy.applications} {vacancy.applications === 1 ? "Application" : "Applications"}</p>
             <button
               className="vacancy-applicants-button"
-              onClick={() => setDialog({ type: "applicants", vacancy })}
+              onClick={() => onViewApplicants(vacancy)}
               type="button"
             >
               View Applicants
@@ -106,13 +54,6 @@ export default function RecruitmentWorkspace({ onOpenInterviews, onPostVacancy, 
         )}
       </section>
 
-      {dialog && (
-        <div className="recruitment-dialog-backdrop" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setDialog(null);
-        }}>
-          <ApplicantsDialog onClose={() => setDialog(null)} vacancy={dialog.vacancy} />
-        </div>
-      )}
     </>
   );
 }

@@ -91,8 +91,30 @@ export const initialVacancies = [
     applications: 12,
     status: "Open",
     applicants: [
-      { name: "Alex Morgan", email: "alex.morgan@example.com", stage: "Review" },
-      { name: "Sam Taylor", email: "sam.taylor@example.com", stage: "Interview" },
+      {
+        name: "Nimal Perera",
+        email: "nimalperera@gmail.com",
+        appliedDate: "2026-11-13",
+        aiScore: 85,
+        stage: "Shortlisted",
+        aiSummary: "Strong match for the role, with relevant engineering experience and a well-aligned technical profile.",
+      },
+      {
+        name: "Kavindu Fernando",
+        email: "kavinduf@gmail.com",
+        appliedDate: "2026-11-11",
+        aiScore: 82,
+        stage: "Under Review",
+        aiSummary: "Good alignment with the core role requirements. Review the candidate’s project experience during screening.",
+      },
+      {
+        name: "Tharindu Silva",
+        email: "tharindusilva@gmail.com",
+        appliedDate: "2026-05-03",
+        aiScore: 68,
+        stage: "Under Review",
+        aiSummary: "Some relevant skills are present. Review the candidate’s experience against the required qualifications.",
+      },
     ],
   },
   {
@@ -103,8 +125,8 @@ export const initialVacancies = [
     applications: 25,
     status: "Open",
     applicants: [
-      { name: "Jamie Chen", email: "jamie.chen@example.com", stage: "Review" },
-      { name: "Riley Patel", email: "riley.patel@example.com", stage: "Interview" },
+      { name: "Jamie Chen", email: "jamie.chen@example.com", appliedDate: "2026-10-18", aiScore: 91, stage: "Shortlisted" },
+      { name: "Riley Patel", email: "riley.patel@example.com", appliedDate: "2026-10-16", aiScore: 77, stage: "Under Review" },
     ],
   },
   {
@@ -115,7 +137,7 @@ export const initialVacancies = [
     applications: 15,
     status: "Closed",
     applicants: [
-      { name: "Morgan Lee", email: "morgan.lee@example.com", stage: "Review" },
+      { name: "Morgan Lee", email: "morgan.lee@example.com", appliedDate: "2026-11-12", aiScore: 88, stage: "Shortlisted" },
     ],
   },
   {
@@ -126,8 +148,8 @@ export const initialVacancies = [
     applications: 42,
     status: "Open",
     applicants: [
-      { name: "Casey Rivera", email: "casey.rivera@example.com", stage: "Review" },
-      { name: "Jordan Kim", email: "jordan.kim@example.com", stage: "Interview" },
+      { name: "Casey Rivera", email: "casey.rivera@example.com", appliedDate: "2026-04-15", aiScore: 90, stage: "Shortlisted" },
+      { name: "Jordan Kim", email: "jordan.kim@example.com", appliedDate: "2026-04-13", aiScore: 73, stage: "Under Review" },
     ],
   },
   {
@@ -138,8 +160,8 @@ export const initialVacancies = [
     applications: 22,
     status: "Open",
     applicants: [
-      { name: "Taylor Brooks", email: "taylor.brooks@example.com", stage: "Review" },
-      { name: "Avery Singh", email: "avery.singh@example.com", stage: "Interview" },
+      { name: "Taylor Brooks", email: "taylor.brooks@example.com", appliedDate: "2026-09-27", aiScore: 87, stage: "Shortlisted" },
+      { name: "Avery Singh", email: "avery.singh@example.com", appliedDate: "2026-09-25", aiScore: 79, stage: "Under Review" },
     ],
   },
 ];
