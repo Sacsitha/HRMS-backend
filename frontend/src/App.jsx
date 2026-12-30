@@ -1,13 +1,15 @@
 import { useMemo, useState } from "react";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
-import { initialDepartments, initialPositions } from "./data.js";
+import TrainingWorkspace from "./components/TrainingWorkspace.jsx";
+import { initialCourses, initialDepartments, initialPositions } from "./data.js";
 
 const pageLabels = {
   dashboard: "Dashboard",
   directory: "Employee directory",
   leave: "Leave management",
   performance: "Performance",
+  training: "Training",
   attendance: "Attendance",
   recruitment: "Recruitment",
   payroll: "Payroll",
@@ -32,6 +34,7 @@ export default function App() {
   const [activeView, setActiveView] = useState("departments");
   const [departments, setDepartments] = useState(initialDepartments);
   const [positions, setPositions] = useState(initialPositions);
+  const [courses, setCourses] = useState(initialCourses);
 
   const departmentItems = useMemo(() => departments, [departments]);
   const positionItems = useMemo(
@@ -66,6 +69,16 @@ export default function App() {
     );
   }
 
+  function enrollInCourse(id) {
+    setCourses((current) =>
+      current.map((course) =>
+        course.id === id && course.status === "available"
+          ? { ...course, status: "enrolled", startDate: "To be scheduled", endDate: "—" }
+          : course,
+      ),
+    );
+  }
+
   const managementPage =
     activeView === "departments" || activeView === "positions";
 
@@ -75,9 +88,14 @@ export default function App() {
       <main className="main-content">
         <header className="mobile-header">
           <a className="brand" href="#" onClick={() => setActiveView("dashboard")}>HRMS<span>.</span></a>
-          <button className="mobile-nav-button" onClick={() => setActiveView(activeView === "departments" ? "positions" : "departments")} type="button">
-            {activeView === "positions" ? "Departments" : "Job positions"}
-          </button>
+          <div className="mobile-nav-actions">
+            <button className="mobile-nav-button" onClick={() => setActiveView(activeView === "positions" ? "departments" : "positions")} type="button">
+              {activeView === "positions" ? "Departments" : "Job positions"}
+            </button>
+            <button className="mobile-nav-button" onClick={() => setActiveView("training")} type="button">
+              Training
+            </button>
+          </div>
         </header>
         <div className="workspace">
           {managementPage ? (
@@ -89,6 +107,8 @@ export default function App() {
               onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
               type={activeView === "departments" ? "department" : "position"}
             />
+          ) : activeView === "training" ? (
+            <TrainingWorkspace courses={courses} onEnroll={enrollInCourse} />
           ) : (
             <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
           )}

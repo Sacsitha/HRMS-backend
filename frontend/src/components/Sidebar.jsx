@@ -3,6 +3,7 @@ const primaryLinks = [
   ["Employee", "employee"],
   ["Leave", "leave"],
   ["Performance", "performance"],
+  ["Training", "training"],
   ["Attendance", "attendance"],
   ["Recruitment", "recruitment"],
   ["Payroll", "payroll"],
