@@ -109,7 +109,7 @@ test('applyLeave rejects blank or overly long reason with 400', async () => {
   );
 });
 
-// Employees can only cancel their own PENDING leave requests.
+// Employees can only cancel their own PENDING leave requests (soft-cancelled to preserve history).
 test('cancelLeave enforces ownership and PENDING state', async () => {
   replaceMethod(prisma.employee, 'findUnique', async ({ where }) => ({ employeeId: where.employeeId }));
 
@@ -135,24 +135,48 @@ test('cancelLeave enforces ownership and PENDING state', async () => {
     { statusCode: 409, code: 'INVALID_LEAVE_STATE' }
   );
 
-  // Concurrent state change before deleteMany completes -> 409
+  // Already cancelled request -> 409
   replaceMethod(prisma.leaveRequest, 'findUnique', async () => ({
     id: 10,
     employeeId: 5,
-    status: LEAVE_STATUS.PENDING
+    status: LEAVE_STATUS.CANCELLED
   }));
-  replaceMethod(prisma.leaveRequest, 'deleteMany', async () => ({ count: 0 }));
   await assert.rejects(
     leaveRequestService.cancelLeave(5, 10),
     { statusCode: 409, code: 'INVALID_LEAVE_STATE' }
   );
 
-  // Happy path -> resolves cleanly
-  replaceMethod(prisma.leaveRequest, 'deleteMany', async ({ where }) => {
-    assert.deepEqual(where, { id: 10, employeeId: 5, status: LEAVE_STATUS.PENDING });
+  // Concurrent state change before updateMany completes -> 409
+  replaceMethod(prisma.leaveRequest, 'findUnique', async () => ({
+    id: 10,
+    employeeId: 5,
+    status: LEAVE_STATUS.PENDING
+  }));
+  replaceMethod(prisma.leaveRequest, 'updateMany', async () => ({ count: 0 }));
+  await assert.rejects(
+    leaveRequestService.cancelLeave(5, 10),
+    { statusCode: 409, code: 'INVALID_LEAVE_STATE' }
+  );
+
+  // Happy path -> soft-cancels with status CANCELLED and returns updated row
+  let updateArgs;
+  let callCount = 0;
+  replaceMethod(prisma.leaveRequest, 'updateMany', async (args) => {
+    updateArgs = args;
     return { count: 1 };
   });
-  await assert.doesNotReject(() => leaveRequestService.cancelLeave(5, 10));
+  replaceMethod(prisma.leaveRequest, 'findUnique', async () => {
+    callCount += 1;
+    return callCount === 1
+      ? { id: 10, employeeId: 5, status: LEAVE_STATUS.PENDING }
+      : { id: 10, employeeId: 5, status: LEAVE_STATUS.CANCELLED };
+  });
+  const cancelled = await leaveRequestService.cancelLeave(5, 10);
+  assert.deepEqual(updateArgs, {
+    where: { id: 10, employeeId: 5, status: LEAVE_STATUS.PENDING },
+    data: { status: LEAVE_STATUS.CANCELLED }
+  });
+  assert.equal(cancelled.status, LEAVE_STATUS.CANCELLED);
 });
 
 // Atomic updateMany ensures two managers cannot decide the same request simultaneously.

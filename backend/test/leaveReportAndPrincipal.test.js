@@ -105,7 +105,7 @@ test('leaveReport.getLeaveSummary returns totals and mapped item fields', async 
 
   const result = await leaveReportService.getLeaveSummary();
 
-  assert.deepEqual(result.totals, { PENDING: 1, APPROVED: 1, REJECTED: 0 });
+  assert.deepEqual(result.totals, { PENDING: 1, APPROVED: 1, REJECTED: 0, CANCELLED: 0 });
   assert.equal(result.items.length, 2);
   assert.deepEqual(result.items[0], {
     leaveRequestId: 1,
@@ -143,7 +143,7 @@ test('leaveReport.getLeaveSummary applies overlap date and status filters', asyn
     startDate: { lte: new Date('2026-10-31T00:00:00.000Z') },
     endDate: { gte: new Date('2026-10-01T00:00:00.000Z') }
   });
-  assert.deepEqual(result.totals, { PENDING: 0, APPROVED: 0, REJECTED: 0 });
+  assert.deepEqual(result.totals, { PENDING: 0, APPROVED: 0, REJECTED: 0, CANCELLED: 0 });
   assert.deepEqual(result.items, []);
 });
 
@@ -155,7 +155,7 @@ test('leaveReport.getLeaveSummary rejects invalid status, malformed dates, and r
   });
 
   await assert.rejects(
-    leaveReportService.getLeaveSummary({ status: 'CANCELLED' }),
+    leaveReportService.getLeaveSummary({ status: 'UNKNOWN' }),
     { statusCode: 400, code: 'INVALID_INPUT' }
   );
   await assert.rejects(
@@ -187,7 +187,7 @@ test('leaveReport.getLeaveSummary sets durationDays to null for invalid stored d
 
   const result = await leaveReportService.getLeaveSummary();
   assert.equal(result.items[0].durationDays, null);
-  assert.deepEqual(result.totals, { PENDING: 1, APPROVED: 0, REJECTED: 0 });
+  assert.deepEqual(result.totals, { PENDING: 1, APPROVED: 0, REJECTED: 0, CANCELLED: 0 });
 });
 
 // --- attachLeaveAttendancePrincipal middleware tests ---
@@ -372,7 +372,7 @@ test('leave summary endpoint requires authentication and HR Manager role', async
   assert.equal(okRes.status, 200);
   assert.equal(okBody.success, true);
   assert.deepEqual(okBody.data, {
-    totals: { PENDING: 0, APPROVED: 0, REJECTED: 0 },
+    totals: { PENDING: 0, APPROVED: 0, REJECTED: 0, CANCELLED: 0 },
     items: []
   });
 });
@@ -757,4 +757,119 @@ test('TC-BE17-06: GET /api/v1/attendance/summary aggregates per-employee totals 
       totalHoursWorked: 7.5
     }
   ]);
+});
+
+// --- Cancel Leave & Request History HTTP tests (HP-4 / TC-CL-01 to TC-CL-04) ---
+
+// TC-CL-01: GET /api/v1/leave/my returns only the authenticated employee's own requests (incl. CANCELLED).
+test('TC-CL-01: GET /api/v1/leave/my scopes history to owner and includes CANCELLED rows', async () => {
+  const headers = makeBearerHeader(75, [ROLES.EMPLOYEE]);
+  let capturedWhere;
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 175 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+  replaceMethod(prisma.leaveRequest, 'findMany', async ({ where }) => {
+    capturedWhere = where;
+    return [
+      { id: 1, employeeId: 175, status: LEAVE_STATUS.CANCELLED, leaveType: { name: 'Annual' } },
+      { id: 2, employeeId: 175, status: LEAVE_STATUS.PENDING, leaveType: { name: 'Sick' } }
+    ];
+  });
+
+  const res = await fetch(`${baseUrl}/api/v1/leave/my`, { headers });
+  const body = await res.json();
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(capturedWhere, { employeeId: 175 });
+  assert.equal(body.data.length, 2);
+  assert.equal(body.data[0].status, LEAVE_STATUS.CANCELLED);
+});
+
+// TC-CL-02: DELETE /api/v1/leave/:id soft-cancels owner's PENDING request and returns 200.
+test('TC-CL-02: DELETE /api/v1/leave/:id soft-cancels owner PENDING request', async () => {
+  const headers = makeBearerHeader(76, [ROLES.EMPLOYEE]);
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 176 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+  let callCount = 0;
+  replaceMethod(prisma.leaveRequest, 'findUnique', async () => {
+    callCount += 1;
+    return callCount === 1
+      ? { id: 44, employeeId: 176, status: LEAVE_STATUS.PENDING }
+      : { id: 44, employeeId: 176, status: LEAVE_STATUS.CANCELLED, leaveType: { name: 'Annual' } };
+  });
+  replaceMethod(prisma.leaveRequest, 'updateMany', async ({ where, data }) => {
+    assert.deepEqual(where, { id: 44, employeeId: 176, status: LEAVE_STATUS.PENDING });
+    assert.deepEqual(data, { status: LEAVE_STATUS.CANCELLED });
+    return { count: 1 };
+  });
+
+  const res = await fetch(`${baseUrl}/api/v1/leave/44`, { method: 'DELETE', headers });
+  const body = await res.json();
+
+  assert.equal(res.status, 200);
+  assert.equal(body.success, true);
+  assert.equal(body.data.status, LEAVE_STATUS.CANCELLED);
+});
+
+// TC-CL-03: DELETE /api/v1/leave/:id returns 403 for another employee's request and 404 if missing.
+test('TC-CL-03: DELETE /api/v1/leave/:id rejects non-owner (403) and missing request (404)', async () => {
+  const headers = makeBearerHeader(77, [ROLES.EMPLOYEE]);
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 177 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+
+  replaceMethod(prisma.leaveRequest, 'findUnique', async () => ({
+    id: 50,
+    employeeId: 999,
+    status: LEAVE_STATUS.PENDING
+  }));
+  const forbiddenRes = await fetch(`${baseUrl}/api/v1/leave/50`, { method: 'DELETE', headers });
+  assert.equal(forbiddenRes.status, 403);
+
+  replaceMethod(prisma.leaveRequest, 'findUnique', async () => null);
+  const notFoundRes = await fetch(`${baseUrl}/api/v1/leave/999`, { method: 'DELETE', headers });
+  assert.equal(notFoundRes.status, 404);
+});
+
+// TC-CL-04: Overlap check excludes CANCELLED and REJECTED so cancelled dates can be re-applied.
+test('TC-CL-04: applyLeave overlap query only checks PENDING and APPROVED requests', async () => {
+  const headers = {
+    ...makeBearerHeader(78, [ROLES.EMPLOYEE]),
+    'Content-Type': 'application/json'
+  };
+  let capturedOverlapWhere;
+  replaceMethod(prisma.employee, 'findUnique', async () => ({ employeeId: 178 }));
+  replaceMethod(prisma.userRole, 'findMany', async () => [
+    { role: { roleName: ROLES.EMPLOYEE } }
+  ]);
+  replaceMethod(prisma, '$transaction', async (callback) => callback({
+    leaveType: { findUnique: async () => ({ leaveTypeId: 1, name: 'Annual', isActive: true }) },
+    leaveRequest: {
+      findFirst: async ({ where }) => {
+        capturedOverlapWhere = where;
+        return null;
+      },
+      create: async ({ data }) => ({ id: 88, ...data, leaveType: { leaveTypeId: 1, name: 'Annual' } })
+    }
+  }));
+
+  const res = await fetch(`${baseUrl}/api/v1/leave/apply`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      leaveTypeId: 1,
+      startDate: '2026-12-20',
+      endDate: '2026-12-22',
+      reason: 'Re-applying after cancellation'
+    })
+  });
+
+  assert.equal(res.status, 201);
+  assert.deepEqual(capturedOverlapWhere.status, {
+    in: [LEAVE_STATUS.PENDING, LEAVE_STATUS.APPROVED]
+  });
 });
