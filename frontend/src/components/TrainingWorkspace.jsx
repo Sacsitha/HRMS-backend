@@ -88,7 +88,7 @@ export default function TrainingWorkspace({ courses, onEnroll }) {
                     onClick={() => onEnroll(course.id)}
                     type="button"
                   >
-                    Enroll Now
+                    Enroll Course
                   </button>
                 </article>
               ))}

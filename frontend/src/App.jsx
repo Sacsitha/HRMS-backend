@@ -1,8 +1,17 @@
 import { useMemo, useState } from "react";
+import EnrollCourseWorkspace from "./components/EnrollCourseWorkspace.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
+import TrainingEnrollmentConfirmation from "./components/TrainingEnrollmentConfirmation.jsx";
 import TrainingWorkspace from "./components/TrainingWorkspace.jsx";
 import { initialCourses, initialDepartments, initialPositions } from "./data.js";
+
+function formatCourseDate(date) {
+  return new Date(`${date}T00:00:00`).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+  });
+}
 
 const pageLabels = {
   dashboard: "Dashboard",
@@ -35,6 +44,8 @@ export default function App() {
   const [departments, setDepartments] = useState(initialDepartments);
   const [positions, setPositions] = useState(initialPositions);
   const [courses, setCourses] = useState(initialCourses);
+  const [enrollmentCourseId, setEnrollmentCourseId] = useState(null);
+  const [enrollmentConfirmation, setEnrollmentConfirmation] = useState(null);
 
   const departmentItems = useMemo(() => departments, [departments]);
   const positionItems = useMemo(
@@ -69,14 +80,42 @@ export default function App() {
     );
   }
 
-  function enrollInCourse(id) {
+  function openCourseEnrollment(id) {
+    setEnrollmentCourseId(id);
+    setActiveView("training-enroll");
+  }
+
+  function enrollInCourse(id, { startDate, endDate, mode, comments }) {
+    const courseToEnroll = courses.find(
+      (course) => course.id === id && course.status === "available",
+    );
+    if (!courseToEnroll) {
+      return false;
+    }
+
+    const enrolledCourse = {
+      ...courseToEnroll,
+      status: "enrolled",
+      startDate: startDate ? formatCourseDate(startDate) : "To be scheduled",
+      endDate: endDate ? formatCourseDate(endDate) : "—",
+      enrollmentStartDate: startDate,
+      enrollmentEndDate: endDate,
+      enrollmentComments: comments,
+      mode,
+      progress: 0,
+    };
+
     setCourses((current) =>
       current.map((course) =>
         course.id === id && course.status === "available"
-          ? { ...course, status: "enrolled", startDate: "To be scheduled", endDate: "—" }
+          ? enrolledCourse
           : course,
       ),
     );
+    setEnrollmentConfirmation(enrolledCourse);
+    setActiveView("training-confirmation");
+    setEnrollmentCourseId(null);
+    return true;
   }
 
   const managementPage =
@@ -108,7 +147,19 @@ export default function App() {
               type={activeView === "departments" ? "department" : "position"}
             />
           ) : activeView === "training" ? (
-            <TrainingWorkspace courses={courses} onEnroll={enrollInCourse} />
+            <TrainingWorkspace courses={courses} onEnroll={openCourseEnrollment} />
+          ) : activeView === "training-enroll" ? (
+            <EnrollCourseWorkspace
+              courses={courses.filter((course) => course.status === "available")}
+              initialCourseId={enrollmentCourseId}
+              onCancel={() => setActiveView("training")}
+              onEnroll={enrollInCourse}
+            />
+          ) : activeView === "training-confirmation" && enrollmentConfirmation ? (
+            <TrainingEnrollmentConfirmation
+              course={enrollmentConfirmation}
+              onNavigateToTrainings={() => setActiveView("training")}
+            />
           ) : (
             <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
           )}

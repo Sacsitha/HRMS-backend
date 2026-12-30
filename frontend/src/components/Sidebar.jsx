@@ -97,7 +97,7 @@ export default function Sidebar({ activeView, onNavigate }) {
 
         {primaryLinks.slice(2).map(([label, view]) => (
           <button
-            className={`nav-link ${activeView === view ? "is-current" : ""}`}
+            className={`nav-link ${activeView === view || (view === "training" && activeView.startsWith("training-")) ? "is-current" : ""}`}
             key={view}
             onClick={() => onNavigate(view)}
             type="button"
