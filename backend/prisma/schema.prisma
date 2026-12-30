@@ -267,17 +267,44 @@ enum LeaveStatus {
   REJECTED
 }
 
+enum LeaveTypeAuditAction {
+  CREATE
+  UPDATE
+  DEACTIVATE
+}
+
 model LeaveType {
-  leaveTypeId Int      @id @default(autoincrement()) @map("leave_type_id")
-  name        String   @unique @db.VarChar(100)
-  maxDays     Int      @map("max_days")
-  description String?  @db.Text
-  isActive    Boolean  @default(true) @map("is_active")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  leaveTypeId         Int              @id @default(autoincrement()) @map("leave_type_id")
+  name                String           @unique @db.VarChar(100)
+  maxDays             Int              @map("max_days")
+  description         String?          @db.Text
+  allowCarryForward   Boolean          @default(false) @map("allow_carry_forward")
+  maxCarryForwardDays Int              @default(0) @map("max_carry_forward_days")
+  isActive            Boolean          @default(true) @map("is_active")
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamp(0)
 
   leaveRequests LeaveRequest[]
+  audits        LeaveTypeAudit[]
 
   @@map("leave_types")
+}
+
+// Audit trail for every leave type creation, update, and deactivation (HP-4 / UC-G04).
+model LeaveTypeAudit {
+  auditId     Int                  @id @default(autoincrement()) @map("audit_id")
+  leaveTypeId Int                  @map("leave_type_id")
+  actorUserId Int                  @map("actor_user_id")
+  action      LeaveTypeAuditAction
+  oldValues   Json?                @map("old_values")
+  newValues   Json?                @map("new_values")
+  changedAt   DateTime             @default(now()) @map("changed_at") @db.Timestamp(0)
+
+  leaveType LeaveType @relation(fields: [leaveTypeId], references: [leaveTypeId], onDelete: Cascade)
+
+  @@index([leaveTypeId, changedAt])
+  @@index([actorUserId, changedAt])
+  @@map("leave_type_audits")
 }
 
 model LeaveRequest {

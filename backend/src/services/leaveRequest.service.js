@@ -104,25 +104,71 @@ const getMyLeaves = async (employeeId) => {
   });
 };
 
-const getLeaveBalance = async (employeeId) => {
+// Counts the number of days of a leave request that fall inside a specific calendar year (UTC).
+const getDaysInYear = (request, targetYear) => {
+  const fullDuration = getStoredDuration(request);
+  const yearStart = new Date(Date.UTC(targetYear, 0, 1));
+  const yearEnd = new Date(Date.UTC(targetYear, 11, 31));
+  const start = request.startDate instanceof Date ? request.startDate : new Date(request.startDate);
+  const end = request.endDate instanceof Date ? request.endDate : new Date(request.endDate);
+
+  if (end < yearStart || start > yearEnd) return 0;
+  const clampedStart = start < yearStart ? yearStart : start;
+  const clampedEnd = end > yearEnd ? yearEnd : end;
+  if (clampedStart.getTime() === start.getTime() && clampedEnd.getTime() === end.getTime()) {
+    return fullDuration;
+  }
+  return calculateInclusiveDays(clampedStart, clampedEnd);
+};
+
+// Derives annual entitlement, carry-forward from the prior year (capped), used days, and remaining days.
+const getLeaveBalance = async (employeeId, year) => {
   const id = await requireEmployee(employeeId);
+  const targetYear = year === undefined ? new Date().getUTCFullYear() : parsePositiveInteger(year, 'year');
+  if (targetYear < LIMITS.MIN_YEAR || targetYear > LIMITS.MAX_YEAR) {
+    throw createError('year is out of range', 400, 'INVALID_DATE_RANGE');
+  }
+
   const leaveTypes = await prisma.leaveType.findMany({ where: { isActive: true } });
+  const priorYearStart = new Date(Date.UTC(targetYear - 1, 0, 1));
+  const targetYearEnd = new Date(Date.UTC(targetYear, 11, 31));
+
   const approved = await prisma.leaveRequest.findMany({
-    where: { employeeId: id, status: LEAVE_STATUS.APPROVED },
+    where: {
+      employeeId: id,
+      status: LEAVE_STATUS.APPROVED,
+      startDate: { lte: targetYearEnd },
+      endDate: { gte: priorYearStart }
+    },
     select: { leaveTypeId: true, startDate: true, endDate: true }
   });
 
   // Balance is derived from APPROVED requests on every read so it cannot drift.
   return leaveTypes.map((leaveType) => {
-    const used = approved
-      .filter((request) => request.leaveTypeId === leaveType.leaveTypeId)
-      .reduce((sum, request) => sum + getStoredDuration(request), 0);
+    const typeRequests = approved.filter((request) => request.leaveTypeId === leaveType.leaveTypeId);
+    const used = typeRequests.reduce((sum, request) => sum + getDaysInYear(request, targetYear), 0);
 
+    let carriedForward = 0;
+    const allowCarryForward = Boolean(leaveType.allowCarryForward);
+    const maxCarryForwardDays = leaveType.maxCarryForwardDays ?? 0;
+    if (allowCarryForward && maxCarryForwardDays > 0) {
+      const priorYearUsed = typeRequests.reduce((sum, request) => sum + getDaysInYear(request, targetYear - 1), 0);
+      const priorRemaining = Math.max(0, leaveType.maxDays - priorYearUsed);
+      carriedForward = Math.min(priorRemaining, maxCarryForwardDays);
+    }
+
+    const totalEntitlement = leaveType.maxDays + carriedForward;
     return {
+      leaveTypeId: leaveType.leaveTypeId,
       leaveType: leaveType.name,
+      year: targetYear,
       maxDays: leaveType.maxDays,
+      allowCarryForward,
+      maxCarryForwardDays,
+      carriedForward,
+      totalEntitlement,
       used,
-      remaining: leaveType.maxDays - used
+      remaining: totalEntitlement - used
     };
   });
 };

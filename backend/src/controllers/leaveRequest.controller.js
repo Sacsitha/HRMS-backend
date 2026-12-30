@@ -24,11 +24,14 @@ const getMyLeaves = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-// Compute remaining balance dynamically from approved leave dates.
+// Compute remaining balance dynamically from approved leave dates (supports optional ?year=YYYY).
 const getLeaveBalance = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
-    const balance = await leaveRequestService.getLeaveBalance(principal.employeeId);
+    const year = req.query && req.query.year !== undefined
+      ? parsePositiveInteger(req.query.year, 'year')
+      : undefined;
+    const balance = await leaveRequestService.getLeaveBalance(principal.employeeId, year);
     res.status(200).json({ success: true, message: 'Leave balance retrieved', data: balance });
   } catch (err) { next(err); }
 };
