@@ -176,9 +176,20 @@
   color: #1f6b47;
 }
 
-.status-rejected {
+.status-rejected,
+.status-deactivate {
   background: #fdecec;
   color: #b43434;
+}
+
+.status-create {
+  background: #e2fbef;
+  color: #1f6b47;
+}
+
+.status-update {
+  background: #e9f7fc;
+  color: var(--brand-dark);
 }
 
 .notice-error {
@@ -283,6 +294,22 @@
 .section-stack {
   display: grid;
   gap: 20px;
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: #36434e;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.checkbox-field input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--brand);
 }
 
 @media (max-width: 960px) {

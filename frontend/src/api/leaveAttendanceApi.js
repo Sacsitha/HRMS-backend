@@ -65,9 +65,31 @@ function buildQuery(params) {
   return query ? `?${query}` : "";
 }
 
-// --- Leave Types (UC-G04 / TC-FE08-01) ---
+// --- Leave Types & Policy Audits (UC-G04 / HP-4 / TC-FE08-01, TC-LT-FE01 to FE04) ---
 export function getLeaveTypes() {
   return request("/api/v1/leave-types");
+}
+
+export function createLeaveType(payload) {
+  return request("/api/v1/leave-types", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateLeaveType(id, payload) {
+  return request(`/api/v1/leave-types/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteLeaveType(id) {
+  return request(`/api/v1/leave-types/${id}`, { method: "DELETE" });
+}
+
+export function getLeaveTypeAudits(id) {
+  return request(`/api/v1/leave-types/${id}/audits`);
 }
 
 // --- Leave: Employee self-service (UC-G04 / FE-08 / TC-FE08-02 to TC-FE08-05) ---
@@ -82,8 +104,8 @@ export function getMyLeaves() {
   return request("/api/v1/leave/my");
 }
 
-export function getLeaveBalance() {
-  return request("/api/v1/leave/balance");
+export function getLeaveBalance(year) {
+  return request(`/api/v1/leave/balance${buildQuery({ year })}`);
 }
 
 export function cancelLeave(id) {

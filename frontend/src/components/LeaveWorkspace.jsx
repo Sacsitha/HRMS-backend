@@ -23,6 +23,7 @@ import {
   formatDateTime,
 } from "../utils/dateUtils.js";
 import { StatusBadge, WorkspaceNotice } from "./LeaveAttendanceUI.jsx";
+import LeavePoliciesTab from "./LeavePoliciesTab.jsx";
 
 // Default blank values used to initialize and reset the leave application form.
 const EMPTY_FORM = {
@@ -156,15 +157,18 @@ function MyLeaveTab() {
       {balances.length > 0 && (
         <div className="stats-grid" aria-label="Leave balances">
           {balances.map((item) => {
-            const pct = item.maxDays > 0
-              ? Math.min(100, Math.round((item.used / item.maxDays) * 100))
+            const totalEntitlement = item.totalEntitlement ?? item.maxDays;
+            const carriedForward = item.carriedForward ?? 0;
+            const pct = totalEntitlement > 0
+              ? Math.min(100, Math.round((item.used / totalEntitlement) * 100))
               : 0;
             return (
               <article className="stat-card" key={item.leaveType}>
                 <span className="stat-label">{item.leaveType}</span>
                 <strong className="stat-value">{item.remaining}</strong>
                 <span className="stat-meta">
-                  {item.used} used of {item.maxDays} days
+                  {item.used} used of {totalEntitlement} days
+                  {carriedForward > 0 ? ` (+${carriedForward} carried forward)` : ""}
                 </span>
                 <div className="progress-track" aria-hidden="true">
                   <div className="progress-fill" style={{ width: `${pct}%` }} />
@@ -738,12 +742,22 @@ export default function LeaveWorkspace() {
         >
           HR Summary
         </button>
+        <button
+          aria-selected={activeTab === LEAVE_TABS.POLICIES}
+          className={`tab-button ${activeTab === LEAVE_TABS.POLICIES ? "is-active" : ""}`}
+          onClick={() => setActiveTab(LEAVE_TABS.POLICIES)}
+          role="tab"
+          type="button"
+        >
+          Policies
+        </button>
       </div>
 
       {/* Render the selected tab panel */}
       {activeTab === LEAVE_TABS.MY && <MyLeaveTab />}
       {activeTab === LEAVE_TABS.APPROVALS && <ApprovalsTab />}
       {activeTab === LEAVE_TABS.SUMMARY && <HrSummaryTab />}
+      {activeTab === LEAVE_TABS.POLICIES && <LeavePoliciesTab />}
     </section>
   );
 }

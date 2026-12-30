@@ -11,6 +11,14 @@ export const LEAVE_TABS = Object.freeze({
   MY: "my",
   APPROVALS: "approvals",
   SUMMARY: "summary",
+  POLICIES: "policies",
+});
+
+export const LEAVE_POLICY_LIMITS = Object.freeze({
+  MAX_NAME_LENGTH: 100,
+  MAX_DAYS: 3650,
+  MAX_CARRY_FORWARD_DAYS: 365,
+  MAX_DESCRIPTION_LENGTH: 4000,
 });
 
 export const APPROVAL_VIEWS = Object.freeze({
