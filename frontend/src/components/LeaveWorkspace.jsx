@@ -34,7 +34,7 @@ const EMPTY_FORM = {
 };
 
 // Default zeroed summary counts used before the HR report loads or on error.
-const EMPTY_TOTALS = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
+const EMPTY_TOTALS = { PENDING: 0, APPROVED: 0, REJECTED: 0, CANCELLED: 0 };
 
 // FE-08 / UC-G04: Employee leave balance, application form, history, and cancel pending.
 // Test cases: TC-FE08-01 (load types & balances), TC-FE08-02 (submit valid leave),
@@ -45,8 +45,9 @@ function MyLeaveTab() {
   const [leaveTypes, setLeaveTypes] = useState([]);
   const [balances, setBalances] = useState([]);
   const [requests, setRequests] = useState([]);
-  // Form & UI status state: inputs, loading spinners, and user-facing alerts.
+  // Form & UI status state: inputs, loading spinners, status filter, and user-facing alerts.
   const [form, setForm] = useState(EMPTY_FORM);
+  const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [cancellingId, setCancellingId] = useState(null);
@@ -142,6 +143,11 @@ function MyLeaveTab() {
       setCancellingId(null);
     }
   }
+
+  // TC-FE08-05: Filter personal leave history by status while keeping cancelled requests visible.
+  const visibleRequests = statusFilter
+    ? requests.filter((req) => req.status === statusFilter)
+    : requests;
 
   return (
     <>
@@ -279,22 +285,39 @@ function MyLeaveTab() {
           <div className="panel-heading">
             <div>
               <h2>My Leave Requests</h2>
-              <p>Only pending requests can be cancelled.</p>
+              <p>Only pending requests can be cancelled. Cancelled requests stay in history.</p>
             </div>
-            <button
-              className="button button-secondary button-sm"
-              disabled={loading}
-              onClick={loadData}
-              type="button"
-            >
-              Refresh
-            </button>
+            <div className="action-group">
+              <select
+                aria-label="Filter leave history by status"
+                onChange={(e) => setStatusFilter(e.target.value)}
+                value={statusFilter}
+              >
+                <option value="">All statuses</option>
+                <option value={LEAVE_STATUS.PENDING}>PENDING</option>
+                <option value={LEAVE_STATUS.APPROVED}>APPROVED</option>
+                <option value={LEAVE_STATUS.REJECTED}>REJECTED</option>
+                <option value={LEAVE_STATUS.CANCELLED}>CANCELLED</option>
+              </select>
+              <button
+                className="button button-secondary button-sm"
+                disabled={loading}
+                onClick={loadData}
+                type="button"
+              >
+                Refresh
+              </button>
+            </div>
           </div>
 
           {loading ? (
             <div className="empty-state">Loading leave requests...</div>
-          ) : requests.length === 0 ? (
-            <div className="empty-state">You have not submitted any leave requests yet.</div>
+          ) : visibleRequests.length === 0 ? (
+            <div className="empty-state">
+              {statusFilter
+                ? `No ${statusFilter} leave requests found.`
+                : "You have not submitted any leave requests yet."}
+            </div>
           ) : (
             <div className="data-table-wrap">
               <table className="data-table">
@@ -309,7 +332,7 @@ function MyLeaveTab() {
                   </tr>
                 </thead>
                 <tbody>
-                  {requests.map((req) => (
+                  {visibleRequests.map((req) => (
                     <tr key={req.id}>
                       <td>{req.leaveType?.name ?? `#${req.leaveTypeId}`}</td>
                       <td>
@@ -572,7 +595,8 @@ function HrSummaryTab() {
   }
 
   // Sum all status buckets to display total matching requests in the KPI strip.
-  const grandTotal = totals.PENDING + totals.APPROVED + totals.REJECTED;
+  const cancelledTotal = totals.CANCELLED ?? 0;
+  const grandTotal = totals.PENDING + totals.APPROVED + totals.REJECTED + cancelledTotal;
 
   return (
     <>
@@ -600,6 +624,10 @@ function HrSummaryTab() {
         <article className="stat-card">
           <span className="stat-label">Rejected</span>
           <strong className="stat-value">{totals.REJECTED}</strong>
+        </article>
+        <article className="stat-card">
+          <span className="stat-label">Cancelled</span>
+          <strong className="stat-value">{cancelledTotal}</strong>
         </article>
       </div>
 
@@ -639,6 +667,7 @@ function HrSummaryTab() {
               <option value={LEAVE_STATUS.PENDING}>PENDING</option>
               <option value={LEAVE_STATUS.APPROVED}>APPROVED</option>
               <option value={LEAVE_STATUS.REJECTED}>REJECTED</option>
+              <option value={LEAVE_STATUS.CANCELLED}>CANCELLED</option>
             </select>
           </label>
           <button className="button button-primary" disabled={loading} type="submit">

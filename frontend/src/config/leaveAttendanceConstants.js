@@ -5,6 +5,7 @@ export const LEAVE_STATUS = Object.freeze({
   PENDING: "PENDING",
   APPROVED: "APPROVED",
   REJECTED: "REJECTED",
+  CANCELLED: "CANCELLED",
 });
 
 export const LEAVE_TABS = Object.freeze({
