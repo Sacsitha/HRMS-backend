@@ -1,9 +1,15 @@
 import { useMemo, useState } from "react";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
+import InterviewSchedulingWorkspace from "./components/InterviewSchedulingWorkspace.jsx";
 import RecruitmentWorkspace from "./components/RecruitmentWorkspace.jsx";
 import VacancyFormWorkspace from "./components/VacancyFormWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
-import { initialDepartments, initialPositions, initialVacancies } from "./data.js";
+import {
+  initialDepartments,
+  initialInterviews,
+  initialPositions,
+  initialVacancies,
+} from "./data.js";
 
 const pageLabels = {
   dashboard: "Dashboard",
@@ -35,6 +41,13 @@ export default function App() {
   const [departments, setDepartments] = useState(initialDepartments);
   const [positions, setPositions] = useState(initialPositions);
   const [vacancies, setVacancies] = useState(initialVacancies);
+  const [interviews, setInterviews] = useState(initialInterviews);
+  const [interviewSummary, setInterviewSummary] = useState({
+    total: 28,
+    upcoming: 8,
+    completed: 3,
+    cancelled: 1,
+  });
 
   const departmentItems = useMemo(() => departments, [departments]);
   const positionItems = useMemo(
@@ -73,14 +86,43 @@ export default function App() {
     setVacancies((current) => [{ ...values, id: Date.now() }, ...current]);
   }
 
+  function scheduleInterview(values) {
+    setInterviews((current) => [{ ...values, id: Date.now() }, ...current]);
+    setInterviewSummary((current) => ({
+      ...current,
+      total: current.total + 1,
+      upcoming: current.upcoming + 1,
+    }));
+  }
+
+  function updateInterviewStatus(id, status) {
+    const existingInterview = interviews.find((interview) => interview.id === id);
+    if (!existingInterview || existingInterview.status === status) return;
+
+    setInterviews((current) =>
+      current.map((interview) =>
+        interview.id === id ? { ...interview, status } : interview,
+      ),
+    );
+    setInterviewSummary((summary) => ({
+      ...summary,
+      upcoming: summary.upcoming + Number(status === "Upcoming") - Number(existingInterview.status === "Upcoming"),
+      completed: summary.completed + Number(status === "Completed") - Number(existingInterview.status === "Completed"),
+      cancelled: summary.cancelled + Number(status === "Cancelled") - Number(existingInterview.status === "Cancelled"),
+    }));
+  }
+
   const managementPage =
     activeView === "departments" || activeView === "positions";
-  const navigationView = activeView === "vacancy-form" ? "recruitment" : activeView;
+  const navigationView =
+    activeView === "vacancy-form" || activeView === "interviews"
+      ? "recruitment"
+      : activeView;
 
   return (
     <div className="app-shell">
       <Sidebar
-        activeView={activeView === "vacancy-form" ? "recruitment" : activeView}
+        activeView={navigationView}
         onNavigate={setActiveView}
       />
       <main className="main-content">
@@ -118,8 +160,18 @@ export default function App() {
                 setActiveView("recruitment");
               }}
             />
+          ) : activeView === "interviews" ? (
+            <InterviewSchedulingWorkspace
+              interviews={interviews}
+              onBack={() => setActiveView("recruitment")}
+              onSchedule={scheduleInterview}
+              onUpdateStatus={updateInterviewStatus}
+              summary={interviewSummary}
+              vacancies={vacancies}
+            />
           ) : activeView === "recruitment" ? (
             <RecruitmentWorkspace
+              onOpenInterviews={() => setActiveView("interviews")}
               onPostVacancy={() => setActiveView("vacancy-form")}
               vacancies={vacancies}
             />

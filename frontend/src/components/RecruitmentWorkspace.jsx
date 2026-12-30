@@ -51,7 +51,7 @@ function ApplicantsDialog({ vacancy, onClose }) {
   );
 }
 
-export default function RecruitmentWorkspace({ onPostVacancy, vacancies }) {
+export default function RecruitmentWorkspace({ onOpenInterviews, onPostVacancy, vacancies }) {
   const [dialog, setDialog] = useState(null);
 
   useEffect(() => {
@@ -74,6 +74,9 @@ export default function RecruitmentWorkspace({ onPostVacancy, vacancies }) {
         </div>
         <button className="button button-primary heading-action" onClick={onPostVacancy} type="button">
           <span aria-hidden="true">+</span> Post New Vacancy
+        </button>
+        <button className="button button-secondary recruitment-interviews-button" onClick={onOpenInterviews} type="button">
+          Interviews
         </button>
       </div>
 
