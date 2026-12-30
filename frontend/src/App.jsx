@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
+import PerformanceWorkspace from "./components/PerformanceWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import { initialDepartments, initialPositions } from "./data.js";
 
@@ -75,9 +76,16 @@ export default function App() {
       <main className="main-content">
         <header className="mobile-header">
           <a className="brand" href="#" onClick={() => setActiveView("dashboard")}>HRMS<span>.</span></a>
-          <button className="mobile-nav-button" onClick={() => setActiveView(activeView === "departments" ? "positions" : "departments")} type="button">
-            {activeView === "positions" ? "Departments" : "Job positions"}
-          </button>
+          <label className="mobile-nav-picker">
+            <span className="sr-only">Navigate to workspace</span>
+            <select className="mobile-nav-button" onChange={(event) => setActiveView(event.target.value)} value={activeView}>
+              {Object.entries(pageLabels).map(([view, label]) => (
+                <option key={view} value={view}>{label}</option>
+              ))}
+              <option value="departments">Departments</option>
+              <option value="positions">Job Positions</option>
+            </select>
+          </label>
         </header>
         <div className="workspace">
           {managementPage ? (
@@ -89,6 +97,8 @@ export default function App() {
               onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
               type={activeView === "departments" ? "department" : "position"}
             />
+          ) : activeView === "performance" ? (
+            <PerformanceWorkspace />
           ) : (
             <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
           )}
