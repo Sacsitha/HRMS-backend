@@ -283,7 +283,7 @@ model LeaveType {
   maxCarryForwardDays Int              @default(0) @map("max_carry_forward_days")
   isActive            Boolean          @default(true) @map("is_active")
   createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamp(0)
+  updatedAt           DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
 
   leaveRequests LeaveRequest[]
   audits        LeaveTypeAudit[]
