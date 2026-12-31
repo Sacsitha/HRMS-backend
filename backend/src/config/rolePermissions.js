@@ -4,22 +4,10 @@ const ROLE_PERMISSIONS = Object.freeze({
         "employees:read",
         "employees:update",
         "departments:read",
-        "departments:manage",
         "positions:read",
         "positions:manage",
         "employees:employment:manage",
-        "employees:offboard",
-        "performance:goals:read",
-        "performance:goals:write",
-        "performance:evaluations:read",
-        "performance:evaluations:write",
-        "performance:evaluations:drafts:read",
-        "performance:evaluations:notes:read",
-        "performance:evaluations:admin",
-        "performance:feedback:read",
-        "performance:feedback:write",
-        "performance:feedback:admin",
-        "performance:history:read"
+        "employees:offboard"
     ],
     "HR Manager": [
         "employees:read",
@@ -33,6 +21,7 @@ const ROLE_PERMISSIONS = Object.freeze({
         "performance:goals:read",
         "performance:goals:write",
         "performance:evaluations:read",
+        "performance:evaluations:team:read",
         "performance:evaluations:write",
         "performance:evaluations:drafts:read",
         "performance:evaluations:notes:read",
@@ -40,24 +29,51 @@ const ROLE_PERMISSIONS = Object.freeze({
         "performance:feedback:read",
         "performance:feedback:write",
         "performance:feedback:admin",
-        "performance:history:read"
+        "performance:history:read",
+        "performance:manager:assign",
+        "payroll:view",
+        "payroll:validate",
+        "payroll:approve",
+        "payroll:reject",
+        "payroll:self:read"
     ],
     "HR Officer": [
         "employees:read",
         "employees:update",
         "departments:read",
-        "departments:manage",
         "positions:read",
         "positions:manage",
         "employees:employment:manage",
         "performance:goals:read",
         "performance:evaluations:read",
+        "performance:evaluations:team:read",
+        "performance:evaluations:notes:read",
         "performance:feedback:read",
+        "performance:history:read",
+        "payroll:view",
+        "payroll:validate",
+        "payroll:self:read"
+    ],
+    "Department Manager": [
+        "performance:goals:read",
+        "performance:goals:write",
+        "performance:evaluations:read",
+        "performance:evaluations:team:read",
+        "performance:evaluations:write",
+        "performance:evaluations:drafts:read",
+        "performance:evaluations:notes:read",
+        "performance:feedback:read",
+        "performance:feedback:write",
         "performance:history:read"
     ],
-    "Department Manager": [],
     Recruiter: [],
-    Employee: []
+    Employee: [
+        "performance:goals:read",
+        "performance:evaluations:read",
+        "performance:evaluations:notes:read",
+        "performance:history:read",
+        "payroll:self:read"
+    ]
 });
 
 function getRolesForPermission(permission) {

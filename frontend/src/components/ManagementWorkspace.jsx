@@ -25,27 +25,41 @@ function EntityForm({
   initialValues,
   mode,
   onSubmit,
+  resetKey,
   selectedName,
 }) {
   const [values, setValues] = useState(initialValues);
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    setValues(initialValues);
+    setValues({
+      name: initialValues.name,
+      description: initialValues.description,
+      departmentId: initialValues.departmentId,
+    });
     setError("");
-  }, [initialValues]);
+  }, [initialValues.name, initialValues.description, initialValues.departmentId, resetKey]);
 
   function updateField(event) {
     setValues((current) => ({ ...current, [event.target.name]: event.target.value }));
     setError("");
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
-    const result = onSubmit(values);
-    setError(result?.error ?? "");
-    if (!result && mode === "add") {
-      setValues(initialValues);
+    setSubmitting(true);
+    setError("");
+    try {
+      const result = await onSubmit(values);
+      setError(result?.error ?? "");
+      if (!result && mode === "add") {
+        setValues(initialValues);
+      }
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -64,6 +78,7 @@ function EntityForm({
         <input
           autoComplete="off"
           maxLength={100}
+          disabled={submitting}
           name="name"
           onChange={updateField}
           placeholder={`Enter ${entityLabel.toLowerCase()} name`}
@@ -77,6 +92,7 @@ function EntityForm({
           <span>Department <b>*</b></span>
           <select
             name="departmentId"
+            disabled={submitting}
             onChange={updateField}
             required
             value={values.departmentId}
@@ -93,6 +109,7 @@ function EntityForm({
         <span>Description <b>*</b></span>
         <textarea
           maxLength={240}
+          disabled={submitting}
           name="description"
           onChange={updateField}
           placeholder={`Describe this ${entityLabel.toLowerCase()}`}
@@ -106,12 +123,12 @@ function EntityForm({
 
       <div className="form-actions">
         {mode === "edit" && (
-          <button className="button button-secondary" disabled={!selectedName} type="button" onClick={() => setValues(initialValues)}>
+          <button className="button button-secondary" disabled={!selectedName || submitting} type="button" onClick={() => setValues(initialValues)}>
             Reset
           </button>
         )}
-        <button className="button button-primary" disabled={mode === "edit" && !selectedName} type="submit">
-          {actionLabel}
+        <button className="button button-primary" disabled={submitting || (mode === "edit" && !selectedName)} type="submit">
+          {submitting ? "Saving…" : actionLabel}
         </button>
       </div>
     </form>
@@ -124,6 +141,9 @@ export default function ManagementWorkspace({
   items,
   onCreate,
   onUpdate,
+  loading = false,
+  loadError = "",
+  onRetry,
   type,
 }) {
   const [query, setQuery] = useState("");
@@ -136,6 +156,12 @@ export default function ManagementWorkspace({
     setQuery("");
     setDepartmentFilter("all");
   }, [entityKey]);
+
+  useEffect(() => {
+    if (!items.some((item) => item.id === selectedId)) {
+      setSelectedId(items[0]?.id ?? null);
+    }
+  }, [items, selectedId]);
 
   const filteredItems = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -162,7 +188,7 @@ export default function ManagementWorkspace({
       : departments.reduce((total, department) => total + department.employees, 0);
   const countLabel = type === "position" ? "positions" : "employees";
 
-  function addItem(values) {
+  async function addItem(values) {
     const normalizedName = values.name.trim().toLowerCase();
     const duplicate = items.some((item) => {
       const sameName = item.name.toLowerCase() === normalizedName;
@@ -174,15 +200,14 @@ export default function ManagementWorkspace({
       return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
     }
 
-    onCreate({
+    await onCreate({
       name: values.name.trim(),
       description: values.description.trim(),
       ...(type === "position" ? { departmentId: Number(values.departmentId) } : {}),
     });
-    return undefined;
   }
 
-  function editItem(values) {
+  async function editItem(values) {
     if (!selectedItem) return { error: `Select a ${entityLabel.toLowerCase()} first.` };
 
     const normalizedName = values.name.trim().toLowerCase();
@@ -196,11 +221,10 @@ export default function ManagementWorkspace({
       return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
     }
 
-    onUpdate(selectedItem.id, {
+    await onUpdate(selectedItem.id, {
       name: values.name.trim(),
       description: values.description.trim(),
     });
-    return undefined;
   }
 
   const emptyValues = { name: "", description: "", departmentId: "" };
@@ -211,6 +235,19 @@ export default function ManagementWorkspace({
         departmentId: selectedItem.departmentId ?? "",
       }
     : emptyValues;
+
+  if (loading) {
+    return <section aria-live="polite" className="performance-loading panel">Loading departments…</section>;
+  }
+  if (loadError) {
+    return (
+      <section className="performance-load-error panel">
+        <h1>Unable to load departments</h1>
+        <p role="alert">{loadError}</p>
+        <button className="button button-secondary" onClick={onRetry} type="button">Retry</button>
+      </section>
+    );
+  }
 
   return (
     <>
@@ -317,7 +354,9 @@ export default function ManagementWorkspace({
               {filteredItems.length === 0 && (
                 <tr>
                   <td className="empty-state" colSpan={type === "position" ? 4 : 4}>
-                    No {entityLabel.toLowerCase()} match your search.
+                    {items.length === 0
+                      ? `No ${entityLabel.toLowerCase()} records yet.`
+                      : `No ${entityLabel.toLowerCase()} match your search.`}
                   </td>
                 </tr>
               )}
@@ -351,6 +390,7 @@ export default function ManagementWorkspace({
             initialValues={emptyValues}
             mode="add"
             onSubmit={addItem}
+            resetKey={entityKey}
           />
         </div>
         <EntityForm
@@ -359,16 +399,25 @@ export default function ManagementWorkspace({
           initialValues={selectedValues}
           mode="edit"
           onSubmit={editItem}
+          resetKey={selectedId}
           selectedName={selectedItem?.name}
         />
       </div>
 
-      <Notice variant="success">
-        <strong>Changes are saved in this preview</strong>
-        <span>Connect these forms to the HRMS API to persist changes for your team.</span>
-      </Notice>
+      {type === "department" ? (
+        <Notice variant="success">
+          <strong>Department records are managed in HRMS</strong>
+          <span>Changes are saved to the HRMS database.</span>
+        </Notice>
+      ) : (
+        <Notice variant="success">
+          <strong>Changes are saved in this preview</strong>
+          <span>Connect these forms to the HRMS API to persist changes for your team.</span>
+        </Notice>
+      )}
       <p className="page-footnote">
-        Required fields are marked <b>*</b>. Connect the management screens to your authenticated HRMS API before using real employee data.
+        Required fields are marked <b>*</b>.
+        {type === "position" && " Connect the management screen to your authenticated HRMS API before using real employee data."}
       </p>
     </>
   );

@@ -1,7 +1,39 @@
 const nodemailer = require("nodemailer");
 const twilio = require("twilio");
 
+function writeDevelopmentOtp(channel, destination, code) {
+    if (process.env.HRMS_DEV_OTP_CONSOLE !== "true") {
+        return false;
+    }
+
+    if (process.env.NODE_ENV !== "development") {
+        throw new Error("Console OTP delivery is only available in development.");
+    }
+
+    let databaseUrl;
+    try {
+        databaseUrl = new URL(process.env.DATABASE_URL || "");
+    } catch {
+        throw new Error("Console OTP delivery requires the local development database.");
+    }
+
+    const databaseName = decodeURIComponent(databaseUrl.pathname.replace(/^\//, ""));
+    if (
+        databaseName !== "hrms_dev_payroll2"
+        || !["localhost", "127.0.0.1", "::1", "[::1]"].includes(databaseUrl.hostname)
+    ) {
+        throw new Error("Console OTP delivery requires loopback database hrms_dev_payroll2.");
+    }
+
+    console.info(`[LOCAL DEV OTP] ${channel} code for ${destination}: ${code}`);
+    return true;
+}
+
 async function sendEmailOtp(email, code) {
+    if (writeDevelopmentOtp("Email", email, code)) {
+        return;
+    }
+
     const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
 
     if (!SMTP_HOST || !SMTP_PORT || !SMTP_FROM || Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)) {
@@ -24,6 +56,10 @@ async function sendEmailOtp(email, code) {
 }
 
 async function sendSmsOtp(phone, code) {
+    if (writeDevelopmentOtp("SMS", phone, code)) {
+        return;
+    }
+
     const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } = process.env;
 
     if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM_NUMBER) {

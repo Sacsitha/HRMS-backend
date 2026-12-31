@@ -23,6 +23,9 @@ const performanceGoalRoutes = require("./routes/performanceGoal.routes");
 const performanceEvaluationRoutes = require("./routes/performanceEvaluation.routes");
 const performanceFeedbackRoutes = require("./routes/performanceFeedback.routes");
 const performanceHistoryRoutes = require("./routes/performanceHistory.routes");
+const performanceManagerRoutes = require("./routes/performanceManager.routes");
+const performanceContextRoutes = require("./routes/performanceContext.routes");
+const payrollRoutes = require("./routes/payroll.routes");
 const authenticate = require("./middleware/authenticate");
 const { resolvePerformancePrincipal } = require("./middleware/performanceAuthorization");
 
@@ -82,6 +85,9 @@ app.use("/api/v1/performance-goals", authenticate, resolvePerformancePrincipal, 
 app.use("/api/v1/performance-evaluations", authenticate, resolvePerformancePrincipal, performanceEvaluationRoutes);
 app.use("/api/v1/performance-feedbacks", authenticate, resolvePerformancePrincipal, performanceFeedbackRoutes);
 app.use("/api/v1/performance-history", authenticate, resolvePerformancePrincipal, performanceHistoryRoutes);
+app.use("/api/v1/performance-context", authenticate, resolvePerformancePrincipal, performanceContextRoutes);
+app.use("/api/v1/performance-management", authenticate, resolvePerformancePrincipal, performanceManagerRoutes);
+app.use("/api/v1/payroll", payrollRoutes);
 
 // Leave and Attendance Management
 app.use("/api/v1/leave-types", leaveTypeRoutes);

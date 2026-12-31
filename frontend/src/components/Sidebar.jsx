@@ -1,3 +1,6 @@
+import ProfileMenu from "./ProfileMenu.jsx";
+import { payrollViewForRoles } from "../payrollNavigation.js";
+
 const primaryLinks = [
   ["Dashboard", "dashboard"],
   ["Employee", "employee"],
@@ -52,7 +55,20 @@ function NavIcon({ name }) {
   );
 }
 
-export default function Sidebar({ activeView, onNavigate }) {
+export default function Sidebar({
+  activeView,
+  onNavigate,
+  userContext,
+  profileError,
+  onSignOut,
+  signingOut,
+  signOutError,
+}) {
+  const profileName = userContext?.employeeName || (profileError ? "Profile unavailable" : "Signed out");
+  const profileRole = userContext
+    ? userContext.roles?.join(" · ") || "No assigned role"
+    : profileError ? "Unable to load role" : "Not signed in";
+  const payrollTarget = payrollViewForRoles(userContext?.roles);
   return (
     <aside className="sidebar">
       <a className="brand" href="#" onClick={() => onNavigate("dashboard")}>
@@ -85,7 +101,7 @@ export default function Sidebar({ activeView, onNavigate }) {
                 aria-current={activeView === view ? "page" : undefined}
                 className={`subnav-link ${activeView === view ? "is-current" : ""}`}
                 key={view}
-                onClick={() => onNavigate(view)}
+                onClick={() => onNavigate(view === "performance" ? "my-performance" : view)}
                 type="button"
               >
                 {label}
@@ -96,9 +112,9 @@ export default function Sidebar({ activeView, onNavigate }) {
 
         {primaryLinks.slice(2).map(([label, view]) => (
           <button
-            className={`nav-link ${activeView === view ? "is-current" : ""}`}
+            className={`nav-link ${activeView === view || (view === "performance" && activeView === "my-performance") || (view === "payroll" && activeView === "my-payslip") ? "is-current" : ""}`}
             key={view}
-            onClick={() => onNavigate(view)}
+            onClick={() => onNavigate(view === "payroll" ? payrollTarget : view)}
             type="button"
           >
             <NavIcon name={view} />
@@ -107,16 +123,14 @@ export default function Sidebar({ activeView, onNavigate }) {
         ))}
       </nav>
 
-      <div className="sidebar-profile">
-        <div aria-hidden="true" className="avatar">JD</div>
-        <div className="profile-copy">
-          <strong>Jane Doe</strong>
-          <span>HR Manager</span>
-        </div>
-        <button aria-label="Open profile menu" className="profile-menu" type="button">
-          ···
-        </button>
-      </div>
+      <ProfileMenu
+        onSignOut={onSignOut}
+        profileName={profileName}
+        profileRole={profileRole}
+        signOutError={signOutError}
+        signingOut={signingOut}
+        userContext={userContext}
+      />
     </aside>
   );
 }
