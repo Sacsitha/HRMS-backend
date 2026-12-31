@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import EnrollCourseWorkspace from "./components/EnrollCourseWorkspace.jsx";
+import EmployeeSettings from "./components/EmployeeSettings.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import ReportsWorkspace from "./components/ReportsWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
@@ -171,6 +172,8 @@ export default function App() {
               onGenerate={recordGeneratedReport}
               reports={generatedReports}
             />
+          ) : activeView === "settings" ? (
+            <EmployeeSettings />
           ) : (
             <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
           )}
