@@ -1,8 +1,14 @@
 // Central API client for Leave, Attendance, and Leave Report endpoints.
 // Sends cookies by default so session-based authentication works via the Vite /api proxy.
 
+import {
+  FRIENDLY_CODE_MESSAGES,
+  toUserFriendlyError,
+  unwrapApiPayload,
+} from "../utils/apiErrorUtils.js";
+
 // Base URL comes from Vite env if set; otherwise relative /api uses the Vite dev proxy.
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
+const API_BASE = import.meta.env?.VITE_API_BASE_URL || "";
 
 // Shared HTTP helper: sends JSON requests with cookies and normalizes backend errors.
 async function request(path, options = {}) {
@@ -22,7 +28,7 @@ async function request(path, options = {}) {
     });
   } catch {
     // Network or offline server failure (backend unreachable).
-    const error = new Error("Unable to reach the backend API. Make sure the server is running.");
+    const error = new Error(FRIENDLY_CODE_MESSAGES.NETWORK_ERROR);
     error.code = "NETWORK_ERROR";
     error.status = 0;
     throw error;
@@ -36,21 +42,13 @@ async function request(path, options = {}) {
     payload = null;
   }
 
-  // Convert HTTP errors or { success: false } envelopes into a thrown Error with status & code.
+  // Convert HTTP errors or { success: false } envelopes into a user-friendly Error.
   if (!response.ok || (payload && payload.success === false)) {
-    const message =
-      payload?.message ||
-      payload?.error?.message ||
-      (typeof payload?.error === "string" ? payload.error : null) ||
-      `Request failed (${response.status})`;
-    const error = new Error(message);
-    error.status = response.status;
-    error.code = payload?.error?.code || "REQUEST_ERROR";
-    throw error;
+    throw toUserFriendlyError(response.status, payload);
   }
 
   // Unwrap the standard { success, message, data } envelope for callers.
-  return payload?.data ?? payload;
+  return unwrapApiPayload(payload);
 }
 
 // Converts non-empty filter fields into a URL query string (e.g. "?month=5&year=2026").
