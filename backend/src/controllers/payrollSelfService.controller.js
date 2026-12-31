@@ -6,6 +6,11 @@ const { assertAllowedFields } = require("../utils/requestValidation");
 const { monthRange, parseMonth } = require("./payroll.controller");
 
 const formatMonth = (date) => date.toISOString().slice(0, 7);
+const formatDisplayMonth = (date) => date.toLocaleDateString("en-US", {
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
 const amountString = (amount) => amount?.toString() ?? null;
 
 const serializePayslip = (record) => ({
@@ -38,6 +43,21 @@ const getSessionEmployeeId = async (req) => {
     );
   }
   return employee.employeeId;
+};
+
+const getSessionEmployeeDetails = async (req) => {
+  const employee = await prisma.employee.findUnique({
+    where: { userId: req.auth.userId },
+    select: { employeeId: true, fullName: true },
+  });
+  if (!employee) {
+    throw new AppError(
+      "Your account is not associated with an employee record",
+      403,
+      "PAYROLL_EMPLOYEE_IDENTITY_REQUIRED",
+    );
+  }
+  return employee;
 };
 
 const getMyPayslip = async (req, res, next) => {
@@ -81,7 +101,7 @@ const formatMoney = (amount) => {
   return `Rs. ${groupedWhole}.${fraction}`;
 };
 
-const createPayslipPdf = (record) => new Promise((resolve, reject) => {
+const createPayslipPdf = (record, employee) => new Promise((resolve, reject) => {
   const document = new PDFDocument({ size: "A4", margin: 48 });
   const chunks = [];
   document.on("data", (chunk) => chunks.push(chunk));
@@ -93,9 +113,17 @@ const createPayslipPdf = (record) => new Promise((resolve, reject) => {
     document.fillColor("#17212b").text(formatMoney(amount), { align: "right" });
   };
 
-  document.fillColor("#0787a5").fontSize(23).text("My Payslip");
+  document.fillColor("#0787a5").fontSize(18).text("HRMS");
+  document.moveDown(0.25);
+  document.fillColor("#17212b").fontSize(23).text("My Payslip");
   document.moveDown(0.35);
-  document.fillColor("#667788").fontSize(11).text(`${formatMonth(record.payrollMonth)} · Approved`);
+  document.fillColor("#526271").fontSize(10).text(`Employee: ${employee.fullName || "Name not set"}`);
+  document.text(`Employee ID: ${employee.employeeId}`);
+  document.moveDown(0.3);
+  document.fillColor("#667788").fontSize(11).text(`${formatDisplayMonth(record.payrollMonth)} · Approved`);
+  if (record.isSample) {
+    document.fillColor("#a25a00").fontSize(10).text("Sample data");
+  }
   document.moveDown(0.8);
   document.fillColor("#17212b").fontSize(14).text("Net Pay");
   document.fillColor("#0787a5").fontSize(22).text(formatMoney(record.netPay));
@@ -126,10 +154,10 @@ const downloadMyPayslip = async (req, res, next) => {
   try {
     assertAllowedFields(req.query, ["month"], "Payslip download query");
     const month = parseMonth(req.query.month);
-    const employeeId = await getSessionEmployeeId(req);
+    const employee = await getSessionEmployeeDetails(req);
     const record = await prisma.payrollRecord.findFirst({
       where: {
-        employeeId,
+        employeeId: employee.employeeId,
         status: "Approved",
         payrollMonth: monthRange(month),
       },
@@ -139,7 +167,7 @@ const downloadMyPayslip = async (req, res, next) => {
       throw new AppError("Approved payslip not found", 404, "PAYROLL_PAYSLIP_NOT_FOUND");
     }
 
-    const pdf = await createPayslipPdf(record);
+    const pdf = await createPayslipPdf(record, employee);
     res
       .status(200)
       .set({

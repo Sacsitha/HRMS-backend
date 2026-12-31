@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { Prisma } = require("@prisma/client");
+const { inflateSync } = require("node:zlib");
 const prisma = require("../src/config/prisma");
 const {
   getMyPayslip,
@@ -22,7 +23,23 @@ const createRecord = (month, recordId = 1) => ({
   taxDeduction: new Prisma.Decimal("1700.00"),
   otherDeductions: new Prisma.Decimal("0.00"),
   status: "Approved",
+  isSample: false,
 });
+
+const getPdfText = (pdf) => [...pdf.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)]
+  .map((match) => {
+    const stream = Buffer.from(match[1], "latin1");
+    let content;
+    try {
+      content = inflateSync(stream).toString("latin1");
+    } catch {
+      content = stream.toString("latin1");
+    }
+    return content.replace(/\[([^\]]*)\]\s*TJ/g, (_, tokens) => [...tokens.matchAll(/<([0-9a-f]+)>/gi)]
+      .map(([, hex]) => Buffer.from(hex, "hex").toString("latin1"))
+      .join(""));
+  })
+  .join("\n");
 
 const invoke = async (handler, req) => {
   const result = { statusCode: 200, body: undefined, headers: {}, error: undefined };
@@ -152,14 +169,15 @@ test("My Payslip returns the requested month from the session employee's history
 test("PDF download scopes its approved-record query to the session employee", async () => {
   const originalEmployeeLookup = prisma.employee.findUnique;
   const originalFindFirst = prisma.payrollRecord.findFirst;
+  let employeeQuery;
   let payrollQuery;
-  prisma.employee.findUnique = async ({ where }) => {
-    assert.equal(where.userId, 42);
-    return { employeeId: 7 };
+  prisma.employee.findUnique = async (query) => {
+    employeeQuery = query;
+    return { employeeId: 7, fullName: "Fictional Test Employee" };
   };
   prisma.payrollRecord.findFirst = async (query) => {
     payrollQuery = query;
-    return createRecord("2026-10");
+    return { ...createRecord("2026-10"), isSample: true };
   };
   try {
     const result = await invoke(downloadMyPayslip, {
@@ -167,6 +185,10 @@ test("PDF download scopes its approved-record query to the session employee", as
       query: { month: "2026-10" },
     });
     assert.equal(result.error, undefined);
+    assert.deepEqual(employeeQuery, {
+      where: { userId: 42 },
+      select: { employeeId: true, fullName: true },
+    });
     assert.deepEqual(payrollQuery.where, {
       employeeId: 7,
       status: "Approved",
@@ -179,6 +201,12 @@ test("PDF download scopes its approved-record query to the session employee", as
     assert.equal(result.headers["Content-Type"], "application/pdf");
     assert.match(result.headers["Content-Disposition"], /payslip-2026-10\.pdf/);
     assert.equal(result.body.subarray(0, 4).toString(), "%PDF");
+    const pdfText = getPdfText(result.body);
+    assert.match(pdfText, /HRMS/);
+    assert.match(pdfText, /Fictional Test Employee/);
+    assert.match(pdfText, /Employee ID: 7/);
+    assert.match(pdfText, /October 2026/);
+    assert.match(pdfText, /Sample data/);
   } finally {
     prisma.employee.findUnique = originalEmployeeLookup;
     prisma.payrollRecord.findFirst = originalFindFirst;
