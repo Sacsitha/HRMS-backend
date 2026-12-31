@@ -5,6 +5,8 @@ const { LEAVE_STATUS } = require('../src/config/leaveStatus');
 const leaveRequestService = require('../src/services/leaveRequest.service');
 const leaveTypeService = require('../src/services/leaveType.service');
 const attendanceService = require('../src/services/attendance.service');
+const errorHandler = require('../src/middleware/errorHandler');
+const { createError } = require('../src/utils/leaveAttendanceErrors');
 
 const originalMethods = [];
 
@@ -391,4 +393,70 @@ test('deleteLeaveType soft-deactivates instead of deleting the record', async ()
   });
   assert.equal(capturedAudit.action, 'DEACTIVATE');
   assert.equal(capturedAudit.actorUserId, 9);
+});
+
+// --- Error Handling & createError Unit Tests (Rubric C4 / TC-ERR-BE01 to BE04) ---
+
+const makeMockRes = () => {
+  const result = { statusCode: null, body: null };
+  const res = {
+    status(code) {
+      result.statusCode = code;
+      return res;
+    },
+    json(payload) {
+      result.body = payload;
+      return res;
+    }
+  };
+  return { res, result };
+};
+
+// TC-ERR-BE01: createError sets expose=true for 4xx and expose=false for 5xx errors.
+test('TC-ERR-BE01: createError sets expose flag based on statusCode', () => {
+  const clientErr = createError('Invalid date', 400, 'INVALID_DATE');
+  assert.equal(clientErr.statusCode, 400);
+  assert.equal(clientErr.code, 'INVALID_DATE');
+  assert.equal(clientErr.expose, true);
+
+  const serverErr = createError('Corrupt record', 500, 'INVALID_LEAVE_RECORD');
+  assert.equal(serverErr.expose, false);
+});
+
+// TC-ERR-BE02: errorHandler maps Prisma P2002, P2003, P2025, and P2034 to safe 4xx responses.
+test('TC-ERR-BE02: errorHandler maps known Prisma error codes to safe client responses', () => {
+  const cases = [
+    { code: 'P2002', status: 409, expectedCode: 'DUPLICATE_RECORD' },
+    { code: 'P2003', status: 409, expectedCode: 'RELATED_RECORD_CONFLICT' },
+    { code: 'P2025', status: 404, expectedCode: 'RECORD_NOT_FOUND' },
+    { code: 'P2034', status: 409, expectedCode: 'CONCURRENT_MODIFICATION' }
+  ];
+
+  for (const item of cases) {
+    const { res, result } = makeMockRes();
+    errorHandler({ code: item.code, message: 'raw prisma internals' }, {}, res, () => {});
+    assert.equal(result.statusCode, item.status);
+    assert.equal(result.body.success, false);
+    assert.equal(result.body.error.code, item.expectedCode);
+    assert.equal(result.body.message.includes('prisma'), false);
+  }
+});
+
+// TC-ERR-BE03: Unexposed 4xx errors do not leak internal messages to clients.
+test('TC-ERR-BE03: errorHandler hides unexposed 4xx error messages', () => {
+  const { res, result } = makeMockRes();
+  errorHandler({ statusCode: 400, expose: false, message: 'secret stack' }, {}, res, () => {});
+  assert.equal(result.statusCode, 400);
+  assert.equal(result.body.message, 'Internal server error');
+  assert.equal(result.body.error.code, 'INTERNAL_ERROR');
+});
+
+// TC-ERR-BE04: Exposed 4xx errors preserve user-facing message and code.
+test('TC-ERR-BE04: errorHandler preserves exposed 4xx message and code', () => {
+  const { res, result } = makeMockRes();
+  errorHandler(createError('Leave dates overlap', 409, 'LEAVE_DATE_CONFLICT'), {}, res, () => {});
+  assert.equal(result.statusCode, 409);
+  assert.equal(result.body.success, false);
+  assert.equal(result.body.message, 'Leave dates overlap');
+  assert.equal(result.body.error.code, 'LEAVE_DATE_CONFLICT');
 });
