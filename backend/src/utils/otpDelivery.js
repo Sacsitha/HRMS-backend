@@ -1,7 +1,16 @@
 const nodemailer = require("nodemailer");
 const twilio = require("twilio");
 
+function isDevelopment() {
+    return process.env.NODE_ENV === "development";
+}
+
 async function sendEmailOtp(email, code) {
+    if (isDevelopment()) {
+        console.log(`[Development] Email OTP for ${email}: ${code}`);
+        return;
+    }
+
     const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
 
     if (!SMTP_HOST || !SMTP_PORT || !SMTP_FROM || Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)) {
@@ -24,6 +33,11 @@ async function sendEmailOtp(email, code) {
 }
 
 async function sendSmsOtp(phone, code) {
+    if (isDevelopment()) {
+        console.log(`[Development] SMS OTP for ${phone}: ${code}`);
+        return;
+    }
+
     const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } = process.env;
 
     if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM_NUMBER) {

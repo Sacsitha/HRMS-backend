@@ -1,5 +1,14 @@
 import { useMemo, useState } from "react";
 
+const applicationStatuses = [
+  "Submitted",
+  "Screening",
+  "Shortlisted",
+  "Interview",
+  "Rejected",
+  "Selected",
+];
+
 function formatAppliedDate(date) {
   if (!date) return "—";
   const [year, month, day] = date.split("-").map(Number);
@@ -10,80 +19,67 @@ function formatAppliedDate(date) {
   }).format(new Date(year, month - 1, day));
 }
 
-function AnalysisDialog({ applicant, applicants, onClose, vacancy }) {
-  const isOverview = !applicant;
-  const averageScore = applicants.length
-    ? Math.round(applicants.reduce((total, item) => total + item.aiScore, 0) / applicants.length)
-    : 0;
-
-  return (
-    <section
-      aria-labelledby="applicant-analysis-title"
-      aria-modal="true"
-      className="recruitment-dialog applicant-analysis-dialog"
-      role="dialog"
-    >
-      <div className="recruitment-dialog-heading">
-        <div>
-          <p className="recruitment-eyebrow">AI-ASSISTED SCREENING · PREVIEW</p>
-          <h2 id="applicant-analysis-title">{isOverview ? "Screening overview" : applicant.name}</h2>
-          <p className="page-description">{vacancy.title} · {vacancy.department}</p>
-        </div>
-        <button aria-label="Close AI analysis" className="recruitment-dialog-close" onClick={onClose} type="button">×</button>
-      </div>
-      {isOverview ? (
-        <div className="applicant-analysis-overview">
-          <div>
-            <strong>{applicants.length}</strong>
-            <span>profiles in this preview</span>
-          </div>
-          <div>
-            <strong>{averageScore}%</strong>
-            <span>average match score</span>
-          </div>
-          <p>Match scores are an assistive screening signal based on preview data. Review each candidate’s application and qualifications before making hiring decisions.</p>
-        </div>
-      ) : (
-        <div className="applicant-analysis-detail">
-          <div className="applicant-analysis-score">{applicant.aiScore}<span>%</span></div>
-          <div>
-            <strong>Role match score</strong>
-            <p>{applicant.aiSummary || "This sample score summarizes the candidate’s fit for the vacancy. Review the full application before making a decision."}</p>
-          </div>
-          <p className="applicant-analysis-disclaimer">Preview analysis is for decision support only. Hiring decisions should be based on a complete, human-led review.</p>
-        </div>
-      )}
-      <div className="form-actions">
-        <button className="button button-secondary" onClick={onClose} type="button">Close</button>
-      </div>
-    </section>
-  );
-}
-
-export default function ApplicantsWorkspace({ onBack, onPostVacancy, vacancy }) {
-  const [analysis, setAnalysis] = useState(null);
+export default function ApplicantsWorkspace({
+  applications,
+  error,
+  isLoading,
+  onAddApplicant,
+  onBack,
+  onRetry,
+  onUpdateStatus,
+  vacancy,
+}) {
+  const [isAdding, setIsAdding] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [updatingId, setUpdatingId] = useState(null);
+  const [formError, setFormError] = useState("");
+  const [statusError, setStatusError] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("All statuses");
-  const applicants = vacancy.applicants ?? [];
-  const sortedApplicants = useMemo(
-    () => [...applicants].sort((left, right) => right.aiScore - left.aiScore),
-    [applicants],
-  );
-  const filteredApplicants = useMemo(() => {
+  const filteredApplications = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
-    return sortedApplicants.filter((applicant) => {
+    return applications.filter((application) => {
       const matchesQuery = !query
-        || applicant.name.toLowerCase().includes(query)
-        || applicant.email.toLowerCase().includes(query);
-      const matchesStatus = statusFilter === "All statuses" || applicant.stage === statusFilter;
+        || application.name.toLowerCase().includes(query)
+        || application.email.toLowerCase().includes(query);
+      const matchesStatus = statusFilter === "All statuses" || application.status === statusFilter;
       return matchesQuery && matchesStatus;
     });
-  }, [searchTerm, sortedApplicants, statusFilter]);
-  const averageScore = applicants.length
-    ? Math.round(applicants.reduce((total, item) => total + item.aiScore, 0) / applicants.length)
-    : 0;
-  const shortlistedCount = applicants.filter((applicant) => applicant.stage === "Shortlisted").length;
-  const statusOptions = [...new Set(applicants.map((applicant) => applicant.stage))];
+  }, [applications, searchTerm, statusFilter]);
+  const shortlistedCount = applications.filter((application) => application.status === "Shortlisted").length;
+
+  async function handleAddApplicant(event) {
+    event.preventDefault();
+    setFormError("");
+    setIsSubmitting(true);
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    try {
+      await onAddApplicant({
+        fullName: String(values.get("fullName") ?? "").trim(),
+        email: String(values.get("email") ?? "").trim(),
+        phone: String(values.get("phone") ?? "").trim() || null,
+      });
+      form.reset();
+      setIsAdding(false);
+    } catch (submitError) {
+      setFormError(submitError.message || "Unable to add applicant.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleStatusChange(applicationId, status) {
+    setStatusError("");
+    setUpdatingId(applicationId);
+    try {
+      await onUpdateStatus(applicationId, status);
+    } catch (updateError) {
+      setStatusError(updateError.message || "Unable to update application status.");
+    } finally {
+      setUpdatingId(null);
+    }
+  }
 
   return (
     <>
@@ -93,42 +89,73 @@ export default function ApplicantsWorkspace({ onBack, onPostVacancy, vacancy }) 
         </button>
         <div className="applicants-page-title">
           <p className="interview-breadcrumb"><button onClick={onBack} type="button">Recruitment</button><span>/</span> Applicants</p>
-          <div className="applicants-title-row">
-            <h1>Applicants</h1>
-            <span className="applicants-preview-badge">Preview data</span>
-          </div>
+          <h1>Applicants</h1>
           <p className="page-description"><strong>{vacancy.title}</strong><span aria-hidden="true">·</span>{vacancy.department}</p>
         </div>
-        <div className="applicants-heading-actions">
-          <button className="button button-secondary applicant-overview-button" disabled={!applicants.length} onClick={() => setAnalysis({ type: "overview" })} type="button">
-            Screening overview
-          </button>
-          <button className="button button-primary heading-action" onClick={onPostVacancy} type="button">
-            <span aria-hidden="true">+</span> Post new vacancy
-          </button>
-        </div>
+        <button
+          className="button button-primary heading-action"
+          onClick={() => {
+            setFormError("");
+            setIsAdding((current) => !current);
+          }}
+          type="button"
+        >
+          {isAdding ? "Cancel" : "Add Applicant"}
+        </button>
       </div>
+
+      {error && (
+        <div className="api-inline-error" role="alert">
+          <span>{error}</span>
+          <button className="button button-secondary" onClick={onRetry} type="button">Retry</button>
+        </div>
+      )}
+      {statusError && <p className="form-error" role="alert">{statusError}</p>}
+
+      {isAdding && (
+        <form className="applicants-add-form panel" onSubmit={handleAddApplicant}>
+          <h2>Add applicant</h2>
+          <div className="applicants-add-fields">
+            <label className="field">
+              <span>Full name <b>*</b></span>
+              <input autoComplete="name" maxLength={150} name="fullName" required />
+            </label>
+            <label className="field">
+              <span>Email address <b>*</b></span>
+              <input autoComplete="email" maxLength={150} name="email" required type="email" />
+            </label>
+            <label className="field">
+              <span>Phone</span>
+              <input autoComplete="tel" maxLength={20} name="phone" type="tel" />
+            </label>
+          </div>
+          {formError && <p className="form-error" role="alert">{formError}</p>}
+          <button className="button button-primary" disabled={isSubmitting} type="submit">
+            {isSubmitting ? "Adding..." : "Save Applicant"}
+          </button>
+        </form>
+      )}
 
       <section aria-label={`Applicant summary for ${vacancy.title}`} className="applicants-summary-grid">
         <article className="applicants-summary-card">
           <span className="applicants-summary-label">Total applications</span>
-          <strong>{vacancy.applications ?? applicants.length}</strong>
+          <strong>{applications.length}</strong>
           <span className="applicants-summary-caption">For this vacancy</span>
         </article>
         <article className="applicants-summary-card">
-          <span className="applicants-summary-label">Profiles shown</span>
-          <strong>{applicants.length}</strong>
-          <span className="applicants-summary-caption">Sample candidate records</span>
+          <span className="applicants-summary-label">Submitted</span>
+          <strong>{applications.filter((application) => application.status === "Submitted").length}</strong>
+          <span className="applicants-summary-caption">Awaiting review</span>
         </article>
         <article className="applicants-summary-card">
           <span className="applicants-summary-label">Shortlisted</span>
           <strong>{shortlistedCount}</strong>
-          <span className="applicants-summary-caption">Among sample records</span>
+          <span className="applicants-summary-caption">Current applications</span>
         </article>
         <article className="applicants-summary-card">
-          <span className="applicants-summary-label">Average match score</span>
-          <strong>{averageScore}%</strong>
-          <span className="applicants-summary-caption">Among sample records</span>
+          <span className="applicants-summary-label">Selected</span>
+          <strong>{applications.filter((application) => application.status === "Selected").length}</strong>
+          <span className="applicants-summary-caption">Current applications</span>
         </article>
       </section>
 
@@ -136,9 +163,11 @@ export default function ApplicantsWorkspace({ onBack, onPostVacancy, vacancy }) 
         <div className="applicants-panel-heading">
           <div className="applicants-panel-title">
             <h2>Candidate applications</h2>
-            <p>Review and manage candidates for this vacancy.</p>
+            <p>Review and manage candidate application statuses.</p>
           </div>
-          <span className="applicants-record-count">{filteredApplicants.length} of {applicants.length} profiles</span>
+          <span className="applicants-record-count">
+            {filteredApplications.length} of {applications.length} applications
+          </span>
         </div>
         <div className="applicants-toolbar">
           <label className="applicants-search">
@@ -158,91 +187,62 @@ export default function ApplicantsWorkspace({ onBack, onPostVacancy, vacancy }) 
             <span className="sr-only">Filter by status</span>
             <select onChange={(event) => setStatusFilter(event.target.value)} value={statusFilter}>
               <option>All statuses</option>
-              {statusOptions.map((status) => <option key={status}>{status}</option>)}
+              {applicationStatuses.map((status) => <option key={status}>{status}</option>)}
             </select>
           </label>
         </div>
-        {filteredApplicants.length ? (
-          <>
-            <div className="applicants-table-scroll">
-              <table className="applicants-table">
-                <thead>
-                  <tr>
-                    <th>Candidate</th>
-                    <th>Email</th>
-                    <th>Applied Date</th>
-                    <th>Match Score</th>
-                    <th>Status</th>
-                    <th>Review</th>
+        {isLoading ? (
+          <p aria-live="polite" className="applicants-empty-state">Loading applications...</p>
+        ) : filteredApplications.length ? (
+          <div className="applicants-table-scroll">
+            <table className="applicants-table">
+              <thead>
+                <tr>
+                  <th>Candidate</th>
+                  <th>Email</th>
+                  <th>Phone</th>
+                  <th>Applied Date</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredApplications.map((application) => (
+                  <tr key={application.id}>
+                    <td className="applicant-name-cell">
+                      <span aria-hidden="true" className="applicant-avatar">
+                        {application.name.split(" ").map((part) => part[0]).join("")}
+                      </span>
+                      <span className="applicant-identity">
+                        <strong>{application.name}</strong>
+                        <small>Candidate</small>
+                      </span>
+                    </td>
+                    <td>{application.email}</td>
+                    <td>{application.phone || "—"}</td>
+                    <td>{formatAppliedDate(application.appliedDate)}</td>
+                    <td>
+                      <select
+                        aria-label={`Status for ${application.name}`}
+                        className={`applicant-status-select ${application.status.toLowerCase()}`}
+                        disabled={updatingId === application.id}
+                        onChange={(event) => handleStatusChange(application.id, event.target.value)}
+                        value={application.status}
+                      >
+                        {applicationStatuses.map((status) => <option key={status}>{status}</option>)}
+                      </select>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {filteredApplicants.map((applicant) => (
-                    <tr key={applicant.email}>
-                      <td className="applicant-name-cell">
-                        <span aria-hidden="true" className="applicant-avatar">
-                          {applicant.name.split(" ").map((part) => part[0]).join("")}
-                        </span>
-                        <span className="applicant-identity">
-                          <strong>{applicant.name}</strong>
-                          <small>Candidate</small>
-                        </span>
-                      </td>
-                      <td>{applicant.email}</td>
-                      <td>{formatAppliedDate(applicant.appliedDate)}</td>
-                      <td>
-                        <span className="applicant-score">{applicant.aiScore}%</span>
-                        <span className="applicant-score-caption">match</span>
-                      </td>
-                      <td><span className={`applicant-status ${applicant.stage.toLowerCase().replaceAll(" ", "-")}`}>{applicant.stage}</span></td>
-                      <td>
-                        <button className="applicant-analysis-link" onClick={() => setAnalysis({ applicant })} type="button">
-                          View analysis <span aria-hidden="true">→</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="applicants-sample-note">
-              Showing preview candidate records. Match scores are assistive only and should not replace a complete human review.
-            </p>
-          </>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <div className="applicants-empty-state">
-            <span aria-hidden="true" className="applicants-empty-icon">
-              <svg viewBox="0 0 20 20">
-                <circle cx="8.5" cy="8.5" r="5.5" />
-                <path d="m13 13 4 4" />
-              </svg>
-            </span>
-            <strong>{applicants.length ? "No matching applicants" : "No applicants yet"}</strong>
-            <p>{applicants.length ? "Try a different name, email, or status filter." : "Applications for this vacancy will appear here once candidates apply."}</p>
-            {applicants.length > 0 && (
-              <button className="applicant-analysis-link" onClick={() => {
-                setSearchTerm("");
-                setStatusFilter("All statuses");
-              }} type="button">
-                Clear filters
-              </button>
-            )}
+            <strong>{applications.length ? "No matching applicants" : "No applicants yet"}</strong>
+            <p>{applications.length ? "Try a different name, email, or status filter." : "Add an applicant to get started."}</p>
           </div>
         )}
       </section>
-
-      {analysis && (
-        <div className="recruitment-dialog-backdrop" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setAnalysis(null);
-        }}>
-          <AnalysisDialog
-            applicant={analysis.applicant}
-            applicants={applicants}
-            onClose={() => setAnalysis(null)}
-            vacancy={vacancy}
-          />
-        </div>
-      )}
     </>
   );
 }

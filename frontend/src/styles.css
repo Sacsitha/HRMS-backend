@@ -1071,6 +1071,17 @@ tbody tr:not(.total-row):hover {
   margin-bottom: 22px;
 }
 
+.interview-api-notice {
+  margin-bottom: 18px;
+  border: 1px solid #cfe3e8;
+  border-radius: 7px;
+  background: #f2fafb;
+  color: #476772;
+  padding: 11px 14px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .interview-back-button {
   display: grid;
   width: 32px;
@@ -1203,6 +1214,17 @@ tbody tr:not(.total-row):hover {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 16px;
+}
+
+.interview-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  border-top: 1px solid #edf1f4;
+  padding: 12px;
+  color: #687784;
+  font-size: 11px;
 }
 
 .interview-summary-card {
@@ -2656,3 +2678,297 @@ tbody tr:not(.total-row):hover {
       gap: 8px;
     }
   }
+
+  .authentication-page {
+    display: grid;
+    min-height: 100vh;
+    place-items: center;
+    background:
+      radial-gradient(circle at 15% 15%, rgb(20 146 168 / 9%), transparent 34%),
+      #f4f7f9;
+    padding: 24px;
+  }
+
+  .authentication-card {
+    width: min(100%, 430px);
+    border: 1px solid #e4eaee;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 16px 45px rgb(35 55 68 / 9%);
+    padding: 34px;
+  }
+
+  .authentication-brand {
+    display: inline-block;
+    margin: 0 0 30px;
+  }
+
+  .authentication-card > .eyebrow {
+    margin-bottom: 8px;
+    color: var(--brand-dark);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+  }
+
+  .authentication-card h1 {
+    margin: 0;
+    color: #263640;
+    font-size: 25px;
+  }
+
+  .authentication-description {
+    margin: 9px 0 24px;
+    color: #72818c;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .authentication-form {
+    display: grid;
+    gap: 15px;
+  }
+
+  .authentication-form .field {
+    margin: 0;
+  }
+
+  .authentication-form .field input {
+    height: 42px;
+    font-size: 13px;
+  }
+
+  .authentication-hint {
+    margin: -3px 0 0;
+    color: #798792;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  .authentication-submit {
+    width: 100%;
+    min-height: 42px;
+    margin-top: 3px;
+  }
+
+  .authentication-back-button {
+    border: 0;
+    background: transparent;
+    color: #526875;
+    padding: 5px;
+    font-size: 12px;
+  }
+
+  .authentication-back-button:hover {
+    color: var(--brand-dark);
+    text-decoration: underline;
+  }
+
+  .authentication-back-button:disabled {
+    cursor: wait;
+  }
+
+  .backend-unavailable {
+    display: grid;
+    max-width: 780px;
+    justify-items: start;
+    gap: 12px;
+    padding: 34px;
+  }
+
+  .backend-unavailable-icon {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    place-items: center;
+    border-radius: 50%;
+    background: #fff5df;
+    color: #936b20;
+    font-size: 18px;
+    font-weight: 700;
+  }
+
+  .backend-unavailable .eyebrow {
+    margin: 0;
+  }
+
+  .backend-unavailable h1 {
+    margin: 0;
+    color: #263640;
+    font-size: 24px;
+  }
+
+  .backend-unavailable > p:not(.eyebrow) {
+    max-width: 620px;
+    margin: 0;
+    color: #687783;
+    font-size: 13px;
+    line-height: 1.7;
+  }
+
+  .backend-unavailable-note {
+    border-top: 1px solid #e8edf0;
+    color: #89959d;
+    padding-top: 13px;
+    font-size: 11px;
+    line-height: 1.6;
+  }
+
+  .api-state-panel {
+    display: grid;
+    max-width: 700px;
+    justify-items: start;
+    gap: 12px;
+    padding: 30px;
+  }
+
+  .api-state-panel h1 {
+    margin: 0;
+    color: #263640;
+    font-size: 22px;
+  }
+
+  .api-state-panel p:not(.eyebrow) {
+    margin: 0;
+    color: #687783;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .api-state-panel .eyebrow {
+    margin: 0;
+  }
+
+  .api-inline-error {
+    border: 1px solid #f2d3d0;
+    border-radius: 6px;
+    background: #fff6f5;
+    color: #9a3931;
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+
+  .sidebar-profile .profile-copy span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .profile-menu {
+    border: 1px solid #e1e8ec;
+    border-radius: 5px;
+    padding: 6px 8px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  .profile-menu:hover:not(:disabled) {
+    border-color: #bfd4db;
+    background: #f6fafb;
+    color: var(--brand-dark);
+  }
+
+  .profile-menu:disabled {
+    cursor: wait;
+  }
+
+  .mobile-logout {
+    display: none;
+  }
+
+  @media (max-width: 760px) {
+    .mobile-logout {
+      display: block;
+      border: 1px solid #e1e8ec;
+      border-radius: 5px;
+      background: #fff;
+      color: #526875;
+      padding: 7px 9px;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+
+    .mobile-logout:disabled {
+      cursor: wait;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .authentication-page {
+      padding: 15px;
+    }
+
+    .authentication-card {
+      padding: 25px 20px;
+    }
+
+    .mobile-header {
+      gap: 7px;
+      padding-right: 10px;
+      padding-left: 10px;
+    }
+
+    .mobile-nav-select {
+      max-width: 125px;
+    }
+
+    .workspace {
+      padding-top: 24px;
+    }
+  }
+
+.vacancy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.vacancy-actions .button {
+  min-height: 25px;
+  padding: 3px 8px;
+  font-size: 9px;
+}
+
+.api-inline-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.applicants-add-form {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding: 18px;
+}
+
+.applicants-add-form h2 {
+  margin: 0;
+  color: #273641;
+  font-size: 14px;
+}
+
+.applicants-add-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.applicant-status-select {
+  max-width: 150px;
+  border: 1px solid #dfe7eb;
+  border-radius: 5px;
+  background: #fff;
+  color: #52616c;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 10px;
+}
+
+@media (max-width: 760px) {
+  .applicants-add-fields {
+    grid-template-columns: 1fr;
+  }
+}

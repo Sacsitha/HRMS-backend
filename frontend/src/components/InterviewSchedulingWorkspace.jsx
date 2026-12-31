@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 const monthFormatter = new Intl.DateTimeFormat("en", {
   month: "long",
@@ -53,7 +53,7 @@ function CalendarPanel({
   onFilterChange,
   onMonthChange,
   onSelectDate,
-  roleOptions,
+  vacancies,
   selectedDate,
 }) {
   const calendarDays = getCalendarDays(month);
@@ -88,7 +88,7 @@ function CalendarPanel({
           if (!date) return <span aria-hidden="true" className="calendar-empty-day" key={`empty-${index}`} />;
           const day = Number(date.slice(-2));
           const isSelected = selectedDate === date;
-          const isHighlighted = isSelected || (!selectedDate && date === "2026-10-16");
+          const isHighlighted = isSelected;
 
           return (
             <button
@@ -116,7 +116,7 @@ function CalendarPanel({
           <span>Job Vacancy</span>
           <select name="filterVacancy" onChange={(event) => onFilterChange("vacancy", event.target.value)} value={filters.vacancy}>
             <option value="all">All vacancies</option>
-            {roleOptions.map((role) => <option key={role} value={role}>{role}</option>)}
+            {vacancies.map((vacancy) => <option key={vacancy.id} value={vacancy.id}>{vacancy.title}</option>)}
           </select>
         </label>
         <label className="interview-filter-field">
@@ -140,8 +140,12 @@ function CalendarPanel({
   );
 }
 
-function InterviewRows({ interviews, onUpdateStatus }) {
+function InterviewRows({ interviews, isLoading, onEditInterview, onUpdateStatus }) {
   const [openActions, setOpenActions] = useState(null);
+
+  if (isLoading) {
+    return <div aria-live="polite" className="interview-empty-state">Loading interviews...</div>;
+  }
 
   if (!interviews.length) {
     return (
@@ -207,6 +211,10 @@ function InterviewRows({ interviews, onUpdateStatus }) {
                     {interview.status === "Upcoming" ? (
                       <>
                         <button onClick={() => {
+                          onEditInterview(interview);
+                          setOpenActions(null);
+                        }} type="button">Edit interview</button>
+                        <button onClick={() => {
                           onUpdateStatus(interview.id, "Completed");
                           setOpenActions(null);
                         }} type="button">Mark completed</button>
@@ -231,32 +239,56 @@ function InterviewRows({ interviews, onUpdateStatus }) {
 
 export default function InterviewSchedulingWorkspace({
   interviews,
+  error,
+  isLoading,
   onBack,
+  onEditInterview,
   onOpenSchedule,
+  onApplyFilters,
+  onPageChange,
+  onRetry,
   onUpdateStatus,
+  pagination,
   summary,
+  successMessage,
   vacancies,
 }) {
-  const [month, setMonth] = useState(new Date(2026, 9, 1));
+  const [month, setMonth] = useState(() => {
+    const today = new Date();
+    return new Date(today.getFullYear(), today.getMonth(), 1);
+  });
   const [selectedDate, setSelectedDate] = useState("");
   const [activeTab, setActiveTab] = useState("Upcoming");
   const [draftFilters, setDraftFilters] = useState({ vacancy: "all", status: "all", dateRange: "all" });
   const [filters, setFilters] = useState({ vacancy: "all", status: "all", dateRange: "all" });
 
-  const filteredInterviews = useMemo(() => interviews.filter((interview) => {
-    if (filters.status === "all" && interview.status !== activeTab) return false;
-    if (filters.vacancy !== "all" && interview.jobRole !== filters.vacancy) return false;
-    if (filters.status !== "all" && interview.status !== filters.status) return false;
-    if (filters.dateRange === "month" &&
-        (Number(interview.date.slice(0, 4)) !== month.getFullYear() ||
-          Number(interview.date.slice(5, 7)) !== month.getMonth() + 1)) return false;
-    if (filters.dateRange === "selected" && interview.date !== selectedDate) return false;
-    return true;
-  }), [activeTab, filters, interviews, month, selectedDate]);
+  function currentQuery(nextFilters = filters, tab = activeTab) {
+    const statusName = nextFilters.status === "all" ? tab : nextFilters.status;
+    const query = {
+      page: 1,
+      status: { Upcoming: "Scheduled", Completed: "Completed", Cancelled: "Cancelled" }[statusName],
+      vacancyId: nextFilters.vacancy === "all" ? "" : nextFilters.vacancy,
+      from: "",
+      to: "",
+    };
+
+    if (nextFilters.dateRange === "month") {
+      query.from = new Date(month.getFullYear(), month.getMonth(), 1).toISOString();
+      query.to = new Date(month.getFullYear(), month.getMonth() + 1, 1).toISOString();
+    } else if (nextFilters.dateRange === "selected" && selectedDate) {
+      const [year, monthNumber, day] = selectedDate.split("-").map(Number);
+      query.from = new Date(year, monthNumber - 1, day).toISOString();
+      query.to = new Date(year, monthNumber - 1, day + 1).toISOString();
+    }
+
+    return query;
+  }
 
   function applyFilters(event) {
     event.preventDefault();
     setFilters(draftFilters);
+    if (draftFilters.status !== "all") setActiveTab(draftFilters.status);
+    onApplyFilters(currentQuery(draftFilters));
   }
 
   function clearFilters() {
@@ -264,24 +296,20 @@ export default function InterviewSchedulingWorkspace({
     setDraftFilters(clearedFilters);
     setFilters(clearedFilters);
     setSelectedDate("");
+    onApplyFilters(currentQuery(clearedFilters));
   }
 
   function changeTab(tab) {
     setActiveTab(tab);
-    if (filters.status !== "all") {
-      const clearedStatus = { ...filters, status: "all" };
-      setFilters(clearedStatus);
-      setDraftFilters(clearedStatus);
-    }
+    const clearedStatus = { ...filters, status: "all" };
+    setFilters(clearedStatus);
+    setDraftFilters(clearedStatus);
+    onApplyFilters(currentQuery(clearedStatus, tab));
   }
-
-  const roleOptions = [...new Set([
-    ...vacancies.map((vacancy) => vacancy.title),
-    ...interviews.map((interview) => interview.jobRole),
-  ])];
 
   return (
     <>
+      {successMessage && <p className="notice notice-success" role="status">{successMessage}</p>}
       <div className="interview-page-heading">
         <button aria-label="Back to Recruitment" className="interview-back-button" onClick={onBack} type="button">
           <span aria-hidden="true">←</span>
@@ -291,17 +319,21 @@ export default function InterviewSchedulingWorkspace({
           <h1>Interview Scheduling</h1>
           <p className="page-description">Schedule and manage interviews for candidates</p>
         </div>
-        <button className="button button-primary interview-schedule-button" onClick={onOpenSchedule} type="button">
+        <button
+          className="button button-primary interview-schedule-button"
+          onClick={onOpenSchedule}
+          type="button"
+        >
           <span aria-hidden="true">+</span> Schedule Interview
         </button>
       </div>
 
       <section aria-label="Interview summary" className="interview-summary-grid">
         {[
-          ["Total Interviews", summary.total, "All Interviews", "total"],
-          ["Upcoming", summary.upcoming, "Scheduled Interviews", "upcoming"],
-          ["Completed", summary.completed, "Finished Reviews", "completed"],
-          ["Cancelled", summary.cancelled, "Cancelled interviews", "cancelled"],
+          ["Total Interviews", summary?.total ?? "—", "All Interviews", "total"],
+          ["Upcoming", summary?.upcoming ?? "—", "Scheduled Interviews", "upcoming"],
+          ["Completed", summary?.completed ?? "—", "Finished Reviews", "completed"],
+          ["Cancelled", summary?.cancelled ?? "—", "Cancelled interviews", "cancelled"],
         ].map(([label, value, caption, tone]) => (
           <article className={`interview-summary-card ${tone}`} key={label}>
             <h2>{label}</h2>
@@ -322,7 +354,7 @@ export default function InterviewSchedulingWorkspace({
             onMonthChange={setMonth}
             onSelectDate={setSelectedDate}
             selectedDate={selectedDate}
-            roleOptions={roleOptions}
+            vacancies={vacancies}
           />
         </form>
         <section aria-label="Scheduled interviews" className="interview-list-panel">
@@ -340,7 +372,39 @@ export default function InterviewSchedulingWorkspace({
               </button>
             ))}
           </div>
-          <InterviewRows interviews={filteredInterviews} onUpdateStatus={onUpdateStatus} />
+          <InterviewRows
+            interviews={interviews}
+            isLoading={isLoading}
+            onEditInterview={onEditInterview}
+            onUpdateStatus={onUpdateStatus}
+          />
+          {error && (
+            <div className="api-inline-error" role="alert">
+              <span>{error}</span>
+              <button className="button button-secondary" onClick={onRetry} type="button">Retry</button>
+            </div>
+          )}
+          {pagination?.totalPages > 1 && (
+            <div aria-label="Interview pages" className="interview-pagination">
+              <button
+                className="button button-secondary"
+                disabled={pagination.page <= 1 || isLoading}
+                onClick={() => onPageChange(pagination.page - 1)}
+                type="button"
+              >
+                Previous
+              </button>
+              <span>Page {pagination.page} of {pagination.totalPages}</span>
+              <button
+                className="button button-secondary"
+                disabled={pagination.page >= pagination.totalPages || isLoading}
+                onClick={() => onPageChange(pagination.page + 1)}
+                type="button"
+              >
+                Next
+              </button>
+            </div>
+          )}
         </section>
       </div>
 

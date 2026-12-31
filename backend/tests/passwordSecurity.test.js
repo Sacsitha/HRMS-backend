@@ -208,6 +208,59 @@ test("reset requests use the same response for known and unknown accounts", asyn
     }
 });
 
+test("login OTP delivery prints codes only in development", async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    const twilioEnvironment = [
+        "TWILIO_ACCOUNT_SID",
+        "TWILIO_AUTH_TOKEN",
+        "TWILIO_FROM_NUMBER"
+    ];
+    const originalTwilioEnvironment = Object.fromEntries(
+        twilioEnvironment.map((key) => [key, process.env[key]])
+    );
+    const originalLog = console.log;
+    const printed = [];
+
+    try {
+        process.env.NODE_ENV = "development";
+        console.log = (...args) => printed.push(args.join(" "));
+
+        await otpDelivery.sendEmailOtp("alex@example.com", "123456");
+        await otpDelivery.sendSmsOtp("+15550100100", "654321");
+
+        assert.deepEqual(printed, [
+            "[Development] Email OTP for alex@example.com: 123456",
+            "[Development] SMS OTP for +15550100100: 654321"
+        ]);
+
+        printed.length = 0;
+        process.env.NODE_ENV = "production";
+        for (const key of twilioEnvironment) {
+            delete process.env[key];
+        }
+
+        await assert.rejects(
+            otpDelivery.sendSmsOtp("+15550100100", "654321"),
+            /SMS delivery is not configured/
+        );
+        assert.deepEqual(printed, []);
+    } finally {
+        console.log = originalLog;
+        if (originalNodeEnv === undefined) {
+            delete process.env.NODE_ENV;
+        } else {
+            process.env.NODE_ENV = originalNodeEnv;
+        }
+        for (const [key, value] of Object.entries(originalTwilioEnvironment)) {
+            if (value === undefined) {
+                delete process.env[key];
+            } else {
+                process.env[key] = value;
+            }
+        }
+    }
+});
+
 test("password reset email keeps the one-time token in the URL fragment", async () => {
     const originalTransport = nodemailer.createTransport;
     const environment = [

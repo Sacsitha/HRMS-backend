@@ -52,7 +52,15 @@ function NavIcon({ name }) {
   );
 }
 
-export default function Sidebar({ activeView, onNavigate }) {
+export default function Sidebar({ activeView, isLoggingOut, onLogout, onNavigate, profile }) {
+  const initials = (profile?.fullName || "HRMS user")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase() || "HR";
+
   return (
     <aside className="sidebar">
       <a className="brand" href="#" onClick={() => onNavigate("dashboard")}>
@@ -108,13 +116,13 @@ export default function Sidebar({ activeView, onNavigate }) {
       </nav>
 
       <div className="sidebar-profile">
-        <div aria-hidden="true" className="avatar">JD</div>
+        <div aria-hidden="true" className="avatar">{initials}</div>
         <div className="profile-copy">
-          <strong>Jane Doe</strong>
-          <span>HR Manager</span>
+          <strong>{profile?.fullName || "HRMS user"}</strong>
+          <span>{profile?.email || "Signed in"}</span>
         </div>
-        <button aria-label="Open profile menu" className="profile-menu" type="button">
-          ···
+        <button aria-label="Sign out" className="profile-menu" disabled={isLoggingOut} onClick={onLogout} type="button">
+          {isLoggingOut ? "..." : "Sign out"}
         </button>
       </div>
     </aside>

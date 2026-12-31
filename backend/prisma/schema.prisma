@@ -275,17 +275,25 @@ model EmployeeProfileAudit {
 }
 
 model JobVacancy {
-  vacancyId      Int              @id @default(autoincrement()) @map("vacancy_id")
-  departmentId   Int              @map("department_id")
-  positionId     Int?             @map("position_id")
-  jobTitle       String           @map("job_title") @db.VarChar(150)
-  jobDescription String?          @map("job_description") @db.Text
-  requirements   String?          @db.Text
-  status         VacancyStatus    @default(Draft)
-  publishedAt    DateTime?        @map("published_at") @db.Timestamp(0)
-  department     Department       @relation(fields: [departmentId], references: [departmentId], onDelete: Restrict)
-  position       JobPosition?     @relation(fields: [positionId], references: [positionId], onDelete: SetNull)
-  applications   JobApplication[]
+  vacancyId         Int              @id @default(autoincrement()) @map("vacancy_id")
+  departmentId      Int              @map("department_id")
+  positionId        Int?             @map("position_id")
+  jobTitle          String           @map("job_title") @db.VarChar(150)
+  jobDescription    String?          @map("job_description") @db.Text
+  requirements      String?          @db.Text
+  numberOfVacancies Int              @default(1) @map("number_of_vacancies")
+  environmentType   String?          @map("environment_type") @db.VarChar(30)
+  workMode          String?          @map("work_mode") @db.VarChar(30)
+  location          String?          @db.VarChar(150)
+  experience        String?          @db.VarChar(150)
+  salaryRange       String?          @map("salary_range") @db.VarChar(100)
+  applicationDeadline DateTime?      @map("application_deadline") @db.Date
+  hiringManager     String?          @map("hiring_manager") @db.VarChar(150)
+  status            VacancyStatus    @default(Draft)
+  publishedAt       DateTime?        @map("published_at") @db.Timestamp(0)
+  department        Department       @relation(fields: [departmentId], references: [departmentId], onDelete: Restrict)
+  position          JobPosition?     @relation(fields: [positionId], references: [positionId], onDelete: SetNull)
+  applications      JobApplication[]
 
   @@index([departmentId])
   @@index([positionId])
@@ -381,6 +389,7 @@ model Interview {
   interviewType         String?        @map("interview_type") @db.VarChar(50)
   durationMinutes       Int            @default(60) @map("duration_minutes")
   interviewStatus       String         @default("Scheduled") @map("interview_status") @db.VarChar(50)
+  meetingLocation        String?        @map("meeting_location") @db.VarChar(500)
   feedback              String?        @db.Text
   application           JobApplication @relation(fields: [applicationId], references: [applicationId], onDelete: Restrict)
   interviewer           Employee?      @relation(fields: [interviewerEmployeeId], references: [employeeId], onDelete: SetNull)

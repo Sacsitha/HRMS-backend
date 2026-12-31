@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 function getLocalDate() {
   const today = new Date();
@@ -9,56 +9,55 @@ function getLocalDate() {
   ].join("-");
 }
 
-function getLocalTime() {
-  const now = new Date();
-  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+function localDateTimeValue(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 export default function InterviewScheduleFormWorkspace({
-  interviews,
+  applications,
+  initialInterview,
+  interviewers,
+  isSaving = false,
   onCancel,
-  onSchedule,
-  vacancies,
+  onSave,
 }) {
   const [error, setError] = useState("");
-  const [interviewType, setInterviewType] = useState("");
-  const availableVacancies = useMemo(() => {
-    const openVacancies = vacancies.filter((vacancy) => vacancy.status === "Open");
-    const roles = new Map(openVacancies.map((vacancy) => [vacancy.title, vacancy.title]));
-    interviews.forEach((interview) => {
-      if (!roles.has(interview.jobRole)) roles.set(interview.jobRole, interview.jobRole);
-    });
-    return [...roles.values()];
-  }, [interviews, vacancies]);
+  const [interviewType, setInterviewType] = useState(initialInterview?.type ?? "");
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
-    const candidate = String(values.get("candidate") ?? "").trim();
-    const jobRole = String(values.get("jobRole") ?? "");
-    const date = String(values.get("date") ?? "");
-    const time = String(values.get("time") ?? "");
-    const location = String(values.get("location") ?? "").trim();
-    const today = getLocalDate();
+    const applicationId = Number(values.get("applicationId"));
+    const interviewerEmployeeId = Number(values.get("interviewerEmployeeId"));
+    const dateTime = String(values.get("dateTime") ?? "");
+    const meetingLocation = String(values.get("meetingLocation") ?? "").trim();
 
-    if (!candidate || !jobRole || !date || !time || !interviewType || !location) {
-      setError("Complete all required fields before scheduling the interview.");
+    if (!applicationId || !interviewerEmployeeId || !dateTime || !interviewType || !meetingLocation) {
+      setError("Complete all required fields before saving the interview.");
       return;
     }
-    if (date < today || (date === today && time <= getLocalTime())) {
+
+    const interviewDate = new Date(dateTime);
+    if (!initialInterview && interviewDate <= new Date()) {
       setError("Choose an interview date and time in the future.");
       return;
     }
 
-    onSchedule({
-      candidate,
-      jobRole,
-      date,
-      time,
-      type: interviewType,
-      location,
-      status: "Upcoming",
-    });
+    setError("");
+    try {
+      await onSave({
+        applicationId,
+        interviewerEmployeeId,
+        interviewDate: interviewDate.toISOString(),
+        interviewType,
+        durationMinutes: 60,
+        meetingLocation,
+      });
+    } catch (saveError) {
+      setError(saveError.message || "Unable to save the interview.");
+    }
   }
 
   return (
@@ -73,73 +72,89 @@ export default function InterviewScheduleFormWorkspace({
           <span aria-hidden="true">←</span>
         </button>
         <div>
-          <h1>Interview Scheduling Form</h1>
-          <p className="page-description">Enter the details to schedule a candidate interview.</p>
+          <h1>{initialInterview ? "Update Interview" : "Interview Scheduling Form"}</h1>
+          <p className="page-description">
+            {initialInterview
+              ? "Update the interview details."
+              : "Select an applicant and interviewer, then enter the interview details."}
+          </p>
         </div>
       </div>
 
       <form className="interview-schedule-form" noValidate onSubmit={handleSubmit}>
         <label className="field interview-form-field">
-          <span>Candidate <b>*</b></span>
-          <input
-            autoComplete="name"
-            maxLength={100}
-            name="candidate"
+          <span>Application <b>*</b></span>
+          <select
+            defaultValue={initialInterview?.applicationId ?? ""}
+            disabled={Boolean(initialInterview)}
+            name="applicationId"
             onChange={() => setError("")}
-            placeholder="Enter candidate name"
             required
-          />
+          >
+            <option disabled value="">Select an application</option>
+            {applications.map((application) => (
+              <option key={application.applicationId} value={application.applicationId}>
+                {application.candidate.fullName} · {application.vacancy.jobTitle} · {application.candidate.email}
+              </option>
+            ))}
+          </select>
+          {applications.length === 0 && <small>No applications are available to schedule.</small>}
         </label>
 
         <label className="field interview-form-field">
-          <span>Job Vacancy <b>*</b></span>
-          <select defaultValue="" name="jobRole" onChange={() => setError("")} required>
-            <option disabled value="">Select a job vacancy</option>
-            {availableVacancies.map((vacancy) => (
-              <option key={vacancy} value={vacancy}>{vacancy}</option>
+          <span>Interviewer <b>*</b></span>
+          <select
+            defaultValue={initialInterview?.interviewerEmployeeId ?? ""}
+            name="interviewerEmployeeId"
+            onChange={() => setError("")}
+            required
+          >
+            <option disabled value="">Select an interviewer</option>
+            {interviewers.map((interviewer) => (
+              <option key={interviewer.employeeId} value={interviewer.employeeId}>
+                {interviewer.fullName}{interviewer.email ? ` · ${interviewer.email}` : ""}
+              </option>
             ))}
           </select>
+          {interviewers.length === 0 && <small>No active employees are available as interviewers.</small>}
         </label>
 
         <div className="interview-form-date-time">
           <label className="field interview-form-field">
-            <span>Interview Date <b>*</b></span>
+            <span>Interview Date &amp; Time <b>*</b></span>
             <input
-              min={getLocalDate()}
-              name="date"
+              min={initialInterview ? undefined : `${getLocalDate()}T00:00`}
+              name="dateTime"
               onChange={() => setError("")}
               required
-              type="date"
+              type="datetime-local"
+              defaultValue={localDateTimeValue(initialInterview?.interviewDate)}
             />
           </label>
           <label className="field interview-form-field">
-            <span>Interview Time <b>*</b></span>
-            <input name="time" onChange={() => setError("")} required type="time" />
+            <span>Interview Type <b>*</b></span>
+            <select
+              name="type"
+              onChange={(event) => {
+                setInterviewType(event.target.value);
+                setError("");
+              }}
+              required
+              value={interviewType}
+            >
+              <option disabled value="">Select interview type</option>
+              <option value="Online">Online</option>
+              <option value="On-site">On-site</option>
+            </select>
           </label>
         </div>
 
         <label className="field interview-form-field">
-          <span>Interview Type <b>*</b></span>
-          <select
-            name="type"
-            onChange={(event) => {
-              setInterviewType(event.target.value);
-              setError("");
-            }}
-            required
-            value={interviewType}
-          >
-            <option disabled value="">Select interview type</option>
-            <option value="Online">Online</option>
-            <option value="On-site">On-site</option>
-          </select>
-        </label>
-
-        <label className="field interview-form-field">
           <span>Meeting Link / Location <b>*</b></span>
           <input
-            maxLength={160}
-            name="location"
+            defaultValue={initialInterview?.location ?? ""}
+            maxLength={500}
+            name="meetingLocation"
             onChange={() => setError("")}
             placeholder={interviewType === "On-site" ? "Enter office or meeting room" : "Enter video meeting link"}
             required
@@ -148,8 +163,14 @@ export default function InterviewScheduleFormWorkspace({
 
         {error && <p className="form-error interview-form-error" role="alert">{error}</p>}
         <div className="interview-form-actions">
-          <button className="button button-secondary" onClick={onCancel} type="button">Cancel</button>
-          <button className="button button-primary" type="submit">Schedule Interview</button>
+          <button className="button button-secondary" disabled={isSaving} onClick={onCancel} type="button">Cancel</button>
+          <button
+            className="button button-primary"
+            disabled={isSaving || applications.length === 0 || interviewers.length === 0}
+            type="submit"
+          >
+            {isSaving ? "Saving..." : initialInterview ? "Update Interview" : "Schedule Interview"}
+          </button>
         </div>
       </form>
     </>
