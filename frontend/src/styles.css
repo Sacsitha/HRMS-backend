@@ -185,11 +185,25 @@ textarea:focus-visible {
 }
 
 .profile-menu {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: center;
   margin-left: auto;
-  border: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
-  color: #768391;
-  font-size: 19px;
+  padding: 0 8px;
+  color: #647381;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.profile-menu:hover {
+  background: #f3f9fb;
+  color: var(--brand-dark);
 }
 
 .main-content {

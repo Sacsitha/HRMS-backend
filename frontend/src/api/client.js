@@ -21,6 +21,14 @@ function getErrorMessage(result, status) {
   return `The HRMS request failed (${status}).`;
 }
 
+async function fetchResponse(url, options) {
+  try {
+    return await fetch(url, options);
+  } catch {
+    throw new Error("Unable to connect to the HRMS server. Check that the backend is running.");
+  }
+}
+
 async function send(path, { method = "GET", token, body, headers = {} } = {}) {
   const requestHeaders = new Headers(headers);
   if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
@@ -28,19 +36,14 @@ async function send(path, { method = "GET", token, body, headers = {} } = {}) {
     requestHeaders.set("Content-Type", "application/json");
   }
 
-  let response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method,
-      headers: requestHeaders,
-      credentials: "include",
-      ...(body === undefined
-        ? {}
-        : { body: body instanceof Blob || body instanceof FormData ? body : JSON.stringify(body) }),
-    });
-  } catch {
-    throw new Error("Unable to connect to the HRMS server. Check that the backend is running.");
-  }
+  const response = await fetchResponse(`${API_BASE_URL}${path}`, {
+    method,
+    headers: requestHeaders,
+    credentials: "include",
+    ...(body === undefined
+      ? {}
+      : { body: body instanceof Blob || body instanceof FormData ? body : JSON.stringify(body) }),
+  });
 
   const result = await readResponse(response);
   if (!response.ok) {
@@ -75,7 +78,7 @@ export function uploadEmployeeDocument(employeeId, file, token) {
 }
 
 export async function downloadEmployeeDocument(employeeId, documentId, token) {
-  const response = await fetch(
+  const response = await fetchResponse(
     `${API_BASE_URL}/api/employees/${employeeId}/documents/${documentId}`,
     {
       headers: { Authorization: `Bearer ${token}` },

@@ -468,7 +468,7 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
       company: values.company,
       emergencyName: values.emergencyName,
       relationship: values.relationship,
-      emergencyPhone,
+      emergencyPhone: emergencyNumber,
       emergencyEmail: values.emergencyEmail,
       emergencyAddress: values.emergencyAddress,
       emergencyCity: values.emergencyCity,

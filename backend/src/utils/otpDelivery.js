@@ -1,7 +1,30 @@
 const nodemailer = require("nodemailer");
 const twilio = require("twilio");
 
+function maskRecipient(recipient, isEmail) {
+    if (isEmail) {
+        const separator = recipient.indexOf("@");
+        return separator > 0 ? `${recipient[0]}***${recipient.slice(separator)}` : "***";
+    }
+
+    return `${recipient.slice(0, 3)}***${recipient.slice(-2)}`;
+}
+
+function logDevelopmentOtp(channel, recipient, code, isEmail) {
+    if (process.env.OTP_DELIVERY_MODE !== "console") {
+        return false;
+    }
+    if (process.env.NODE_ENV !== "development") {
+        throw new Error("Console OTP delivery is only allowed in development.");
+    }
+
+    console.info(`[LOCAL OTP ONLY] ${channel} for ${maskRecipient(recipient, isEmail)}: ${code}`);
+    return true;
+}
+
 async function sendEmailOtp(email, code) {
+    if (logDevelopmentOtp("EMAIL", email, code, true)) return;
+
     const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
 
     if (!SMTP_HOST || !SMTP_PORT || !SMTP_FROM || Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)) {
@@ -24,6 +47,8 @@ async function sendEmailOtp(email, code) {
 }
 
 async function sendSmsOtp(phone, code) {
+    if (logDevelopmentOtp("SMS", phone, code, false)) return;
+
     const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } = process.env;
 
     if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM_NUMBER) {
@@ -74,4 +99,9 @@ async function sendPasswordResetEmail(email, token) {
     });
 }
 
-module.exports = { sendEmailOtp, sendSmsOtp, sendPasswordResetEmail };
+module.exports = {
+    sendEmailOtp,
+    sendSmsOtp,
+    sendPasswordResetEmail,
+    logDevelopmentOtp
+};
