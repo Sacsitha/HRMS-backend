@@ -957,7 +957,14 @@ test("profile access is scoped to the user in the active session", async () => {
     prisma.session.findUnique = async () => ({ userId: 7, expiresAt: new Date(Date.now() + 60_000) });
     prisma.employee.findUnique = async (args) => {
         employeeQuery = args;
-        return { employeeId: 23, fullName: "Alex Employee", email: "alex@example.com", phone: null };
+        return {
+            employeeId: 23,
+            fullName: "Alex Employee",
+            email: "alex@example.com",
+            phone: null,
+            department: { name: "Human Resources" },
+            position: { name: "HR Executive" }
+        };
     };
 
     const server = app.listen(0, "127.0.0.1");
@@ -972,7 +979,17 @@ test("profile access is scoped to the user in the active session", async () => {
         assert.equal(anonymous.status, 401);
         assert.equal(authenticated.status, 200);
         assert.deepEqual(employeeQuery.where, { userId: 7 });
+        assert.deepEqual(employeeQuery.select, {
+            employeeId: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            department: { select: { name: true } },
+            position: { select: { name: true } }
+        });
         assert.equal(body.employee.employeeId, 23);
+        assert.deepEqual(body.employee.department, { name: "Human Resources" });
+        assert.deepEqual(body.employee.position, { name: "HR Executive" });
     } finally {
         await new Promise((resolve) => server.close(resolve));
         prisma.session.findUnique = originalSessionLookup;

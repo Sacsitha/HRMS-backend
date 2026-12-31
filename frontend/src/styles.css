@@ -329,6 +329,17 @@ p {
   color: #315564;
 }
 
+.notice-error {
+  margin-bottom: 18px;
+  border-color: #f2c7ca;
+  background: #fff1f1;
+  color: #80383d;
+}
+
+.notice-error strong {
+  color: #9c343b;
+}
+
 .notice-success {
   margin-top: 16px;
   border-color: #c7f1df;
@@ -763,6 +774,43 @@ tbody tr:not(.total-row):hover {
 .placeholder > span {
   color: #929eaa;
   font-size: 10px;
+}
+
+.api-page-error {
+  max-width: 520px;
+  margin: 8px 0;
+  color: #a53d45;
+  font-size: 11px;
+}
+
+.dashboard-summary-grid {
+  display: grid;
+  width: min(100%, 700px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0;
+}
+
+.dashboard-summary-item {
+  display: grid;
+  min-height: 76px;
+  align-content: center;
+  gap: 8px;
+  border: 1px solid #e8edf2;
+  border-radius: 8px;
+  background: #fbfcfd;
+  padding: 10px;
+  text-align: left;
+}
+
+.dashboard-summary-item span {
+  color: #788694;
+  font-size: 9px;
+}
+
+.dashboard-summary-item strong {
+  color: #202c3d;
+  font-size: 19px;
 }
 
 .sr-only {
@@ -1562,7 +1610,7 @@ tbody tr:not(.total-row):hover {
   white-space: normal !important;
 }
 
-.report-sample-notice {
+.report-connection-notice {
   display: flex;
   align-items: flex-start;
   gap: 9px;
@@ -1575,7 +1623,7 @@ tbody tr:not(.total-row):hover {
   line-height: 1.5;
 }
 
-.report-sample-notice strong {
+.report-connection-notice strong {
   color: #315564;
   white-space: nowrap;
 }
@@ -1675,10 +1723,6 @@ tbody tr:not(.total-row):hover {
 .report-preview-close:hover {
   background: #f5f8fa;
   color: #263440;
-}
-
-.report-preview-modal > .report-sample-notice {
-  margin: 15px 24px 0;
 }
 
 .report-summary-grid {
@@ -1862,6 +1906,10 @@ tbody tr:not(.total-row):hover {
     grid-template-columns: 1fr;
   }
 
+  .dashboard-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .enroll-layout {
     grid-template-columns: 1fr;
   }
@@ -1951,12 +1999,6 @@ tbody tr:not(.total-row):hover {
 
   .report-preview-heading {
     padding: 16px 15px 13px;
-  }
-
-  .report-preview-modal > .report-sample-notice {
-    flex-direction: column;
-    gap: 2px;
-    margin: 12px 15px 0;
   }
 
   .report-summary-grid {
@@ -2143,6 +2185,14 @@ tbody tr:not(.total-row):hover {
   font-size: clamp(24px, 2.2vw, 30px);
   font-weight: 700;
   letter-spacing: -0.8px;
+}
+
+.report-api-unavailable {
+  display: inline-block;
+  margin-bottom: 10px;
+  color: #8a6670;
+  font-size: 9px;
+  font-weight: 700;
 }
 
 .settings-page-heading p {

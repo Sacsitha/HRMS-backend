@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { apiRequest } from "../api.js";
 
 const STORAGE_KEY = "hrms-employee-settings";
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
 const MAX_PHOTO_SIZE = 2 * 1024 * 1024;
 const MAX_SOURCE_PHOTO_SIZE = 5 * 1024 * 1024;
 const MAX_PHOTO_DIMENSION = 512;
@@ -49,16 +49,6 @@ function readSettings() {
     };
   } catch {
     return defaultSettings;
-  }
-}
-
-async function readResponse(response) {
-  const text = await response.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error("The HRMS API returned an unreadable response.");
   }
 }
 
@@ -120,12 +110,17 @@ function getCurrentDeviceName() {
   return `${browser} on ${platform}`;
 }
 
-export default function EmployeeSettings() {
+export default function EmployeeSettings({ onSignedOut }) {
   const [settings, setSettings] = useState(readSettings);
   const [profile, setProfile] = useState(null);
   const [profileStatus, setProfileStatus] = useState("loading");
   const [profileError, setProfileError] = useState("");
   const [profileRetry, setProfileRetry] = useState(0);
+  const [profileDraft, setProfileDraft] = useState({ fullName: "", phone: "" });
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSaveError, setProfileSaveError] = useState("");
+  const [profileSaveMessage, setProfileSaveMessage] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
   const [password, setPassword] = useState({
     currentPassword: "",
@@ -147,17 +142,15 @@ export default function EmployeeSettings() {
     const controller = new AbortController();
     async function loadProfile() {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/employees/me`, {
-          credentials: "include",
-          headers: { Accept: "application/json" },
-          signal: controller.signal,
-        });
-        const body = await readResponse(response);
-        if (!response.ok) {
-          throw new Error(body.error || `Unable to load your profile (${response.status}).`);
-        }
+        const body = await apiRequest("/api/employees/me", { signal: controller.signal });
         setProfile(body.employee ?? null);
         setProfileStatus(body.employee ? "loaded" : "error");
+        if (body.employee) {
+          setProfileDraft({
+            fullName: body.employee.fullName || "",
+            phone: body.employee.phone || "",
+          });
+        }
         if (!body.employee) setProfileError("The HRMS API did not return an employee profile.");
       } catch (error) {
         if (error.name === "AbortError") return;
@@ -218,6 +211,36 @@ export default function EmployeeSettings() {
     saveSettings({ ...settings, photo: "" });
   }
 
+  async function saveProfile(event) {
+    event.preventDefault();
+    setProfileSaving(true);
+    setProfileSaveError("");
+    setProfileSaveMessage("");
+    try {
+      const response = await apiRequest("/api/employees/me", {
+        method: "PATCH",
+        body: {
+          fullName: profileDraft.fullName.trim(),
+          phone: profileDraft.phone.trim() || null,
+        },
+      });
+      if (!response.employee) {
+        throw new Error("The HRMS API did not return the updated employee profile.");
+      }
+      setProfile(response.employee);
+      setProfileDraft({
+        fullName: response.employee.fullName || "",
+        phone: response.employee.phone || "",
+      });
+      setEditingProfile(false);
+      setProfileSaveMessage(response.message || "Your profile has been updated.");
+    } catch (error) {
+      setProfileSaveError(error.message || "Unable to update your employee profile.");
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
   async function changePassword(event) {
     event.preventDefault();
     setPasswordError("");
@@ -237,19 +260,13 @@ export default function EmployeeSettings() {
 
     setPasswordSaving(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/auth/change-password`, {
+      const body = await apiRequest("/api/auth/change-password", {
         method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
+        body: {
           currentPassword: password.currentPassword,
           newPassword: password.newPassword,
-        }),
+        },
       });
-      const body = await readResponse(response);
-      if (!response.ok) {
-        throw new Error(body.error || `Unable to change your password (${response.status}).`);
-      }
       setPassword({ currentPassword: "", newPassword: "", confirmPassword: "" });
       setPasswordMessage(body.message || "Your password has been changed.");
     } catch (error) {
@@ -264,16 +281,11 @@ export default function EmployeeSettings() {
     setLogoutError("");
     setLogoutState("signing-out");
     try {
-      const response = await fetch(`${API_BASE_URL}/api/auth/logout`, {
+      await apiRequest("/api/auth/logout", {
         method: "POST",
-        credentials: "include",
-        headers: { Accept: "application/json" },
       });
-      const body = await readResponse(response);
-      if (!response.ok) {
-        throw new Error(body.error || `Unable to sign out (${response.status}).`);
-      }
       setLogoutState("signed-out");
+      onSignedOut?.();
     } catch (error) {
       setLogoutState("idle");
       setLogoutError(error.message || "Unable to sign out this device. Please try again.");
@@ -313,7 +325,7 @@ export default function EmployeeSettings() {
           {isManager && <a href="#team-settings-section"><span aria-hidden="true">▦</span> Team Setting</a>}
           <div className="settings-nav-note">
             <span aria-hidden="true">🔒</span>
-            <p>Employee records are read-only. Settings only apply to your account.</p>
+            <p>Only the personal fields supported by the HRMS API can be changed here.</p>
           </div>
         </nav>
 
@@ -323,8 +335,24 @@ export default function EmployeeSettings() {
               <div>
                 <span className="settings-eyebrow">PERSONAL INFORMATION</span>
                 <h2 id="settings-profile">Profile</h2>
-                <p>Your employee details are read-only. Contact HR to update them.</p>
+                <p>Update the personal details supported by your HRMS account.</p>
               </div>
+              <button
+                className="button button-secondary"
+                disabled={profileStatus !== "loaded" || profileSaving}
+                onClick={() => {
+                  setProfileSaveError("");
+                  setProfileSaveMessage("");
+                  setProfileDraft({
+                    fullName: profile?.fullName || "",
+                    phone: profile?.phone || "",
+                  });
+                  setEditingProfile((current) => !current);
+                }}
+                type="button"
+              >
+                {editingProfile ? "Cancel editing" : "Edit profile"}
+              </button>
             </div>
 
             <div className="settings-profile-content">
@@ -358,13 +386,45 @@ export default function EmployeeSettings() {
               </div>
 
               <div className="settings-profile-grid">
-                <ReadOnlyField label="Display name" value={name} />
                 <ReadOnlyField label="Email address" value={email} />
                 <ReadOnlyField label="Department" value={displayValue(profile?.department?.name ?? profile?.departmentName)} />
                 <ReadOnlyField label="Job position" value={displayValue(profile?.position?.name ?? profile?.positionName)} />
                 <ReadOnlyField label="Employee ID" value={employeeId} />
+                {!editingProfile && <ReadOnlyField label="Display name" value={name} />}
+                {!editingProfile && <ReadOnlyField label="Phone" value={displayValue(profile?.phone)} />}
               </div>
             </div>
+            {editingProfile && (
+              <form className="settings-password-form" onSubmit={saveProfile}>
+                <div className="settings-password-fields">
+                  <label className="settings-field">
+                    <span>Display name</span>
+                    <input
+                      autoComplete="name"
+                      maxLength={150}
+                      onChange={(event) => setProfileDraft((current) => ({ ...current, fullName: event.target.value }))}
+                      required
+                      value={profileDraft.fullName}
+                    />
+                  </label>
+                  <label className="settings-field">
+                    <span>Phone</span>
+                    <input
+                      autoComplete="tel"
+                      maxLength={20}
+                      onChange={(event) => setProfileDraft((current) => ({ ...current, phone: event.target.value }))}
+                      type="tel"
+                      value={profileDraft.phone}
+                    />
+                  </label>
+                </div>
+                {profileSaveError && <p className="settings-inline-error" role="alert">{profileSaveError}</p>}
+                <button className="button button-primary settings-save-button" disabled={profileSaving} type="submit">
+                  {profileSaving ? "Saving…" : "Save profile"}
+                </button>
+              </form>
+            )}
+            {profileSaveMessage && <p className="settings-inline-success" role="status">{profileSaveMessage}</p>}
             {profileStatus === "error" && (
               <div className="settings-profile-error">
                 <p className="settings-inline-error" role="alert">{profileError}</p>
@@ -542,11 +602,8 @@ export default function EmployeeSettings() {
                 <span className="settings-readonly-badge">READ ONLY</span>
               </div>
               <div className="settings-team-values">
-                <ReadOnlyField label="Default work hours" value="09:00 AM to 06:00 PM" />
-                <ReadOnlyField label="Late arrival grace period" value="15 minutes" />
-                <ReadOnlyField label="Leave approval workflow" value="Direct / HR approval" />
+                <p className="settings-field-note">Team policy settings are not available from the current HRMS API.</p>
               </div>
-              <p className="settings-field-note">These policy values are for reference and are not editable from this page.</p>
             </section>
           )}
           <p aria-live="polite" className="settings-save-message">{saveMessage}</p>

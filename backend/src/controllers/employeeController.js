@@ -110,7 +110,9 @@ async function getOwnProfile(req, res) {
                 employeeId: true,
                 fullName: true,
                 email: true,
-                phone: true
+                phone: true,
+                department: { select: { name: true } },
+                position: { select: { name: true } }
             }
         });
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { strToU8, zipSync } from "fflate";
+import { apiRequest } from "../api.js";
 import {
-  createReport,
   formatReportValue,
   months,
   reportTypes,
@@ -261,11 +261,6 @@ function ReportPreview({ report, downloadError, onClose, onDownload }) {
           </button>
         </header>
 
-        <div className="report-sample-notice">
-          <strong>Temporary sample report</strong>
-          <span>These figures are demo data generated for the selected month and year.</span>
-        </div>
-
         <div className="report-summary-grid">
           {report.summary.map((metric) => (
             <article className="report-summary-card" key={metric.label}>
@@ -320,13 +315,109 @@ export default function ReportsWorkspace({ reports, onGenerate }) {
   const [selectedYear, setSelectedYear] = useState("");
   const [previewReport, setPreviewReport] = useState(null);
   const [downloadError, setDownloadError] = useState("");
+  const [generationError, setGenerationError] = useState("");
+  const [generatingId, setGeneratingId] = useState("");
   const selectedPeriod = selectedMonth && selectedYear
     ? `${months[Number(selectedMonth) - 1]} ${selectedYear}`
     : "";
 
-  function generateReport(reportType) {
-    if (!selectedPeriod) return;
-    onGenerate(createReport(reportType, selectedMonth, selectedYear));
+  async function generateReport(reportType) {
+    setGenerationError("");
+    if (!selectedPeriod || !reportType.apiPath) return;
+
+    setGeneratingId(reportType.id);
+    try {
+      const month = String(selectedMonth).padStart(2, "0");
+      const query = new URLSearchParams(
+        reportType.id === "attendance" ? {} : { page: "1", pageSize: "100" },
+      );
+      if (reportType.id === "attendance") {
+        query.set("month", String(Number(selectedMonth)));
+        query.set("year", selectedYear);
+      } else if (reportType.id === "leave") {
+        const from = `${selectedYear}-${month}-01`;
+        const to = `${selectedYear}-${month}-${String(
+          new Date(Number(selectedYear), Number(selectedMonth), 0).getDate(),
+        ).padStart(2, "0")}`;
+        query.set("from", from);
+        query.set("to", to);
+      }
+
+      const response = await apiRequest(`${reportType.apiPath}?${query}`);
+      const data = response?.data;
+      const isAttendanceReport = reportType.id === "attendance";
+      const isLeaveReport = reportType.id === "leave";
+      const recordsKey = isLeaveReport ? "leaveRequests" : "employees";
+      const records = isAttendanceReport ? data : data?.[recordsKey];
+      const total = isAttendanceReport ? records?.length : data?.total;
+      if (!Array.isArray(records) || !Number.isSafeInteger(total)) {
+        throw new Error("The HRMS API returned an unexpected report format.");
+      }
+
+      const rows = isAttendanceReport
+        ? records.map((record) => ({
+            employeeId: record.employeeId,
+            date: typeof record.date === "string" ? record.date.slice(0, 10) : "",
+            checkIn: record.checkIn,
+            checkOut: record.checkOut,
+            hoursWorked: record.hoursWorked,
+            status: record.status,
+          }))
+        : isLeaveReport
+        ? records.map((record) => ({
+            id: record.id,
+            leaveTypeId: record.leaveTypeId,
+            startDate: typeof record.startDate === "string" ? record.startDate.slice(0, 10) : "",
+            endDate: typeof record.endDate === "string" ? record.endDate.slice(0, 10) : "",
+            totalDays: record.totalDays,
+            status: record.status,
+          }))
+        : records.map((employee) => ({ employeeId: employee.employeeId }));
+      const summary = isAttendanceReport
+        ? [{ label: "Attendance records", value: total }]
+        : isLeaveReport
+        ? [
+            { label: "Total requests", value: total },
+            { label: "Pending", value: data.byStatus?.PENDING ?? 0 },
+            { label: "Approved", value: data.byStatus?.APPROVED ?? 0 },
+            { label: "Rejected", value: data.byStatus?.REJECTED ?? 0 },
+          ]
+        : [{ label: "Total employees", value: total }];
+
+      onGenerate({
+        ...reportType,
+        id: `${reportType.id}-${Date.now()}`,
+        period: isLeaveReport || isAttendanceReport ? selectedPeriod : "All employee records",
+        generatedBy: "Authenticated HRMS user",
+        generatedAt: new Date().toISOString(),
+        dataSource: `HRMS API · ${rows.length} of ${total} records returned`,
+        summary,
+        columns: isAttendanceReport
+          ? [
+              { key: "employeeId", label: "Employee ID" },
+              { key: "date", label: "Date" },
+              { key: "checkIn", label: "Check In" },
+              { key: "checkOut", label: "Check Out" },
+              { key: "hoursWorked", label: "Hours", format: "number" },
+              { key: "status", label: "Status" },
+            ]
+          : isLeaveReport
+          ? [
+              { key: "id", label: "Request ID" },
+              { key: "leaveTypeId", label: "Leave Type ID" },
+              { key: "startDate", label: "Start Date" },
+              { key: "endDate", label: "End Date" },
+              { key: "totalDays", label: "Days", format: "number" },
+              { key: "status", label: "Status" },
+            ]
+          : [{ key: "employeeId", label: "Employee ID" }],
+        rows,
+      });
+    } catch (error) {
+      setGenerationError(error.message || `Unable to generate ${reportType.name.toLowerCase()}.`);
+    } finally {
+      setGeneratingId("");
+    }
   }
 
   async function handleDownload(report, format) {
@@ -354,9 +445,9 @@ export default function ReportsWorkspace({ reports, onGenerate }) {
         </div>
       </div>
 
-      <div className="report-sample-notice report-page-notice">
-        <strong>Sample data mode</strong>
-        <span>Reports use temporary demo data and are kept in frontend state for this session.</span>
+      <div className="report-connection-notice report-page-notice">
+        <strong>Connected report data</strong>
+        <span>Leave and employee reports use the HRMS API. Attendance and payroll reports are unavailable until matching APIs are provided.</span>
       </div>
 
       <section aria-labelledby="report-period-heading" className="report-period-panel panel">
@@ -402,6 +493,7 @@ export default function ReportsWorkspace({ reports, onGenerate }) {
             </div>
             <h2>{reportType.name}</h2>
             <p>{reportType.description}</p>
+            {!reportType.apiPath && <span className="report-api-unavailable">API unavailable</span>}
             <div className="report-card-action">
               <div className="report-card-period">
                 <span>Selected period</span>
@@ -409,16 +501,18 @@ export default function ReportsWorkspace({ reports, onGenerate }) {
               </div>
               <button
                 className="button button-primary"
-                disabled={!selectedPeriod}
+                disabled={!selectedPeriod || !reportType.apiPath || generatingId === reportType.id}
                 onClick={() => generateReport(reportType)}
                 type="button"
               >
-                Generate
+                {generatingId === reportType.id ? "Loading…" : reportType.apiPath ? "Generate" : "Unavailable"}
               </button>
             </div>
           </article>
         ))}
       </section>
+
+      {generationError && <p className="report-download-error" role="alert">{generationError}</p>}
 
       {downloadError && !previewReport && (
         <p className="report-download-error" role="alert">

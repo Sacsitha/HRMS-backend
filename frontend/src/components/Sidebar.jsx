@@ -53,7 +53,15 @@ function NavIcon({ name }) {
   );
 }
 
-export default function Sidebar({ activeView, onNavigate }) {
+export default function Sidebar({ activeView, onNavigate, profile }) {
+  const displayName = profile?.fullName || "Employee";
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("");
+
   return (
     <aside className="sidebar">
       <a className="brand" href="#" onClick={() => onNavigate("dashboard")}>
@@ -109,10 +117,10 @@ export default function Sidebar({ activeView, onNavigate }) {
       </nav>
 
       <div className="sidebar-profile">
-        <div aria-hidden="true" className="avatar">JD</div>
+        <div aria-hidden="true" className="avatar">{initials || "E"}</div>
         <div className="profile-copy">
-          <strong>Jane Doe</strong>
-          <span>HR Manager</span>
+          <strong>{displayName}</strong>
+          <span>{profile?.email || "HRMS account"}</span>
         </div>
         <button aria-label="Open profile menu" className="profile-menu" type="button">
           ···
