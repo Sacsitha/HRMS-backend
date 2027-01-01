@@ -157,7 +157,6 @@ async function login(req, res) {
         const challengeId = randomBytes(32).toString("hex");
         const challengeHash = createHash("sha256").update(challengeId).digest("hex");
         const emailOtp = createOtp();
-        const smsOtp = createOtp(emailOtp);
         const now = new Date();
         const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
 
@@ -184,26 +183,24 @@ async function login(req, res) {
                 challengeHash,
                 userId: user.userId,
                 emailOtpHash: hashOtp(challengeHash, "email", emailOtp),
-                smsOtpHash: hashOtp(challengeHash, "sms", smsOtp),
                 expiresAt
             }
         });
 
-        const deliveryResults = await Promise.allSettled([
-            otpDelivery.sendEmailOtp(user.email, emailOtp),
-            otpDelivery.sendSmsOtp(user.employee.phone, smsOtp)
-        ]);
-        if (deliveryResults.some((result) => result.status === "rejected")) {
+        try {
+            otpDelivery.printEmailCode(user.email, emailOtp);
+        } catch (error) {
             await prisma.otpChallenge.delete({ where: { challengeHash } });
-            console.error("Unable to deliver sign-in OTP through all configured channels.");
+            console.error("Unable to print sign-in email code:", error.message);
             return res.status(503).json({
-                error: "Unable to deliver verification codes. Please try again later."
+                error: "Unable to start login verification."
             });
         }
 
         return res.status(200).json({
-            message: "Verification codes sent to your email and mobile number.",
+            message: "Email verification code generated.",
             challengeId,
+            nextStep: "email",
             expiresIn: OTP_TTL_MS / 1000
         });
     } catch (error) {
@@ -217,18 +214,15 @@ async function login(req, res) {
 
 async function verifyOtp(req, res) {
     const challengeId = req.body && req.body.challengeId;
-    const emailOtp = req.body && req.body.emailOtp;
-    const smsOtp = req.body && req.body.smsOtp;
+    const otp = req.body && req.body.code;
     if (
         typeof challengeId !== "string"
         || !/^[a-f0-9]{64}$/i.test(challengeId)
-        || typeof emailOtp !== "string"
-        || !/^\d{6}$/.test(emailOtp)
-        || typeof smsOtp !== "string"
-        || !/^\d{6}$/.test(smsOtp)
+        || typeof otp !== "string"
+        || !/^\d{6}$/.test(otp)
     ) {
         return res.status(400).json({
-            error: "A valid challengeId, six-digit emailOtp, and six-digit smsOtp are required."
+            error: "A valid challengeId and six-digit code are required."
         });
     }
 
@@ -247,21 +241,26 @@ async function verifyOtp(req, res) {
             return res.status(401).json({ error: "Invalid or expired verification code." });
         }
 
-        const submittedEmailOtpHash = hashOtp(challengeHash, "email", emailOtp);
-        const submittedSmsOtpHash = hashOtp(challengeHash, "sms", smsOtp);
-        const emailOtpMatches = timingSafeEqual(
-            Buffer.from(challenge.emailOtpHash, "hex"),
-            Buffer.from(submittedEmailOtpHash, "hex")
-        );
-        const smsOtpMatches = timingSafeEqual(
-            Buffer.from(challenge.smsOtpHash, "hex"),
-            Buffer.from(submittedSmsOtpHash, "hex")
+        const isEmailStep = Boolean(challenge.emailOtpHash);
+        const channel = isEmailStep ? "email" : "sms";
+        const storedOtpHash = isEmailStep ? challenge.emailOtpHash : challenge.smsOtpHash;
+        if (!storedOtpHash) {
+            return res.status(401).json({ error: "Invalid or expired verification code." });
+        }
+        const submittedOtpHash = hashOtp(challengeHash, channel, otp);
+        const otpMatches = timingSafeEqual(
+            Buffer.from(storedOtpHash, "hex"),
+            Buffer.from(submittedOtpHash, "hex")
         );
 
-        if (!emailOtpMatches || !smsOtpMatches) {
+        if (!otpMatches) {
+            const stageWhere = isEmailStep
+                ? { emailOtpHash: storedOtpHash, smsOtpHash: null }
+                : { emailOtpHash: null, smsOtpHash: storedOtpHash };
             await prisma.otpChallenge.updateMany({
                 where: {
                     challengeHash,
+                    ...stageWhere,
                     attempts: { lt: OTP_MAX_ATTEMPTS },
                     consumedAt: null,
                     expiresAt: { gt: now }
@@ -269,6 +268,57 @@ async function verifyOtp(req, res) {
                 data: { attempts: { increment: 1 } }
             });
             return res.status(401).json({ error: "Invalid or expired verification code." });
+        }
+
+        if (isEmailStep) {
+            const smsOtp = createOtp();
+            const transitioned = await prisma.$transaction(async (transaction) => {
+                const employee = await transaction.employee.findUnique({
+                    where: { userId: challenge.userId },
+                    select: {
+                        employeeId: true,
+                        isActive: true,
+                        user: { select: { email: true } }
+                    }
+                });
+                if (!employee || employee.isActive === false || !employee.user?.email) {
+                    return null;
+                }
+                await transaction.$executeRaw`SELECT pg_advisory_xact_lock(${employee.employeeId})`;
+                const currentEmployee = await transaction.employee.findUnique({
+                    where: { userId: challenge.userId },
+                    select: { isActive: true }
+                });
+                if (!currentEmployee || currentEmployee.isActive === false) {
+                    return null;
+                }
+                const updated = await transaction.otpChallenge.updateMany({
+                    where: {
+                        challengeHash,
+                        emailOtpHash: submittedOtpHash,
+                        smsOtpHash: null,
+                        attempts: { lt: OTP_MAX_ATTEMPTS },
+                        consumedAt: null,
+                        expiresAt: { gt: now }
+                    },
+                    data: {
+                        emailOtpHash: null,
+                        smsOtpHash: hashOtp(challengeHash, "sms", smsOtp),
+                        attempts: 0,
+                        expiresAt: new Date(now.getTime() + OTP_TTL_MS)
+                    }
+                });
+                return updated.count === 1 ? employee.user.email : null;
+            });
+            if (!transitioned) {
+                return res.status(401).json({ error: "Invalid or expired verification code." });
+            }
+            otpDelivery.printSmsCode(transitioned, smsOtp);
+            return res.status(200).json({
+                message: "Email code verified. SMS verification code generated.",
+                nextStep: "sms",
+                expiresIn: OTP_TTL_MS / 1000
+            });
         }
 
         const authenticatedSession = await prisma.$transaction(async (transaction) => {
@@ -290,13 +340,13 @@ async function verifyOtp(req, res) {
             const consumed = await transaction.otpChallenge.updateMany({
                 where: {
                     challengeHash,
-                    emailOtpHash: submittedEmailOtpHash,
-                    smsOtpHash: submittedSmsOtpHash,
+                    emailOtpHash: null,
+                    smsOtpHash: submittedOtpHash,
                     attempts: { lt: OTP_MAX_ATTEMPTS },
                     consumedAt: null,
                     expiresAt: { gt: now }
                 },
-                data: { consumedAt: now }
+                data: { smsOtpHash: null, consumedAt: now }
             });
             if (consumed.count !== 1) {
                 return null;

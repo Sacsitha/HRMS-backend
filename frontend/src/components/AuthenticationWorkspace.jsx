@@ -3,6 +3,7 @@ import { apiRequest, ApiError } from "../api/client.js";
 
 export default function AuthenticationWorkspace({ onAuthenticated }) {
   const [challengeId, setChallengeId] = useState("");
+  const [verificationStep, setVerificationStep] = useState("");
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -22,18 +23,30 @@ export default function AuthenticationWorkspace({ onAuthenticated }) {
             password: String(values.get("password") ?? ""),
           },
         });
-        if (typeof response?.challengeId !== "string") {
+        if (typeof response?.challengeId !== "string" || response.nextStep !== "email") {
           throw new ApiError("The sign-in challenge was not returned by the server.");
         }
         setEmail(String(values.get("email") ?? "").trim());
         setChallengeId(response.challengeId);
+        setVerificationStep("email");
+      } else if (verificationStep === "email") {
+        const response = await apiRequest("/auth/verify-otp", {
+          method: "POST",
+          body: {
+            challengeId,
+            code: String(values.get("code") ?? "").trim(),
+          },
+        });
+        if (response?.nextStep !== "sms") {
+          throw new ApiError("The server did not start SMS verification.");
+        }
+        setVerificationStep("sms");
       } else {
         const response = await apiRequest("/auth/verify-otp", {
           method: "POST",
           body: {
             challengeId,
-            emailOtp: String(values.get("emailOtp") ?? "").trim(),
-            smsOtp: String(values.get("smsOtp") ?? "").trim(),
+            code: String(values.get("code") ?? "").trim(),
           },
         });
         if (typeof response?.token !== "string" || !response.token) {
@@ -53,40 +66,37 @@ export default function AuthenticationWorkspace({ onAuthenticated }) {
       <section aria-labelledby="authentication-title" className="authentication-card">
         <a className="brand authentication-brand" href="#">HRMS<span>.</span></a>
         <p className="eyebrow">PEOPLE OPERATIONS</p>
-        <h1 id="authentication-title">{challengeId ? "Verify your identity" : "Sign in to HRMS"}</h1>
+        <h1 id="authentication-title">
+          {verificationStep === "email"
+            ? "Verify your email"
+            : verificationStep === "sms"
+              ? "Verify your phone"
+              : "Sign in to HRMS"}
+        </h1>
         <p className="authentication-description">
-          {challengeId
-            ? `Enter the verification codes sent to ${email} and your registered mobile number.`
-            : "Use your HRMS account to access live organization data."}
+          {verificationStep === "email"
+            ? `Enter the email code printed in the backend terminal for ${email}.`
+            : verificationStep === "sms"
+              ? `Enter the SMS code printed in the backend terminal for ${email}.`
+              : "Use your HRMS account to access live organization data."}
         </p>
 
         <form className="authentication-form" onSubmit={handleSubmit}>
-          {challengeId ? (
+          {verificationStep ? (
             <>
               <label className="field">
-                <span>Email verification code <b>*</b></span>
+                <span>{verificationStep === "email" ? "Email" : "SMS"} verification code <b>*</b></span>
                 <input
                   autoComplete="one-time-code"
                   inputMode="numeric"
                   maxLength="6"
-                  name="emailOtp"
+                  name="code"
                   pattern="[0-9]{6}"
                   placeholder="6-digit code"
                   required
                 />
               </label>
-              <label className="field">
-                <span>SMS verification code <b>*</b></span>
-                <input
-                  inputMode="numeric"
-                  maxLength="6"
-                  name="smsOtp"
-                  pattern="[0-9]{6}"
-                  placeholder="6-digit code"
-                  required
-                />
-              </label>
-              <p className="authentication-hint">Both verification codes are required. Codes expire after five minutes.</p>
+              <p className="authentication-hint">The code expires after five minutes and can be tried up to five times.</p>
             </>
           ) : (
             <>
@@ -103,14 +113,21 @@ export default function AuthenticationWorkspace({ onAuthenticated }) {
 
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="button button-primary authentication-submit" disabled={isSubmitting} type="submit">
-            {isSubmitting ? "Please wait..." : challengeId ? "Verify and continue" : "Continue"}
+            {isSubmitting
+              ? "Please wait..."
+              : verificationStep === "email"
+                ? "Verify email code"
+                : verificationStep === "sms"
+                  ? "Verify SMS code"
+                  : "Continue"}
           </button>
-          {challengeId && (
+          {verificationStep && (
             <button
               className="authentication-back-button"
               disabled={isSubmitting}
               onClick={() => {
                 setChallengeId("");
+                setVerificationStep("");
                 setError("");
               }}
               type="button"

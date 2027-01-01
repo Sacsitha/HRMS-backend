@@ -208,16 +208,8 @@ test("reset requests use the same response for known and unknown accounts", asyn
     }
 });
 
-test("login OTP delivery prints codes only in development", async () => {
+test("login codes print only in development and never trigger external delivery", async () => {
     const originalNodeEnv = process.env.NODE_ENV;
-    const twilioEnvironment = [
-        "TWILIO_ACCOUNT_SID",
-        "TWILIO_AUTH_TOKEN",
-        "TWILIO_FROM_NUMBER"
-    ];
-    const originalTwilioEnvironment = Object.fromEntries(
-        twilioEnvironment.map((key) => [key, process.env[key]])
-    );
     const originalLog = console.log;
     const printed = [];
 
@@ -225,24 +217,19 @@ test("login OTP delivery prints codes only in development", async () => {
         process.env.NODE_ENV = "development";
         console.log = (...args) => printed.push(args.join(" "));
 
-        await otpDelivery.sendEmailOtp("alex@example.com", "123456");
-        await otpDelivery.sendSmsOtp("+15550100100", "654321");
+        otpDelivery.printEmailCode("alex@example.com", "123456");
+        otpDelivery.printSmsCode("alex@example.com", "654321");
 
         assert.deepEqual(printed, [
-            "[Development] Email OTP for alex@example.com: 123456",
-            "[Development] SMS OTP for +15550100100: 654321"
+            "[DEV] Email code for alex@example.com: 123456",
+            "[DEV] SMS code for alex@example.com: 654321"
         ]);
 
         printed.length = 0;
         process.env.NODE_ENV = "production";
-        for (const key of twilioEnvironment) {
-            delete process.env[key];
-        }
 
-        await assert.rejects(
-            otpDelivery.sendSmsOtp("+15550100100", "654321"),
-            /SMS delivery is not configured/
-        );
+        assert.throws(() => otpDelivery.printEmailCode("alex@example.com", "123456"), /Email code delivery is not configured/);
+        assert.throws(() => otpDelivery.printSmsCode("alex@example.com", "654321"), /SMS code delivery is not configured/);
         assert.deepEqual(printed, []);
     } finally {
         console.log = originalLog;
@@ -250,13 +237,6 @@ test("login OTP delivery prints codes only in development", async () => {
             delete process.env.NODE_ENV;
         } else {
             process.env.NODE_ENV = originalNodeEnv;
-        }
-        for (const [key, value] of Object.entries(originalTwilioEnvironment)) {
-            if (value === undefined) {
-                delete process.env[key];
-            } else {
-                process.env[key] = value;
-            }
         }
     }
 });

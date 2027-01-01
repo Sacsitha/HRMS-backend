@@ -217,8 +217,8 @@ model Session {
 model OtpChallenge {
   challengeHash String    @id @map("challenge_hash") @db.Char(64)
   userId        Int       @map("user_id")
-  emailOtpHash  String    @map("email_otp_hash") @db.Char(64)
-  smsOtpHash    String    @map("sms_otp_hash") @db.Char(64)
+  emailOtpHash  String?   @map("email_otp_hash") @db.Char(64)
+  smsOtpHash    String?   @map("sms_otp_hash") @db.Char(64)
   attempts      Int       @default(0)
   expiresAt     DateTime  @map("expires_at") @db.Timestamp(0)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamp(0)

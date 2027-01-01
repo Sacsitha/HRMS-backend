@@ -445,7 +445,7 @@ test("pending login OTP cannot establish a session after employee deactivation",
     prisma.otpChallenge.findUnique = async () => ({
         challengeHash,
         userId: 7,
-        emailOtpHash: hashOtp(challengeHash, "email", "123456"),
+        emailOtpHash: null,
         smsOtpHash: hashOtp(challengeHash, "sms", "654321"),
         attempts: 0,
         expiresAt: new Date(Date.now() + 60_000),
@@ -463,7 +463,7 @@ test("pending login OTP cannot establish a session after employee deactivation",
     try {
         const response = createResponse();
         await verifyOtp({
-            body: { challengeId, emailOtp: "123456", smsOtp: "654321" }
+            body: { challengeId, code: "654321" }
         }, response);
         assert.equal(response.statusCode, 401);
     } finally {

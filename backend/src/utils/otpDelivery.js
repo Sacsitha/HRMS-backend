@@ -1,55 +1,23 @@
 const nodemailer = require("nodemailer");
-const twilio = require("twilio");
 
 function isDevelopment() {
     return process.env.NODE_ENV === "development";
 }
 
-async function sendEmailOtp(email, code) {
-    if (isDevelopment()) {
-        console.log(`[Development] Email OTP for ${email}: ${code}`);
-        return;
+function printEmailCode(email, code) {
+    if (!isDevelopment()) {
+        throw new Error("Email code delivery is not configured.");
     }
 
-    const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
-
-    if (!SMTP_HOST || !SMTP_PORT || !SMTP_FROM || Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)) {
-        throw new Error("SMTP delivery is not configured.");
-    }
-
-    const transport = nodemailer.createTransport({
-        host: SMTP_HOST,
-        port: Number(SMTP_PORT),
-        secure: process.env.SMTP_SECURE === "true",
-        ...(SMTP_USER ? { auth: { user: SMTP_USER, pass: SMTP_PASSWORD } } : {})
-    });
-
-    await transport.sendMail({
-        from: SMTP_FROM,
-        to: email,
-        subject: "Your HRMS sign-in verification code",
-        text: `Your HRMS sign-in code is ${code}. It expires in 5 minutes.`
-    });
+    console.log(`[DEV] Email code for ${email}: ${code}`);
 }
 
-async function sendSmsOtp(phone, code) {
-    if (isDevelopment()) {
-        console.log(`[Development] SMS OTP for ${phone}: ${code}`);
-        return;
+function printSmsCode(email, code) {
+    if (!isDevelopment()) {
+        throw new Error("SMS code delivery is not configured.");
     }
 
-    const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } = process.env;
-
-    if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM_NUMBER) {
-        throw new Error("SMS delivery is not configured.");
-    }
-
-    const client = twilio(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN);
-    await client.messages.create({
-        body: `Your HRMS sign-in code is ${code}. It expires in 5 minutes.`,
-        from: TWILIO_FROM_NUMBER,
-        to: phone
-    });
+    console.log(`[DEV] SMS code for ${email}: ${code}`);
 }
 
 async function sendPasswordResetEmail(email, token) {
@@ -88,4 +56,4 @@ async function sendPasswordResetEmail(email, token) {
     });
 }
 
-module.exports = { sendEmailOtp, sendSmsOtp, sendPasswordResetEmail };
+module.exports = { printEmailCode, printSmsCode, sendPasswordResetEmail };
