@@ -27,6 +27,8 @@ Keep HTTP routing in `src/routes`, request handling in `src/controllers`, reusab
 
 Use Node.js 22 and PostgreSQL. From `backend`, copy `.env.example` to `.env`, set `DATABASE_URL`, and replace `JWT_SECRET` with a randomly generated secret of at least 32 bytes. Never commit `.env`.
 
+For the isolated Member 2 backend and PR16 frontend preview workflow, see the [Local Development Guide](./LOCAL_DEVELOPMENT_GUIDE.md). It includes the safe test-database setup, terminal OTP flow, Thunder Client steps, and current frontend authentication limitation.
+
 ```sh
 npm ci
 npm run db:generate
@@ -224,6 +226,6 @@ Leave and attendance routes use session-backed authentication (`authenticate`) a
   - Read endpoints (`GET /`, `GET /:id`, `GET /assignments`, `GET /assignments/effective?employeeId=&date=YYYY-MM-DD`): any authenticated user.
   - Write endpoints (`POST /`, `PUT /:id`, `DELETE /:id` soft-deactivate, `POST /assignments`, `DELETE /assignments/:assignmentId`): `HR Officer`, `HR Manager`, and `System Admin`.
   - Overlap protection: `POST /assignments` runs in a `Serializable` transaction supporting open-ended assignments (`effectiveTo: null`) and rejects overlapping effective dates with `409 SCHEDULE_OVERLAP`.
-  - Migration note: `WorkSchedule` and `ScheduleAssignment` are added to `schema.prisma`; run `prisma migrate dev` once the `dev` migration conflict (problem 9) is resolved.
-- **Manager scope note:** `resolveManagedEmployeeIds` intentionally returns `[]` until `Employee.departmentId` is added on `dev`.
+  - Migration: `20261231162500_add_leave_policy_audit_and_work_schedules` adds the carry-forward fields, `CANCELLED` status, audit table, and schedule tables. Apply it only after the base migration history is reconciled for the target database.
+- **Manager scope note:** `resolveManagedEmployeeIds` currently returns `[]`. PR15's Employee model does not yet contain `departmentId`; implement department-scoped access after the employee-management schema dependency is merged.
 - **Frontend UI (`feature/leave-attendance-frontend-member2`):** **Leave Management** (`My Leave`, `Manager Approvals`, `HR Summary`) in `frontend/src/components/LeaveWorkspace.jsx` and **Attendance** (`My Attendance`, `Record Attendance`, `Team Report`) in `frontend/src/components/AttendanceWorkspace.jsx`.

@@ -222,7 +222,7 @@ test('leave balance derives positive usage from dates, not a corrupt negative to
     }
   ]);
 
-  const [balance] = await leaveRequestService.getLeaveBalance(3);
+  const [balance] = await leaveRequestService.getLeaveBalance(3, 2026);
   assert.equal(balance.used, 3);
   assert.equal(balance.remaining, 17);
 });
