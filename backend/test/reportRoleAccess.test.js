@@ -177,9 +177,10 @@ for (const [path, roleName] of allowedAccess) {
 const deniedAccess = [
     ["/reports/employees", "Recruiter"],
     ["/reports/employees", "Employee"],
+    ["/reports/employees", "Department Manager"],
 
     ["/reports/vacancies", "Employee"],
-    ["/reports/vacancies", "Manager"],
+    ["/reports/vacancies", "Department Manager"],
 
     ["/reports/applications", "Employee"],
 
@@ -211,4 +212,47 @@ test("blocks unauthenticated access to all reports", async () => {
     }
 
     assert.equal(state.queries.length, 0);
+});
+
+test("Employees receive 403 for the attendance report endpoint", async () => {
+    const response = await requestAs("/attendance/report", "Employee");
+
+    assert.equal(response.status, 403);
+});
+
+test("Employees receive 403 through the legacy employee-report route", async () => {
+    const token = createToken(502, "Employee");
+    const response = await fetch(`${baseUrl}/api/reports/reports/employees`, {
+        headers: { authorization: `Bearer ${token}` }
+    });
+
+    assert.equal(response.status, 403);
+    assert.equal(state.queries.length, 0);
+});
+
+test("Employees receive 403 from employee-management and recruitment data APIs", async () => {
+    const token = createToken(503, "Employee");
+    const paths = [
+        "/api/employees/",
+        "/api/departments",
+        "/api/positions",
+        "/api/v1/reports/vacancies",
+        "/api/v1/reports/applications"
+    ];
+
+    for (const path of paths) {
+        const response = await fetch(`${baseUrl}${path}`, {
+            headers: { authorization: `Bearer ${token}` }
+        });
+
+        assert.equal(response.status, 403, `${path} should deny Employee access`);
+    }
+
+    assert.equal(state.queries.length, 0);
+});
+
+test("HR Managers remain authorized for attendance reports, which are still unavailable", async () => {
+    const response = await requestAs("/attendance/report", "HR Manager");
+
+    assert.equal(response.status, 503);
 });

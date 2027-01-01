@@ -112,7 +112,16 @@ async function getOwnProfile(req, res) {
                 email: true,
                 phone: true,
                 department: { select: { name: true } },
-                position: { select: { name: true } }
+                position: { select: { name: true } },
+                user: {
+                    select: {
+                        roles: {
+                            select: {
+                                role: { select: { roleName: true } }
+                            }
+                        }
+                    }
+                }
             }
         });
 
@@ -120,7 +129,18 @@ async function getOwnProfile(req, res) {
             return res.status(404).json({ error: "Employee profile not found." });
         }
 
-        return res.status(200).json({ employee });
+        const roles = employee.user?.roles?.map(({ role }) => role.roleName) || [];
+        return res.status(200).json({
+            employee: {
+                employeeId: employee.employeeId,
+                fullName: employee.fullName,
+                email: employee.email,
+                phone: employee.phone,
+                department: employee.department,
+                position: employee.position,
+                roles
+            }
+        });
     } catch (error) {
         console.error(
             "Unable to retrieve employee profile:",

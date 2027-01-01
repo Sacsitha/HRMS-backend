@@ -1,3 +1,5 @@
+import { canManageEmployeeWorkspace, hasRole } from "../roleAccess.js";
+
 const primaryLinks = [
   ["Dashboard", "dashboard"],
   ["Employee", "employee"],
@@ -54,6 +56,9 @@ function NavIcon({ name }) {
 }
 
 export default function Sidebar({ activeView, onNavigate, profile }) {
+  const roles = profile?.roles ?? [];
+  const canManageEmployees = canManageEmployeeWorkspace(roles);
+  const isEmployee = hasRole(roles, "Employee");
   const displayName = profile?.fullName || "Employee";
   const initials = displayName
     .split(/\s+/)
@@ -78,32 +83,36 @@ export default function Sidebar({ activeView, onNavigate, profile }) {
           <span>Dashboard</span>
         </button>
 
-        <div className="nav-group">
-          <button
-            aria-expanded={activeView === "departments" || activeView === "positions"}
-            className={`nav-link ${activeView === "departments" || activeView === "positions" || activeView === "directory" ? "is-current" : ""}`}
-            onClick={() => onNavigate("departments")}
-            type="button"
-          >
-            <NavIcon name="employee" />
-            <span>Employee</span>
-          </button>
-          <div className="subnav">
-            {employeeLinks.map(([label, view]) => (
-              <button
-                aria-current={activeView === view ? "page" : undefined}
-                className={`subnav-link ${activeView === view ? "is-current" : ""}`}
-                key={view}
-                onClick={() => onNavigate(view)}
-                type="button"
-              >
-                {label}
-              </button>
-            ))}
+        {canManageEmployees && (
+          <div className="nav-group">
+            <button
+              aria-expanded={activeView === "departments" || activeView === "positions"}
+              className={`nav-link ${activeView === "departments" || activeView === "positions" || activeView === "directory" ? "is-current" : ""}`}
+              onClick={() => onNavigate("departments")}
+              type="button"
+            >
+              <NavIcon name="employee" />
+              <span>Employee</span>
+            </button>
+            <div className="subnav">
+              {employeeLinks.map(([label, view]) => (
+                <button
+                  aria-current={activeView === view ? "page" : undefined}
+                  className={`subnav-link ${activeView === view ? "is-current" : ""}`}
+                  key={view}
+                  onClick={() => onNavigate(view)}
+                  type="button"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
-        {primaryLinks.slice(2).map(([label, view]) => (
+        {primaryLinks.slice(2).filter(([, view]) => (
+          !(isEmployee && (view === "reports" || view === "recruitment"))
+        )).map(([label, view]) => (
           <button
             className={`nav-link ${activeView === view || (view === "training" && activeView.startsWith("training-")) ? "is-current" : ""}`}
             key={view}

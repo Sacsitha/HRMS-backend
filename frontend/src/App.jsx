@@ -10,6 +10,7 @@ import ReportsWorkspace from "./components/ReportsWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import TrainingEnrollmentConfirmation from "./components/TrainingEnrollmentConfirmation.jsx";
 import TrainingWorkspace from "./components/TrainingWorkspace.jsx";
+import { getRoleSafeView } from "./roleAccess.js";
 
 const pageLabels = {
   dashboard: "Dashboard",
@@ -298,6 +299,10 @@ export default function App() {
   const [trainingLoading, setTrainingLoading] = useState(false);
   const [trainingError, setTrainingError] = useState("");
   const [trainingReload, setTrainingReload] = useState(0);
+  const safeActiveView = getRoleSafeView(activeView, sessionProfile?.roles);
+  const navigateToView = (view) => {
+    setActiveView(getRoleSafeView(view, sessionProfile?.roles));
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -330,7 +335,7 @@ export default function App() {
     [departments, positions],
   );
 
-  const managementPage = activeView === "departments" || activeView === "positions";
+  const managementPage = safeActiveView === "departments" || safeActiveView === "positions";
 
   useEffect(() => {
     if (!managementPage || sessionStatus !== "authenticated") return undefined;
@@ -372,7 +377,7 @@ export default function App() {
   }, [managementPage, managementRefresh, sessionStatus]);
 
   useEffect(() => {
-    if (activeView !== "training" || sessionStatus !== "authenticated") return undefined;
+    if (safeActiveView !== "training" || sessionStatus !== "authenticated") return undefined;
     const controller = new AbortController();
     setTrainingLoading(true);
     setTrainingError("");
@@ -395,7 +400,7 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [activeView, sessionStatus, trainingReload]);
+  }, [safeActiveView, sessionStatus, trainingReload]);
 
   async function confirmAuthenticated() {
     const response = await apiRequest("/api/employees/me");
@@ -518,15 +523,15 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar activeView={activeView} onNavigate={setActiveView} profile={sessionProfile} />
+      <Sidebar activeView={safeActiveView} onNavigate={navigateToView} profile={sessionProfile} />
       <main className="main-content">
         <header className="mobile-header">
           <a className="brand" href="#" onClick={() => setActiveView("dashboard")}>HRMS<span>.</span></a>
           <div className="mobile-nav-actions">
-            <button className="mobile-nav-button" onClick={() => setActiveView(activeView === "positions" ? "departments" : "positions")} type="button">
-              {activeView === "positions" ? "Departments" : "Job positions"}
+            <button className="mobile-nav-button" onClick={() => navigateToView(safeActiveView === "positions" ? "departments" : "positions")} type="button">
+              {safeActiveView === "positions" ? "Departments" : "Job positions"}
             </button>
-            <button className="mobile-nav-button" onClick={() => setActiveView("training")} type="button">
+            <button className="mobile-nav-button" onClick={() => navigateToView("training")} type="button">
               Training
             </button>
           </div>
@@ -535,16 +540,16 @@ export default function App() {
           {managementPage ? (
             <ManagementWorkspace
               departments={departments}
-              entityLabel={activeView === "departments" ? "Department" : "Job Position"}
-              items={activeView === "departments" ? departmentItems : positionItems}
-              onCreate={activeView === "departments" ? createDepartment : createPosition}
-              onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
+              entityLabel={safeActiveView === "departments" ? "Department" : "Job Position"}
+              items={safeActiveView === "departments" ? departmentItems : positionItems}
+              onCreate={safeActiveView === "departments" ? createDepartment : createPosition}
+              onUpdate={safeActiveView === "departments" ? updateDepartment : updatePosition}
               loading={managementLoading}
               error={managementError}
               onRetry={() => setManagementRefresh((version) => version + 1)}
-              type={activeView === "departments" ? "department" : "position"}
+              type={safeActiveView === "departments" ? "department" : "position"}
             />
-          ) : activeView === "training" ? (
+          ) : safeActiveView === "training" ? (
             <>
               <div aria-live="polite" className="notice notice-info">
                 <span aria-hidden="true" className="notice-mark">i</span>
@@ -576,25 +581,25 @@ export default function App() {
                 trainingContent
               )}
             </>
-          ) : activeView === "reports" ? (
+          ) : safeActiveView === "reports" ? (
             <ReportsWorkspace
               onGenerate={recordGeneratedReport}
               reports={generatedReports}
             />
-          ) : activeView === "directory" ? (
+          ) : safeActiveView === "directory" ? (
             <EmployeeDirectoryWorkspace />
-          ) : activeView === "performance" ? (
+          ) : safeActiveView === "performance" ? (
             <PerformanceWorkspace />
-          ) : activeView === "leave" ? (
+          ) : safeActiveView === "leave" ? (
             <LeaveWorkspace />
-          ) : activeView === "attendance" ? (
+          ) : safeActiveView === "attendance" ? (
             <AttendanceWorkspace />
-          ) : activeView === "settings" ? (
+          ) : safeActiveView === "settings" ? (
             <EmployeeSettings onSignedOut={handleSignedOut} />
-          ) : activeView === "dashboard" ? (
+          ) : safeActiveView === "dashboard" ? (
             <DashboardWorkspace />
           ) : (
-            <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
+            <PlaceholderPage name={pageLabels[safeActiveView] ?? "HRMS workspace"} />
           )}
         </div>
       </main>

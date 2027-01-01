@@ -1,7 +1,16 @@
 const express    = require('express');
 const router     = express.Router();
 const authenticationUnavailable = require('../middleware/authenticationUnavailable');
+const authenticate = require('../middleware/authenticate');
+const authorizeRole = require('../middleware/authorizeRole');
 const attendanceController = require('../controllers/attendance.controller');
+
+router.get(
+  '/report',
+  authenticate,
+  authorizeRole('HR Manager', 'System Admin'),
+  authenticationUnavailable
+);
 
 router.use(authenticationUnavailable);
 
