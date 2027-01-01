@@ -1,5 +1,6 @@
 const prisma = require("../config/prisma");
 const { hashPassword } = require("../utils/password");
+const { validateDeletionRequest } = require("../utils/deletion");
 
 function validateRegistration(body) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -105,7 +106,7 @@ async function registerEmployee(req, res) {
 async function getOwnProfile(req, res) {
     try {
         const employee = await prisma.employee.findUnique({
-            where: { userId: req.auth.userId },
+            where: { userId: req.auth.userId, deletedAt: null },
             select: {
                 employeeId: true,
                 fullName: true,
@@ -242,7 +243,7 @@ async function updateOwnProfile(req, res) {
     try {
         const result = await prisma.$transaction(async (transaction) => {
             const existing = await transaction.employee.findUnique({
-                where: { userId: req.auth.userId },
+                where: { userId: req.auth.userId, deletedAt: null },
                 select: {
                     employeeId: true,
                     userId: true,
@@ -364,7 +365,7 @@ async function listEmployees(req, res) {
     try {
         const [employees, total] = await Promise.all([
             prisma.employee.findMany({
-                where,
+                where: { ...where, deletedAt: null },
                 skip,
                 take: limit,
                 orderBy: { employeeId: "asc" },
@@ -391,7 +392,7 @@ async function listEmployees(req, res) {
                     }
                 }
             }),
-            prisma.employee.count({ where })
+            prisma.employee.count({ where: { ...where, deletedAt: null } })
         ]);
 
         return res.status(200).json({
@@ -409,6 +410,63 @@ async function listEmployees(req, res) {
             error && (error.code || error.name) ? error.code || error.name : "Unknown error"
         );
         return res.status(500).json({ error: "Unable to list employees." });
+    }
+}
+
+async function deleteEmployee(req, res) {
+    const employeeId = Number(req.params.employeeId);
+    if (!Number.isSafeInteger(employeeId) || employeeId < 1) {
+        return res.status(400).json({ error: "employeeId must be a positive integer." });
+    }
+
+    const validation = validateDeletionRequest(req.body);
+    if (validation.error) return res.status(400).json({ error: validation.error });
+
+    try {
+        const result = await prisma.$transaction(async (transaction) => {
+            const employee = await transaction.employee.findFirst({
+                where: { employeeId, deletedAt: null },
+                select: { employeeId: true, userId: true, fullName: true, email: true }
+            });
+            if (!employee) return null;
+
+            const deletedAt = new Date();
+            await transaction.employee.update({
+                where: { employeeId },
+                data: { deletedAt, isActive: false }
+            });
+            if (employee.userId) {
+                await transaction.session.deleteMany({ where: { userId: employee.userId } });
+                await transaction.otpChallenge.updateMany({
+                    where: { userId: employee.userId, consumedAt: null },
+                    data: { consumedAt: deletedAt }
+                });
+            }
+            await transaction.securityAudit.create({
+                data: {
+                    userId: req.auth.userId,
+                    action: "employee_deleted",
+                    entityType: "employee",
+                    entityId: employeeId,
+                    details: {
+                        name: employee.fullName,
+                        email: employee.email,
+                        reason: validation.value.reason,
+                        deletedAt: deletedAt.toISOString()
+                    }
+                }
+            });
+            return { employeeId };
+        });
+
+        if (!result) return res.status(404).json({ error: "Employee record not found." });
+        return res.status(204).end();
+    } catch (error) {
+        console.error(
+            "Unable to delete employee:",
+            error && (error.code || error.name) ? error.code || error.name : "Unknown error"
+        );
+        return res.status(500).json({ error: "Unable to delete employee." });
     }
 }
 
@@ -485,7 +543,7 @@ async function updateEmployee(req, res) {
     try {
         const result = await prisma.$transaction(async (transaction) => {
             const existing = await transaction.employee.findUnique({
-                where: { employeeId },
+                where: { employeeId, deletedAt: null },
                 select: {
                     employeeId: true,
                     userId: true,
@@ -530,6 +588,7 @@ async function updateEmployee(req, res) {
 
 module.exports = {
     getOwnProfile,
+    deleteEmployee,
     listEmployees,
     registerEmployee,
     updateEmployee,

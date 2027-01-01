@@ -67,6 +67,64 @@ function renderEditEmployee(onUpdate = vi.fn(), onNavigate = vi.fn()) {
 }
 
 describe("EmployeeWorkspace error handling", () => {
+  it("asks for confirmation and a reason before deleting an employee", async () => {
+    const user = userEvent.setup();
+    const onDelete = vi.fn().mockResolvedValue(undefined);
+    render(
+      <EmployeeWorkspace
+        activeRole="HR Manager"
+        activeView="directory"
+        departments={departments}
+        editReturnView="directory"
+        employees={[makeEmployee()]}
+        notice=""
+        noticeIsError={false}
+        onCreate={vi.fn()}
+        onDelete={onDelete}
+        onDownload={vi.fn()}
+        onEdit={vi.fn()}
+        onNavigate={vi.fn()}
+        onUpdate={vi.fn()}
+        onView={vi.fn()}
+        positions={positions}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Delete QA Employee" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Are you sure you want to delete QA Employee?");
+    expect(onDelete).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Reason for deletion *"), "Duplicate record");
+    await user.click(screen.getByRole("button", { name: "Delete employee" }));
+
+    expect(onDelete).toHaveBeenCalledWith("EMP-013", "Duplicate record");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not show employee deletion actions to HR officers", () => {
+    render(
+      <EmployeeWorkspace
+        activeRole="HR Officer"
+        activeView="directory"
+        departments={departments}
+        editReturnView="directory"
+        employees={[makeEmployee()]}
+        notice=""
+        noticeIsError={false}
+        onCreate={vi.fn()}
+        onDelete={vi.fn()}
+        onDownload={vi.fn()}
+        onEdit={vi.fn()}
+        onNavigate={vi.fn()}
+        onUpdate={vi.fn()}
+        onView={vi.fn()}
+        positions={positions}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Delete QA Employee" })).not.toBeInTheDocument();
+  });
+
   it("surfaces API errors when adding an employee", async () => {
     const onCreate = vi.fn().mockResolvedValue({ error: "An employee with this email already exists." });
     const { container } = render(

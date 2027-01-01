@@ -552,8 +552,14 @@ tbody tr:not(.total-row):hover {
 }
 
 .action-cell {
-  width: 64px;
+  width: 112px;
   text-align: right;
+}
+
+.management-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 .text-button {
@@ -562,6 +568,14 @@ tbody tr:not(.total-row):hover {
   color: var(--brand-dark);
   font-size: 10px;
   font-weight: 600;
+}
+
+.delete-row-button {
+  color: #b93840;
+}
+
+.delete-row-button:hover {
+  color: #922a31;
 }
 
 .text-button:hover {
@@ -2292,6 +2306,55 @@ tbody tr:not(.total-row):hover {
 
 .button-danger:hover {
   background: #ac343c;
+}
+
+.delete-dialog-backdrop {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  background: rgb(20 31 40 / 55%);
+  padding: 20px;
+}
+
+.delete-dialog {
+  width: min(100%, 440px);
+  border: 1px solid #e5ebf0;
+  border-radius: 10px;
+  background: #fff;
+  padding: 22px;
+  box-shadow: 0 18px 60px rgb(20 31 40 / 24%);
+}
+
+.delete-dialog h2 {
+  margin: 0 0 8px;
+  color: #273642;
+  font-size: 17px;
+}
+
+.delete-dialog p {
+  color: #687783;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.delete-dialog .field {
+  margin-top: 18px;
+}
+
+.delete-dialog .field textarea {
+  min-height: 96px;
+}
+
+.delete-dialog .form-actions {
+  margin-top: 18px;
+}
+
+.delete-dialog .form-actions .button {
+  min-height: 36px;
+  padding: 0 13px;
 }
 
 .employee-permission-note {

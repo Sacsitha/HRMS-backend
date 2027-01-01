@@ -228,7 +228,7 @@ test("updates only the authenticated employee and writes before/after audit valu
         }, response);
 
         assert.equal(response.statusCode, 200);
-        assert.deepEqual(calls[0].args.where, { userId: 7 });
+        assert.deepEqual(calls[0].args.where, { userId: 7, deletedAt: null });
         assert.deepEqual(calls[1].args.where, { employeeId: 23 });
         assert.deepEqual(calls[1].args.data, { fullName: "Alex Updated" });
         assert.deepEqual(calls[2].args.data, {
@@ -357,7 +357,7 @@ test("admin record updates synchronize account email and record audit values", a
         }, response);
 
         assert.equal(response.statusCode, 200);
-        assert.deepEqual(calls[0].args.where, { employeeId: 23 });
+        assert.deepEqual(calls[0].args.where, { employeeId: 23, deletedAt: null });
         assert.deepEqual(calls[1].args, {
             where: { userId: 7 },
             data: { email: "new@example.com" }
@@ -971,7 +971,7 @@ test("profile access is scoped to the user in the active session", async () => {
         const body = await authenticated.json();
         assert.equal(anonymous.status, 401);
         assert.equal(authenticated.status, 200);
-        assert.deepEqual(employeeQuery.where, { userId: 7 });
+        assert.deepEqual(employeeQuery.where, { userId: 7, deletedAt: null });
         assert.equal(body.employee.employeeId, 23);
     } finally {
         await new Promise((resolve) => server.close(resolve));

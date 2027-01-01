@@ -78,6 +78,7 @@ function mapEmployee(employee) {
     email: employee.email ?? "",
     phone: employee.phone ?? "",
     departmentId: employee.department?.departmentId ?? employee.departmentId ?? null,
+    departmentName: employee.department?.name ?? "",
     jobTitle: employee.position?.name ?? employee.positionName ?? "",
     positionId: employee.position?.positionId ?? employee.positionId ?? null,
     joined: currentEmployment?.startDate?.slice(0, 10) ?? "",
@@ -256,6 +257,20 @@ export default function App() {
     }
   }
 
+  async function deleteDepartment(id, reason) {
+    try {
+      await apiRequest(`/api/departments/${id}`, {
+        method: "DELETE",
+        token: authSession.token,
+        body: { reason },
+      });
+      setDepartments((current) => current.filter((department) => department.id !== id));
+      setPositions((current) => current.filter((position) => position.departmentId !== id));
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+
   async function createPosition(values) {
     try {
       const result = await apiRequest("/api/positions", {
@@ -279,6 +294,19 @@ export default function App() {
       setPositions((current) => current.map((position) =>
         position.id === id ? mapPosition(result.position) : position,
       ));
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+
+  async function deletePosition(id, reason) {
+    try {
+      await apiRequest(`/api/positions/${id}`, {
+        method: "DELETE",
+        token: authSession.token,
+        body: { reason },
+      });
+      setPositions((current) => current.filter((position) => position.id !== id));
     } catch (error) {
       return { error: error.message };
     }
@@ -345,6 +373,23 @@ export default function App() {
       }
       await loadEmployeeDetails(employee.employeeId);
       setEmployeeNotice("Employee profile changes were saved to the HRMS database.");
+      setEmployeeNoticeIsError(false);
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+
+  async function deleteEmployee(id, reason) {
+    const employee = employees.find((item) => item.id === id);
+    if (!employee) return { error: "Employee record not found." };
+    try {
+      await apiRequest(`/api/employees/${employee.employeeId}`, {
+        method: "DELETE",
+        token: authSession.token,
+        body: { reason },
+      });
+      setEmployees((current) => current.filter((item) => item.employeeId !== employee.employeeId));
+      setEmployeeNotice(`${employee.fullName} was deleted and removed from the active directory.`);
       setEmployeeNoticeIsError(false);
     } catch (error) {
       return { error: error.message };
@@ -528,6 +573,7 @@ export default function App() {
               notice={employeeNotice}
               noticeIsError={employeeNoticeIsError}
               onCreate={createEmployee}
+              onDelete={deleteEmployee}
               onDownload={downloadDocument}
               onEdit={beginEditEmployee}
               onNavigate={navigateToView}
@@ -538,10 +584,12 @@ export default function App() {
             />
           ) : managementPage && managementAllowed ? (
             <ManagementWorkspace
+              activeRole={activeRole}
               departments={departments}
               entityLabel={activeView === "departments" ? "Department" : "Job Position"}
               items={activeView === "departments" ? departmentItems : positionItems}
               onCreate={activeView === "departments" ? createDepartment : createPosition}
+              onDelete={activeView === "departments" ? deleteDepartment : deletePosition}
               onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
               type={activeView === "departments" ? "department" : "position"}
             />

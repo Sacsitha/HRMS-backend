@@ -249,7 +249,7 @@ async function getEmployeeProfile(req, res) {
     if (!employeeId) return res.status(400).json({ error: "A valid employee ID is required." });
     try {
         const employee = await prisma.employee.findUnique({
-            where: { employeeId },
+            where: { employeeId, deletedAt: null },
             select: {
                 employeeId: true,
                 fullName: true,
@@ -316,7 +316,7 @@ async function createEmployee(req, res) {
             });
             createdUserId = user.userId;
             const department = await transaction.department.findUnique({
-                where: { departmentId: employment.departmentId },
+                where: { departmentId: employment.departmentId, deletedAt: null },
                 select: { departmentId: true, name: true }
             });
             if (!department) {
@@ -327,7 +327,11 @@ async function createEmployee(req, res) {
             let position = null;
             if (employment.positionId) {
                 position = await transaction.jobPosition.findFirst({
-                    where: { positionId: employment.positionId, departmentId: employment.departmentId },
+                    where: {
+                        positionId: employment.positionId,
+                        departmentId: employment.departmentId,
+                        deletedAt: null
+                    },
                     select: { positionId: true, name: true }
                 });
                 if (!position) {
@@ -435,7 +439,7 @@ async function updateEmployeeProfile(req, res) {
     try {
         const updated = await prisma.$transaction(async (transaction) => {
             const existing = await transaction.employee.findUnique({
-                where: { employeeId },
+                where: { employeeId, deletedAt: null },
                 select: {
                     employeeId: true,
                     userId: true,
@@ -465,14 +469,15 @@ async function updateEmployeeProfile(req, res) {
 
             const [department, position, currentEmployment, historicalRecords] = await Promise.all([
                 transaction.department.findUnique({
-                    where: { departmentId: employment.departmentId },
+                    where: { departmentId: employment.departmentId, deletedAt: null },
                     select: { departmentId: true, name: true }
                 }),
                 employment.positionId
                     ? transaction.jobPosition.findFirst({
                         where: {
                             positionId: employment.positionId,
-                            departmentId: employment.departmentId
+                            departmentId: employment.departmentId,
+                            deletedAt: null
                         },
                         select: { positionId: true, name: true }
                     })

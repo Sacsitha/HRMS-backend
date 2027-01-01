@@ -68,6 +68,7 @@ model Department {
   departmentId      Int                @id @default(autoincrement()) @map("department_id")
   name              String             @db.VarChar(100)
   description       String?            @db.Text
+  deletedAt         DateTime?           @map("deleted_at") @db.Timestamp(0)
   vacancies         JobVacancy[]
   positions         JobPosition[]
   employees         Employee[]
@@ -81,6 +82,7 @@ model JobPosition {
   departmentId      Int                @map("department_id")
   name              String             @db.VarChar(100)
   description       String?            @db.Text
+  deletedAt         DateTime?           @map("deleted_at") @db.Timestamp(0)
   department        Department         @relation(fields: [departmentId], references: [departmentId], onDelete: Restrict)
   vacancies         JobVacancy[]
   employees         Employee[]         @relation("EmployeePosition")
@@ -111,6 +113,7 @@ model Employee {
   departmentId      Int?                   @map("department_id")
   positionId        Int?                   @map("position_id")
   isActive          Boolean                @default(true) @map("is_active")
+  deletedAt         DateTime?              @map("deleted_at") @db.Timestamp(0)
   user              User?                  @relation(fields: [userId], references: [userId], onDelete: SetNull)
   department        Department?            @relation(fields: [departmentId], references: [departmentId], onDelete: Restrict)
   position          JobPosition?           @relation("EmployeePosition", fields: [positionId, departmentId], references: [positionId, departmentId], onDelete: Restrict)

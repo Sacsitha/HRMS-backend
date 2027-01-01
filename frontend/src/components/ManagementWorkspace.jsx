@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import DeleteConfirmationDialog from "./DeleteConfirmationDialog.jsx";
 
 function SearchIcon() {
   return (
@@ -128,16 +129,19 @@ function EntityForm({
 }
 
 export default function ManagementWorkspace({
+  activeRole,
   departments,
   entityLabel,
   items,
   onCreate,
+  onDelete,
   onUpdate,
   type,
 }) {
   const [query, setQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [selectedId, setSelectedId] = useState(items[0]?.id ?? null);
+  const [itemToDelete, setItemToDelete] = useState(null);
   const entityKey = type === "position" ? "positions" : "departments";
 
   useEffect(() => {
@@ -311,14 +315,26 @@ export default function ManagementWorkspace({
                     <td className="description-cell">{item.description}</td>
                     {type === "department" && <td className="number-cell">{item.employees}</td>}
                     <td className="action-cell">
-                      <button
-                        aria-label={`Edit ${item.name}`}
-                        className="text-button"
-                        onClick={() => setSelectedId(item.id)}
-                        type="button"
-                      >
-                        Edit
-                      </button>
+                      <div className="management-row-actions">
+                        <button
+                          aria-label={`Edit ${item.name}`}
+                          className="text-button"
+                          onClick={() => setSelectedId(item.id)}
+                          type="button"
+                        >
+                          Edit
+                        </button>
+                        {["HR Manager", "System Administrator"].includes(activeRole) && (
+                          <button
+                            aria-label={`Delete ${item.name}`}
+                            className="text-button delete-row-button"
+                            onClick={() => setItemToDelete(item)}
+                            type="button"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -379,6 +395,21 @@ export default function ManagementWorkspace({
       <p className="page-footnote">
         Required fields are marked <b>*</b>. Changes require an authenticated account with organization-management permission.
       </p>
+      {itemToDelete && (
+        <DeleteConfirmationDialog
+          entityName={itemToDelete.name}
+          entityType={entityLabel.toLowerCase()}
+          onCancel={() => setItemToDelete(null)}
+          onConfirm={async (reason) => {
+            const result = await onDelete(itemToDelete.id, reason);
+            if (!result?.error) {
+              setItemToDelete(null);
+              setSelectedId(null);
+            }
+            return result;
+          }}
+        />
+      )}
     </>
   );
 }

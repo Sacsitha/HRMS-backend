@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { validateDeletionRequest } = require("../utils/deletion");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EMPLOYMENT_STATUSES = new Set(["Active", "Leave"]);
@@ -72,12 +73,19 @@ async function writeAudit(transaction, userId, action, entityType, entityId, det
 async function listDepartments(req, res) {
     try {
         const departments = await prisma.department.findMany({
+            where: { deletedAt: null },
             orderBy: { name: "asc" },
             select: {
                 departmentId: true,
                 name: true,
                 description: true,
-                _count: { select: { employees: true, positions: true, vacancies: true } }
+                _count: {
+                    select: {
+                        employees: { where: { deletedAt: null } },
+                        positions: { where: { deletedAt: null } },
+                        vacancies: true
+                    }
+                }
             }
         });
         return res.status(200).json({ departments });
@@ -94,7 +102,7 @@ async function createDepartment(req, res) {
 
     try {
         const duplicate = await prisma.department.findFirst({
-            where: { name: { equals: name, mode: "insensitive" } },
+            where: { deletedAt: null, name: { equals: name, mode: "insensitive" } },
             select: { departmentId: true }
         });
         if (duplicate) {
@@ -134,7 +142,7 @@ async function updateDepartment(req, res) {
     const values = validation.value;
 
     try {
-        const existing = await prisma.department.findUnique({ where: { departmentId } });
+        const existing = await prisma.department.findFirst({ where: { departmentId, deletedAt: null } });
         if (!existing) {
             return res.status(404).json({ error: "Department not found." });
         }
@@ -142,6 +150,7 @@ async function updateDepartment(req, res) {
             const duplicate = await prisma.department.findFirst({
                 where: {
                     departmentId: { not: departmentId },
+                    deletedAt: null,
                     name: { equals: values.name, mode: "insensitive" }
                 },
                 select: { departmentId: true }
@@ -180,32 +189,31 @@ async function deleteDepartment(req, res) {
     if (!departmentId) {
         return res.status(400).json({ error: "A valid department ID is required." });
     }
+    const validation = validateDeletionRequest(req.body);
+    if (validation.error) return res.status(400).json({ error: validation.error });
     try {
-        const department = await prisma.department.findUnique({ where: { departmentId } });
-        if (!department) {
-            return res.status(404).json({ error: "Department not found." });
-        }
-        const [employeeCount, positionCount, vacancyCount] = await Promise.all([
-            prisma.employee.count({ where: { departmentId } }),
-            prisma.jobPosition.count({ where: { departmentId } }),
-            prisma.jobVacancy.count({ where: { departmentId } })
-        ]);
-        if (employeeCount || positionCount || vacancyCount) {
-            return res.status(409).json({
-                error: "Department cannot be deleted while employees, positions, or vacancies are assigned."
+        const didDelete = await prisma.$transaction(async (transaction) => {
+            const department = await transaction.department.findFirst({
+                where: { departmentId, deletedAt: null },
+                select: { name: true }
             });
-        }
-        await prisma.$transaction(async (transaction) => {
-            await transaction.department.delete({ where: { departmentId } });
+            if (!department) return false;
+            const deletedAt = new Date();
+            await transaction.department.update({
+                where: { departmentId },
+                data: { deletedAt }
+            });
             await writeAudit(
                 transaction,
                 req.auth.userId,
                 "department_deleted",
                 "department",
                 departmentId,
-                { name: department.name }
+                { name: department.name, reason: validation.value.reason, deletedAt: deletedAt.toISOString() }
             );
+            return true;
         });
+        if (!didDelete) return res.status(404).json({ error: "Department not found." });
         return res.status(204).end();
     } catch (error) {
         if (error && error.code === "P2003") {
@@ -229,7 +237,11 @@ async function listPositions(req, res) {
     }
     try {
         const positions = await prisma.jobPosition.findMany({
-            ...(departmentId ? { where: { departmentId } } : {}),
+            where: {
+                deletedAt: null,
+                department: { deletedAt: null },
+                ...(departmentId ? { departmentId } : {})
+            },
             orderBy: [{ departmentId: "asc" }, { name: "asc" }],
             select: {
                 positionId: true,
@@ -237,7 +249,12 @@ async function listPositions(req, res) {
                 description: true,
                 departmentId: true,
                 department: { select: { departmentId: true, name: true } },
-                _count: { select: { employees: true, vacancies: true } }
+                _count: {
+                    select: {
+                        employees: { where: { deletedAt: null } },
+                        vacancies: true
+                    }
+                }
             }
         });
         return res.status(200).json({ positions });
@@ -283,15 +300,15 @@ async function createPosition(req, res) {
     if (validation.error) return res.status(400).json({ error: validation.error });
     const { name, departmentId } = validation.value;
     try {
-        const department = await prisma.department.findUnique({
-            where: { departmentId },
+        const department = await prisma.department.findFirst({
+            where: { departmentId, deletedAt: null },
             select: { departmentId: true }
         });
         if (!department) {
             return res.status(400).json({ error: "departmentId does not identify an existing department." });
         }
         const duplicate = await prisma.jobPosition.findFirst({
-            where: { departmentId, name: { equals: name, mode: "insensitive" } },
+            where: { departmentId, deletedAt: null, name: { equals: name, mode: "insensitive" } },
             select: { positionId: true }
         });
         if (duplicate) {
@@ -334,7 +351,7 @@ async function updatePosition(req, res) {
     }
     const values = validation.value;
     try {
-        const existing = await prisma.jobPosition.findUnique({ where: { positionId } });
+        const existing = await prisma.jobPosition.findFirst({ where: { positionId, deletedAt: null } });
         if (!existing) return res.status(404).json({ error: "Position not found." });
         if (values.departmentId !== undefined && values.departmentId !== existing.departmentId) {
             const [employeeCount, employmentCount, vacancyCount] = await Promise.all([
@@ -347,8 +364,8 @@ async function updatePosition(req, res) {
                     error: "A position assigned to employees, employment history, or vacancies cannot be moved."
                 });
             }
-            const department = await prisma.department.findUnique({
-                where: { departmentId: values.departmentId },
+            const department = await prisma.department.findFirst({
+                where: { departmentId: values.departmentId, deletedAt: null },
                 select: { departmentId: true }
             });
             if (!department) {
@@ -361,6 +378,7 @@ async function updatePosition(req, res) {
             where: {
                 positionId: { not: positionId },
                 departmentId,
+                deletedAt: null,
                 name: { equals: name, mode: "insensitive" }
             },
             select: { positionId: true }
@@ -397,30 +415,36 @@ async function updatePosition(req, res) {
 async function deletePosition(req, res) {
     const positionId = parseId(req.params.positionId);
     if (!positionId) return res.status(400).json({ error: "A valid position ID is required." });
+    const validation = validateDeletionRequest(req.body);
+    if (validation.error) return res.status(400).json({ error: validation.error });
     try {
-        const position = await prisma.jobPosition.findUnique({ where: { positionId } });
-        if (!position) return res.status(404).json({ error: "Position not found." });
-        const [employeeCount, employmentCount, vacancyCount] = await Promise.all([
-            prisma.employee.count({ where: { positionId } }),
-            prisma.employmentRecord.count({ where: { positionId } }),
-            prisma.jobVacancy.count({ where: { positionId } })
-        ]);
-        if (employeeCount || employmentCount || vacancyCount) {
-            return res.status(409).json({
-                error: "Position cannot be deleted while employees, employment history, or vacancies reference it."
+        const didDelete = await prisma.$transaction(async (transaction) => {
+            const position = await transaction.jobPosition.findFirst({
+                where: { positionId, deletedAt: null },
+                select: { name: true, departmentId: true }
             });
-        }
-        await prisma.$transaction(async (transaction) => {
-            await transaction.jobPosition.delete({ where: { positionId } });
+            if (!position) return false;
+            const deletedAt = new Date();
+            await transaction.jobPosition.update({
+                where: { positionId },
+                data: { deletedAt }
+            });
             await writeAudit(
                 transaction,
                 req.auth.userId,
                 "position_deleted",
                 "job_position",
                 positionId,
-                { name: position.name, departmentId: position.departmentId }
+                {
+                    name: position.name,
+                    departmentId: position.departmentId,
+                    reason: validation.value.reason,
+                    deletedAt: deletedAt.toISOString()
+                }
             );
+            return true;
         });
+        if (!didDelete) return res.status(404).json({ error: "Position not found." });
         return res.status(204).end();
     } catch (error) {
         if (error && error.code === "P2003") {
@@ -472,7 +496,7 @@ async function lockEmployeeHistory(transaction, employeeId) {
 async function addEmploymentRecord(transaction, employee, values, actorUserId, allowInactive = false) {
     await lockEmployeeHistory(transaction, employee.employeeId);
     const currentEmployee = await transaction.employee.findUnique({
-        where: { employeeId: employee.employeeId },
+        where: { employeeId: employee.employeeId, deletedAt: null },
         select: { isActive: true }
     });
     if (!currentEmployee) {
@@ -485,14 +509,18 @@ async function addEmploymentRecord(transaction, employee, values, actorUserId, a
         return { error: "Employment history cannot be changed for an inactive employee.", status: 409 };
     }
     const department = await transaction.department.findUnique({
-        where: { departmentId: values.departmentId },
+        where: { departmentId: values.departmentId, deletedAt: null },
         select: { departmentId: true, name: true }
     });
     if (!department) return { error: "departmentId does not identify an existing department.", status: 400 };
     let positionName = null;
     if (values.positionId) {
         const position = await transaction.jobPosition.findFirst({
-            where: { positionId: values.positionId, departmentId: values.departmentId },
+            where: {
+                positionId: values.positionId,
+                departmentId: values.departmentId,
+                deletedAt: null
+            },
             select: { positionId: true, name: true }
         });
         if (!position) {
@@ -595,7 +623,7 @@ async function createEmploymentRecord(req, res) {
     try {
         const result = await prisma.$transaction(async (transaction) => {
             const employee = await transaction.employee.findUnique({
-                where: { employeeId },
+                where: { employeeId, deletedAt: null },
                 select: { employeeId: true, isActive: true }
             });
             if (!employee) return { error: "Employee not found.", status: 404 };
@@ -624,7 +652,7 @@ async function offboardEmployee(req, res) {
         const result = await prisma.$transaction(async (transaction) => {
             await lockEmployeeHistory(transaction, employeeId);
             const employee = await transaction.employee.findUnique({
-                where: { employeeId },
+                where: { employeeId, deletedAt: null },
                 select: { employeeId: true, userId: true, isActive: true }
             });
             if (!employee) return { error: "Employee not found.", status: 404 };
@@ -680,7 +708,7 @@ async function reactivateEmployee(req, res) {
     try {
         const result = await prisma.$transaction(async (transaction) => {
             const employee = await transaction.employee.findUnique({
-                where: { employeeId },
+                where: { employeeId, deletedAt: null },
                 select: { employeeId: true, isActive: true }
             });
             if (!employee) return { error: "Employee not found.", status: 404 };

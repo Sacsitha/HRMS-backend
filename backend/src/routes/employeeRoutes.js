@@ -3,6 +3,7 @@ const {
     getOwnProfile,
     listEmployees,
     registerEmployee,
+    deleteEmployee,
     updateEmployee,
     updateOwnProfile
 } = require("../controllers/employeeController");
@@ -27,5 +28,6 @@ router.get("/", authenticate, authorizePermission("employees:read"), listEmploye
 router.get("/:employeeId/profile-details", authenticate, authorizeEmployeeAccess, getEmployeeProfile);
 router.patch("/:employeeId/profile-details", authenticate, authorizePermission("employees:update"), updateEmployeeProfile);
 router.patch("/:employeeId", authenticate, authorizePermission("employees:update"), updateEmployee);
+router.delete("/:employeeId", authenticate, authorizePermission("employees:delete"), deleteEmployee);
 
 module.exports = router;

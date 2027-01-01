@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import DeleteConfirmationDialog from "./DeleteConfirmationDialog.jsx";
 
 const employeeTabs = [
   ["Directory", "directory"],
@@ -632,12 +633,14 @@ function EditEmployeeForm({ activeRole, employee, departments, positions, return
 }
 
 function EmployeeDirectory({
+  activeRole,
   activeView,
   departments,
   employees,
   notice,
   noticeIsError,
   onEdit,
+  onDelete,
   onNavigate,
   onView,
 }) {
@@ -645,6 +648,7 @@ function EmployeeDirectory({
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [page, setPage] = useState(() => Math.max(1, Math.ceil(employees.length / pageSize)));
+  const [employeeToDelete, setEmployeeToDelete] = useState(null);
 
   const filteredEmployees = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -731,7 +735,7 @@ function EmployeeDirectory({
                     <td><span aria-hidden="true" className="employee-avatar">{initialsFor(employee.fullName)}</span></td>
                     <td className="employee-name-cell">{employee.fullName}</td>
                     <td>{employee.email}</td>
-                    <td>{department?.name ?? "Unassigned"}</td>
+                    <td>{department?.name ?? employee.departmentName ?? "Unassigned"}</td>
                     <td>{employee.jobTitle}</td>
                     <td>{displayDate(employee.joined)}</td>
                     <td><span className={`employee-status status-${employee.status.toLowerCase()}`}>{employee.status}</span></td>
@@ -739,6 +743,16 @@ function EmployeeDirectory({
                       <div className="employee-row-actions">
                         <button aria-label={`View ${employee.fullName}`} className="employee-icon-button" onClick={() => onView(employee.id)} type="button"><EyeIcon /></button>
                         <button aria-label={`Edit ${employee.fullName}`} className="employee-icon-button" onClick={() => onEdit(employee.id)} type="button"><EditIcon /></button>
+                        {["HR Manager", "System Administrator"].includes(activeRole) && (
+                          <button
+                            aria-label={`Delete ${employee.fullName}`}
+                            className="text-button delete-row-button"
+                            onClick={() => setEmployeeToDelete(employee)}
+                            type="button"
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -772,6 +786,18 @@ function EmployeeDirectory({
       </section>
 
       {notice && <div className={`notice ${noticeIsError ? "notice-error" : "notice-success"}`} role={noticeIsError ? "alert" : "status"}><span aria-hidden="true" className="notice-mark">{noticeIsError ? "!" : "✓"}</span><div><strong>{notice}</strong><span>{noticeIsError ? "Check the employee record before retrying." : "Changes are saved through the HRMS API."}</span></div></div>}
+      {employeeToDelete && (
+        <DeleteConfirmationDialog
+          entityName={employeeToDelete.fullName}
+          entityType="employee"
+          onCancel={() => setEmployeeToDelete(null)}
+          onConfirm={async (reason) => {
+            const result = await onDelete(employeeToDelete.id, reason);
+            if (!result?.error) setEmployeeToDelete(null);
+            return result;
+          }}
+        />
+      )}
     </>
   );
 }
@@ -991,6 +1017,7 @@ export default function EmployeeWorkspace({
   notice,
   noticeIsError,
   onCreate,
+  onDelete,
   onDownload,
   onEdit,
   onNavigate,
@@ -1034,12 +1061,14 @@ export default function EmployeeWorkspace({
 
   return (
     <EmployeeDirectory
+      activeRole={activeRole}
       activeView={activeView}
       departments={departments}
       employees={employees}
       notice={notice}
       noticeIsError={noticeIsError}
       onEdit={onEdit}
+      onDelete={onDelete}
       onNavigate={onNavigate}
       onView={onView}
     />
