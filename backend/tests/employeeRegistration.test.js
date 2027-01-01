@@ -18,10 +18,12 @@ const {
 } = require("../src/controllers/employeeController");
 const {
     login,
+    resendOtp,
     verifyOtp,
     hashOtp,
     OTP_TTL_MS,
     OTP_MAX_ATTEMPTS,
+    OTP_RESEND_COOLDOWN_MS,
     LOGIN_MAX_ATTEMPTS,
     LOGIN_LOCKOUT_MS
 } = require("../src/controllers/authController");
@@ -582,7 +584,9 @@ test("login creates a short-lived hashed OTP challenge and sends codes to both c
         assert.equal(response.statusCode, 200);
         assert.equal(response.body.message, "Verification codes sent to your email and mobile number.");
         assert.equal(response.body.expiresIn, OTP_TTL_MS / 1000);
+        assert.equal(response.body.resendIn, OTP_RESEND_COOLDOWN_MS / 1000);
         assert.match(response.body.challengeId, /^[a-f0-9]{64}$/);
+        assert.equal(response.body.token, undefined);
         assert.equal(response.cookieValue, undefined);
         assert.equal(savedChallenge.userId, 7);
         assert.equal(savedChallenge.challengeHash, require("node:crypto")
@@ -783,6 +787,71 @@ test("failed login attempts lock the account and allow recovery after the lockou
     }
 });
 
+test("resend rotates both hashed OTPs and enforces the cooldown without returning codes", async () => {
+    const originalChallengeLookup = prisma.otpChallenge.findUnique;
+    const originalChallengeUpdate = prisma.otpChallenge.updateMany;
+    const originalUserLookup = prisma.user.findUnique;
+    const originalSendEmailOtp = otpDelivery.sendEmailOtp;
+    const originalSendSmsOtp = otpDelivery.sendSmsOtp;
+    const challengeId = "c".repeat(64);
+    const challengeHash = require("node:crypto")
+        .createHash("sha256").update(challengeId).digest("hex");
+    const challenge = {
+        challengeHash,
+        userId: 7,
+        emailOtpHash: hashOtp(challengeHash, "email", "123456"),
+        smsOtpHash: hashOtp(challengeHash, "sms", "654321"),
+        attempts: 0,
+        expiresAt: new Date(Date.now() + OTP_TTL_MS - OTP_RESEND_COOLDOWN_MS - 1000),
+        consumedAt: null
+    };
+    const oldHashes = [challenge.emailOtpHash, challenge.smsOtpHash];
+    const deliveredCodes = [];
+    prisma.otpChallenge.findUnique = async () => challenge;
+    prisma.otpChallenge.updateMany = async ({ data }) => {
+        Object.assign(challenge, data);
+        return { count: 1 };
+    };
+    prisma.user.findUnique = async () => ({
+        email: "alex@example.com",
+        employee: { phone: "+15550100100", isActive: true }
+    });
+    otpDelivery.sendEmailOtp = async (email, code) => deliveredCodes.push({ email, code });
+    otpDelivery.sendSmsOtp = async (phone, code) => deliveredCodes.push({ phone, code });
+
+    try {
+        const startedAt = Date.now();
+        const response = createResponse();
+        await resendOtp({ body: { challengeId } }, response);
+
+        assert.equal(response.statusCode, 200);
+        assert.equal(response.body.resendIn, OTP_RESEND_COOLDOWN_MS / 1000);
+        assert.equal(response.body.challengeId, undefined);
+        assert.equal(response.body.emailOtp, undefined);
+        assert.equal(response.body.smsOtp, undefined);
+        assert.equal(response.body.token, undefined);
+        assert.equal(response.cookieValue, undefined);
+        assert.notEqual(challenge.emailOtpHash, oldHashes[0]);
+        assert.notEqual(challenge.smsOtpHash, oldHashes[1]);
+        assert.equal(challenge.emailOtpHash, hashOtp(challengeHash, "email", deliveredCodes[0].code));
+        assert.equal(challenge.smsOtpHash, hashOtp(challengeHash, "sms", deliveredCodes[1].code));
+        assert.notEqual(deliveredCodes[0].code, deliveredCodes[1].code);
+        assert.ok(challenge.expiresAt.getTime() >= startedAt + OTP_TTL_MS - 1000);
+
+        const cooldownResponse = createResponse();
+        await resendOtp({ body: { challengeId } }, cooldownResponse);
+        assert.equal(cooldownResponse.statusCode, 429);
+        assert.ok(Number(cooldownResponse.headers["Retry-After"]) > 0);
+        assert.equal(deliveredCodes.length, 2);
+    } finally {
+        prisma.otpChallenge.findUnique = originalChallengeLookup;
+        prisma.otpChallenge.updateMany = originalChallengeUpdate;
+        prisma.user.findUnique = originalUserLookup;
+        otpDelivery.sendEmailOtp = originalSendEmailOtp;
+        otpDelivery.sendSmsOtp = originalSendSmsOtp;
+    }
+});
+
 test("OTP verification rejects incorrect and expired codes and locks after five attempts", async () => {
     const originalChallengeLookup = prisma.otpChallenge.findUnique;
     const originalChallengeUpdate = prisma.otpChallenge.updateMany;
@@ -881,7 +950,7 @@ test("correct OTP is consumed once and establishes the existing secure session",
         assert.equal(tokenPayload.sub, "7");
         assert.equal(response.cookieValue.name, SESSION_COOKIE_NAME);
         assert.equal(response.cookieValue.options.httpOnly, true);
-        assert.equal(response.cookieValue.options.secure, true);
+        assert.equal(response.cookieValue.options.secure, process.env.NODE_ENV !== "development");
         assert.ok(challenge.consumedAt);
     } finally {
         prisma.$transaction = originalTransaction;

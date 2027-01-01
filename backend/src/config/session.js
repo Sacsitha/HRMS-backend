@@ -3,7 +3,7 @@ const SESSION_TTL_MS = 60 * 60 * 1000;
 
 const sessionCookieOptions = {
     httpOnly: true,
-    secure: true,
+    secure: process.env.NODE_ENV !== "development",
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_TTL_MS

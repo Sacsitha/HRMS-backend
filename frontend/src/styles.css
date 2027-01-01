@@ -84,6 +84,8 @@ textarea:focus-visible {
   flex: 1;
   flex-direction: column;
   gap: 5px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .nav-link,

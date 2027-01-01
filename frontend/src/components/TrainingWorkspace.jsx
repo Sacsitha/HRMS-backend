@@ -6,8 +6,20 @@ const trainingViews = [
   { id: "available", label: "Available" },
 ];
 
+function formatCourseDate(value) {
+  if (!value) return "—";
+  if (value === "Not scheduled") return value;
+  const date = new Date(`${value.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 export default function TrainingWorkspace({ courses, onEnroll }) {
-  const [activeStatus, setActiveStatus] = useState("enrolled");
+  const [activeStatus, setActiveStatus] = useState("available");
   const counts = useMemo(
     () =>
       trainingViews.reduce((result, view) => {
@@ -113,8 +125,8 @@ export default function TrainingWorkspace({ courses, onEnroll }) {
                 {visibleCourses.map((course) => (
                   <tr key={course.id}>
                     <td className="training-course-name">{course.title}</td>
-                    <td>{course.startDate}</td>
-                    <td>{course.endDate}</td>
+                    <td>{formatCourseDate(course.startDate)}</td>
+                    <td>{formatCourseDate(course.endDate)}</td>
                     <td>{course.durationDays}</td>
                     <td>
                       <span className={`training-status training-status-${course.status}`}>

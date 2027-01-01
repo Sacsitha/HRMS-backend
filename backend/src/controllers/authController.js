@@ -11,6 +11,8 @@ const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_MAX_SENDS = 3;
 const OTP_SEND_WINDOW_MS = 15 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_RESEND_COOLDOWN_SECONDS = OTP_RESEND_COOLDOWN_MS / 1000;
 const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
 const PASSWORD_RESET_MAX_SENDS = 3;
 const PASSWORD_RESET_SEND_WINDOW_MS = 15 * 60 * 1000;
@@ -154,13 +156,7 @@ async function login(req, res) {
             return res.status(401).json(INVALID_LOGIN_RESPONSE);
         }
 
-        const challengeId = randomBytes(32).toString("hex");
-        const challengeHash = createHash("sha256").update(challengeId).digest("hex");
-        const emailOtp = createOtp();
-        const smsOtp = createOtp(emailOtp);
         const now = new Date();
-        const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
-
         const recentChallenges = await prisma.otpChallenge.count({
             where: {
                 userId: user.userId,
@@ -172,6 +168,12 @@ async function login(req, res) {
                 error: "Too many verification codes requested. Please try again later."
             });
         }
+
+        const challengeId = randomBytes(32).toString("hex");
+        const challengeHash = createHash("sha256").update(challengeId).digest("hex");
+        const emailOtp = createOtp();
+        const smsOtp = createOtp(emailOtp);
+        const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
 
         await prisma.otpChallenge.deleteMany({
             where: {
@@ -189,6 +191,14 @@ async function login(req, res) {
             }
         });
 
+        otpDelivery.logConsoleOtps({
+            email: user.email,
+            phone: user.employee.phone,
+            emailOtp,
+            smsOtp,
+            expiresAt
+        });
+
         const deliveryResults = await Promise.allSettled([
             otpDelivery.sendEmailOtp(user.email, emailOtp),
             otpDelivery.sendSmsOtp(user.employee.phone, smsOtp)
@@ -204,14 +214,119 @@ async function login(req, res) {
         return res.status(200).json({
             message: "Verification codes sent to your email and mobile number.",
             challengeId,
-            expiresIn: OTP_TTL_MS / 1000
+            expiresIn: OTP_TTL_MS / 1000,
+            resendIn: OTP_RESEND_COOLDOWN_SECONDS
         });
     } catch (error) {
+        console.error('LOGIN DEBUG:', error.name, error.code, error.meta, error.message);
         console.error(
             "Unable to start login verification:",
             error && (error.code || error.name) ? error.code || error.name : "Unknown error"
         );
         return res.status(500).json({ error: "Unable to start login verification." });
+    }
+}
+
+async function resendOtp(req, res) {
+    const challengeId = req.body && req.body.challengeId;
+    if (typeof challengeId !== "string" || !/^[a-f0-9]{64}$/i.test(challengeId)) {
+        return res.status(400).json({ error: "A valid challengeId is required." });
+    }
+
+    try {
+        const challengeHash = createHash("sha256").update(challengeId).digest("hex");
+        const challenge = await prisma.otpChallenge.findUnique({
+            where: { challengeHash }
+        });
+        const now = new Date();
+        if (
+            !challenge
+            || challenge.consumedAt
+            || challenge.expiresAt <= now
+            || challenge.attempts >= OTP_MAX_ATTEMPTS
+        ) {
+            return res.status(401).json({ error: "Invalid or expired verification challenge." });
+        }
+
+        // The current code issue time is the expiration minus its fixed TTL.
+        const resendAfter = new Date(
+            challenge.expiresAt.getTime() - OTP_TTL_MS + OTP_RESEND_COOLDOWN_MS
+        );
+        if (resendAfter > now) {
+            const retryAfter = Math.ceil((resendAfter.getTime() - now.getTime()) / 1000);
+            res.set("Retry-After", String(retryAfter));
+            return res.status(429).json({
+                error: "Please wait before requesting new verification codes.",
+                retryAfter
+            });
+        }
+
+        const user = await prisma.user.findUnique({
+            where: { userId: challenge.userId },
+            select: {
+                email: true,
+                employee: { select: { phone: true, isActive: true } }
+            }
+        });
+        if (!user || !user.employee || user.employee.isActive === false || !isValidMobileNumber(user.employee.phone)) {
+            return res.status(401).json({ error: "Invalid or expired verification challenge." });
+        }
+
+        const emailOtp = createOtp();
+        const smsOtp = createOtp(emailOtp);
+        const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
+        const updated = await prisma.otpChallenge.updateMany({
+            where: {
+                challengeHash,
+                attempts: { lt: OTP_MAX_ATTEMPTS },
+                consumedAt: null,
+                expiresAt: {
+                    gt: now,
+                    lte: new Date(now.getTime() + OTP_TTL_MS - OTP_RESEND_COOLDOWN_MS)
+                }
+            },
+            data: {
+                emailOtpHash: hashOtp(challengeHash, "email", emailOtp),
+                smsOtpHash: hashOtp(challengeHash, "sms", smsOtp),
+                expiresAt
+            }
+        });
+        if (updated.count !== 1) {
+            return res.status(401).json({ error: "Invalid or expired verification challenge." });
+        }
+
+        otpDelivery.logConsoleOtps({
+            email: user.email,
+            phone: user.employee.phone,
+            emailOtp,
+            smsOtp,
+            expiresAt
+        });
+        const deliveryResults = await Promise.allSettled([
+            otpDelivery.sendEmailOtp(user.email, emailOtp),
+            otpDelivery.sendSmsOtp(user.employee.phone, smsOtp)
+        ]);
+        if (deliveryResults.some((result) => result.status === "rejected")) {
+            await prisma.otpChallenge.deleteMany({
+                where: { challengeHash, consumedAt: null }
+            });
+            console.error("Unable to deliver resent sign-in OTP through all configured channels.");
+            return res.status(503).json({
+                error: "Unable to deliver verification codes. Please start sign-in again."
+            });
+        }
+
+        return res.status(200).json({
+            message: "New verification codes sent to your email and mobile number.",
+            expiresIn: OTP_TTL_MS / 1000,
+            resendIn: OTP_RESEND_COOLDOWN_SECONDS
+        });
+    } catch (error) {
+        console.error(
+            "Unable to resend login OTP:",
+            error && (error.code || error.name) ? error.code || error.name : "Unknown error"
+        );
+        return res.status(500).json({ error: "Unable to resend login OTP." });
     }
 }
 
@@ -557,6 +672,7 @@ async function resetPassword(req, res) {
 module.exports = {
     login,
     logout,
+    resendOtp,
     verifyOtp,
     changePassword,
     requestPasswordReset,
@@ -566,6 +682,8 @@ module.exports = {
     OTP_MAX_ATTEMPTS,
     OTP_MAX_SENDS,
     OTP_SEND_WINDOW_MS,
+    OTP_RESEND_COOLDOWN_MS,
+    OTP_RESEND_COOLDOWN_SECONDS,
     LOGIN_MAX_ATTEMPTS,
     LOGIN_LOCKOUT_MS,
     PASSWORD_RESET_TTL_MS,

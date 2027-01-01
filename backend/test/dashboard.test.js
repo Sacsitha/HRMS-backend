@@ -347,7 +347,7 @@ test("protects the reporting endpoint with the same database role authorization"
     });
 });
 
-test("keeps login and OTP verification public while logout requires authentication", async () => {
+test("keeps login, OTP verification, and resend public while logout requires authentication", async () => {
     const login = await fetch(`${baseUrl}/api/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -358,11 +358,17 @@ test("keeps login and OTP verification public while logout requires authenticati
         headers: { "content-type": "application/json" },
         body: JSON.stringify({})
     });
+    const resend = await fetch(`${baseUrl}/api/auth/resend-otp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({})
+    });
     const logout = await fetch(`${baseUrl}/api/auth/logout`, {
         method: "POST"
     });
 
     assert.equal(login.status, 400);
     assert.equal(otp.status, 400);
+    assert.equal(resend.status, 400);
     assert.equal(logout.status, 401);
 });

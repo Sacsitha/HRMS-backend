@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { apiRequest } from "../api.js";
 
 export default function AuthWorkspace({ onAuthenticated }) {
@@ -9,6 +9,15 @@ export default function AuthWorkspace({ onAuthenticated }) {
   const [smsOtp, setSmsOtp] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
+
+  useEffect(() => {
+    if (!challengeId || resendIn <= 0) return undefined;
+    const timeout = window.setTimeout(() => {
+      setResendIn((remaining) => Math.max(remaining - 1, 0));
+    }, 1000);
+    return () => window.clearTimeout(timeout);
+  }, [challengeId, resendIn]);
 
   async function startLogin(event) {
     event.preventDefault();
@@ -23,9 +32,29 @@ export default function AuthWorkspace({ onAuthenticated }) {
         throw new Error("The HRMS API did not return a verification challenge.");
       }
       setChallengeId(response.challengeId);
+      setResendIn(response.resendIn ?? 60);
       setPassword("");
     } catch (requestError) {
       setError(requestError.message || "Unable to sign in.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function resendCodes() {
+    setSubmitting(true);
+    setError("");
+    try {
+      const response = await apiRequest("/api/auth/resend-otp", {
+        method: "POST",
+        body: { challengeId },
+      });
+      setEmailOtp("");
+      setSmsOtp("");
+      setResendIn(response.resendIn ?? 60);
+    } catch (requestError) {
+      if (requestError.body?.retryAfter) setResendIn(requestError.body.retryAfter);
+      setError(requestError.message || "Unable to resend your verification codes.");
     } finally {
       setSubmitting(false);
     }
@@ -121,11 +150,22 @@ export default function AuthWorkspace({ onAuthenticated }) {
               setChallengeId("");
               setEmailOtp("");
               setSmsOtp("");
+              setResendIn(0);
               setError("");
             }}
             type="button"
           >
             Use a different account
+          </button>
+        )}
+        {challengeId && (
+          <button
+            className="text-button"
+            disabled={submitting || resendIn > 0}
+            onClick={resendCodes}
+            type="button"
+          >
+            {resendIn > 0 ? `Resend codes in ${resendIn}s` : "Resend codes"}
           </button>
         )}
       </form>

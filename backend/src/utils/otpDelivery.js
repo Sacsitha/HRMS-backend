@@ -1,7 +1,45 @@
 const nodemailer = require("nodemailer");
 const twilio = require("twilio");
 
+function maskEmailAddress(email) {
+    const [localPart, domain] = email.split("@");
+    const visibleStart = localPart.slice(0, 1);
+    const visibleEnd = localPart.length > 2 ? localPart.slice(-1) : "";
+    const maskedMiddle = "*".repeat(Math.max(1, localPart.length - visibleStart.length - visibleEnd.length));
+    return `${visibleStart}${maskedMiddle}${visibleEnd}@${domain}`;
+}
+
+function maskPhoneNumber(phone) {
+    const digits = phone.replace(/\D/g, "");
+    const visibleDigits = digits.slice(-4);
+    const maskedDigits = "*".repeat(Math.max(1, digits.length - visibleDigits.length));
+    return `${phone.startsWith("+") ? "+" : ""}${maskedDigits}${visibleDigits}`;
+}
+
+function logConsoleOtps({ email, phone, emailOtp, smsOtp, expiresAt }) {
+    if (process.env.NODE_ENV !== "development") {
+        return;
+    }
+
+    console.info([
+        "[HRMS DEVELOPMENT OTP]",
+        `Employee Email (masked): ${maskEmailAddress(email)}`,
+        `Email Verification Code: ${emailOtp}`,
+        `Mobile Number (masked): ${maskPhoneNumber(phone)}`,
+        `Mobile Verification Code: ${smsOtp}`,
+        `OTP expiry time: ${expiresAt.toISOString()} (5 minutes)`
+    ].join("\n"));
+}
+
 async function sendEmailOtp(email, code) {
+    if (process.env.NODE_ENV === "development") {
+        return;
+    }
+
+    if (process.env.OTP_DELIVERY_MODE === "console") {
+        throw new Error("Console OTP delivery is only enabled in development.");
+    }
+
     const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
 
     if (!SMTP_HOST || !SMTP_PORT || !SMTP_FROM || Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)) {
@@ -24,6 +62,14 @@ async function sendEmailOtp(email, code) {
 }
 
 async function sendSmsOtp(phone, code) {
+    if (process.env.NODE_ENV === "development") {
+        return;
+    }
+
+    if (process.env.OTP_DELIVERY_MODE === "console") {
+        throw new Error("Console OTP delivery is only enabled in development.");
+    }
+
     const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } = process.env;
 
     if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM_NUMBER) {
@@ -74,4 +120,4 @@ async function sendPasswordResetEmail(email, token) {
     });
 }
 
-module.exports = { sendEmailOtp, sendSmsOtp, sendPasswordResetEmail };
+module.exports = { logConsoleOtps, sendEmailOtp, sendSmsOtp, sendPasswordResetEmail };

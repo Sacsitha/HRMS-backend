@@ -2,11 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "./api.js";
 import AttendanceWorkspace from "./components/AttendanceWorkspace.jsx";
 import AuthWorkspace from "./components/AuthWorkspace.jsx";
+import EnrollCourseWorkspace from "./components/EnrollCourseWorkspace.jsx";
 import EmployeeSettings from "./components/EmployeeSettings.jsx";
 import LeaveWorkspace from "./components/LeaveWorkspace.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import ReportsWorkspace from "./components/ReportsWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
+import TrainingEnrollmentConfirmation from "./components/TrainingEnrollmentConfirmation.jsx";
+import TrainingWorkspace from "./components/TrainingWorkspace.jsx";
 
 const pageLabels = {
   dashboard: "Dashboard",
@@ -278,7 +281,7 @@ function PerformanceWorkspace() {
 }
 
 export default function App() {
-  const [activeView, setActiveView] = useState("departments");
+  const [activeView, setActiveView] = useState("dashboard");
   const [sessionStatus, setSessionStatus] = useState("checking");
   const [sessionProfile, setSessionProfile] = useState(null);
   const [sessionError, setSessionError] = useState("");
@@ -289,6 +292,12 @@ export default function App() {
   const [managementError, setManagementError] = useState("");
   const [managementRefresh, setManagementRefresh] = useState(0);
   const [generatedReports, setGeneratedReports] = useState([]);
+  const [trainingCourses, setTrainingCourses] = useState([]);
+  const [trainingStep, setTrainingStep] = useState("list");
+  const [trainingCourseId, setTrainingCourseId] = useState(null);
+  const [trainingLoading, setTrainingLoading] = useState(false);
+  const [trainingError, setTrainingError] = useState("");
+  const [trainingReload, setTrainingReload] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -362,6 +371,32 @@ export default function App() {
     return () => controller.abort();
   }, [managementPage, managementRefresh, sessionStatus]);
 
+  useEffect(() => {
+    if (activeView !== "training" || sessionStatus !== "authenticated") return undefined;
+    const controller = new AbortController();
+    setTrainingLoading(true);
+    setTrainingError("");
+
+    apiRequest("/api/training/courses", { signal: controller.signal })
+      .then((response) => {
+        if (!Array.isArray(response.courses)) {
+          throw new Error("The HRMS API returned an unexpected training course list.");
+        }
+        setTrainingCourses(response.courses);
+      })
+      .catch((error) => {
+        if (error.name !== "AbortError") {
+          setTrainingError(error.message || "Unable to load training courses.");
+          setTrainingCourses([]);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setTrainingLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [activeView, sessionStatus, trainingReload]);
+
   async function confirmAuthenticated() {
     const response = await apiRequest("/api/employees/me");
     if (!response.employee) {
@@ -404,6 +439,52 @@ export default function App() {
   function recordGeneratedReport(report) {
     setGeneratedReports((current) => [report, ...current]);
   }
+
+  function startTrainingEnrollment(courseId) {
+    setTrainingCourseId(courseId);
+    setTrainingStep("enroll");
+  }
+
+  async function enrollTrainingCourse(courseId, enrollment) {
+    const course = trainingCourses.find(
+      (item) => item.id === courseId && item.status === "available",
+    );
+    if (!course) return false;
+
+    const response = await apiRequest(`/api/training/courses/${courseId}/enroll`, {
+      method: "POST",
+      body: enrollment,
+    });
+    if (!response.course || response.course.id !== courseId) {
+      throw new Error("The HRMS API did not return the enrolled course.");
+    }
+
+    setTrainingCourses((current) =>
+      current.map((item) => item.id === courseId ? response.course : item),
+    );
+    setTrainingCourseId(courseId);
+    setTrainingStep("confirmation");
+    return true;
+  }
+
+  const selectedTrainingCourse = trainingCourses.find(
+    (course) => course.id === trainingCourseId,
+  );
+  const trainingContent = trainingStep === "enroll" ? (
+    <EnrollCourseWorkspace
+      courses={trainingCourses.filter((course) => course.status === "available")}
+      initialCourseId={trainingCourseId}
+      onCancel={() => setTrainingStep("list")}
+      onEnroll={enrollTrainingCourse}
+    />
+  ) : trainingStep === "confirmation" && selectedTrainingCourse ? (
+    <TrainingEnrollmentConfirmation
+      course={selectedTrainingCourse}
+      onNavigateToTrainings={() => setTrainingStep("list")}
+    />
+  ) : (
+    <TrainingWorkspace courses={trainingCourses} onEnroll={startTrainingEnrollment} />
+  );
 
   if (sessionStatus === "checking") {
     return (
@@ -464,10 +545,37 @@ export default function App() {
               type={activeView === "departments" ? "department" : "position"}
             />
           ) : activeView === "training" ? (
-            <PlaceholderPage
-              name="Training"
-              description="Training courses and enrollments are unavailable because this project has no training API or training database model."
-            />
+            <>
+              <div aria-live="polite" className="notice notice-info">
+                <span aria-hidden="true" className="notice-mark">i</span>
+                <div>
+                  <strong>Training courses and enrollments</strong>
+                  <span>Course data is loaded from HRMS, and enrollments are saved to your account.</span>
+                </div>
+              </div>
+              {trainingLoading ? (
+                <section className="panel placeholder">
+                  <p>Loading training courses…</p>
+                </section>
+              ) : trainingError ? (
+                <div className="notice notice-error" role="alert">
+                  <span aria-hidden="true" className="notice-mark">!</span>
+                  <div>
+                    <strong>Unable to load training courses</strong>
+                    <span>{trainingError}</span>
+                    <button
+                      className="text-button"
+                      onClick={() => setTrainingReload((attempt) => attempt + 1)}
+                      type="button"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                trainingContent
+              )}
+            </>
           ) : activeView === "reports" ? (
             <ReportsWorkspace
               onGenerate={recordGeneratedReport}

@@ -16,9 +16,10 @@ export default function EnrollCourseWorkspace({
   const [mode, setMode] = useState("");
   const [comments, setComments] = useState("");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const selectedCourse = courses.find((course) => course.id === Number(courseId));
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     if (!selectedCourse) {
       setError("Select an available course to continue.");
@@ -29,14 +30,22 @@ export default function EnrollCourseWorkspace({
       return;
     }
 
-    const enrolled = onEnroll(selectedCourse.id, {
-      startDate,
-      endDate,
-      mode,
-      comments: comments.trim(),
-    });
-    if (enrolled === false) {
-      setError("This course is no longer available. Return to My Trainings and select another course.");
+    setSubmitting(true);
+    setError("");
+    try {
+      const enrolled = await onEnroll(selectedCourse.id, {
+        startDate,
+        endDate,
+        mode,
+        comments: comments.trim(),
+      });
+      if (enrolled === false) {
+        setError("This course is no longer available. Return to My Trainings and select another course.");
+      }
+    } catch (requestError) {
+      setError(requestError.message || "Unable to enroll in this course.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -54,6 +63,7 @@ export default function EnrollCourseWorkspace({
         </div>
         <button
           className="button button-secondary"
+          disabled={submitting}
           onClick={onCancel}
           type="button"
         >
@@ -192,6 +202,7 @@ export default function EnrollCourseWorkspace({
           <div className="enrollment-form-actions">
             <button
               className="button button-secondary"
+              disabled={submitting}
               onClick={onCancel}
               type="button"
             >
@@ -199,10 +210,10 @@ export default function EnrollCourseWorkspace({
             </button>
             <button
               className="button button-primary"
-              disabled={!courses.length}
+              disabled={!courses.length || submitting}
               type="submit"
             >
-              Enroll
+              {submitting ? "Enrolling…" : "Enroll"}
             </button>
           </div>
         </form>
