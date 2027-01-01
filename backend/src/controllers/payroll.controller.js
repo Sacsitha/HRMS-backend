@@ -81,11 +81,12 @@ const getPayrollData = async (month) => {
       select: { payrollMonth: true },
     }),
   ]);
-  const totalPayroll = records.reduce(
+  const processedRecords = records.filter(({ status }) => status !== "Rejected");
+  const totalPayroll = processedRecords.reduce(
     (total, record) => total.plus(record.netPay),
     new Prisma.Decimal(0),
   );
-  const processedEmployees = new Set(records.map(({ employeeId }) => employeeId));
+  const processedEmployees = new Set(processedRecords.map(({ employeeId }) => employeeId));
   const flaggedCount = records.filter(
     (record) => record.status !== "Rejected" && normalizedFlags(record.validationFlags).length > 0,
   ).length;

@@ -75,10 +75,12 @@ test("payroll summary is calculated from database rows on the server", async () 
     });
     assert.equal(result.error, undefined);
     assert.equal(result.statusCode, 200);
-    assert.equal(result.body.data.summary.totalPayroll, "220.00");
-    assert.equal(result.body.data.summary.employeesProcessed, 2);
+    assert.equal(result.body.data.summary.totalPayroll, "170.00");
+    assert.equal(result.body.data.summary.employeesProcessed, 1);
     assert.equal(result.body.data.summary.flaggedRecords, 1);
     assert.equal(result.body.data.hasSampleData, true);
+    assert.equal(result.body.data.items.length, 3);
+    assert.equal(result.body.data.items[2].status, "Rejected");
   } finally {
     prisma.payrollRecord.findMany = originalFindMany;
   }
