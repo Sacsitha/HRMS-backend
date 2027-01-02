@@ -25,7 +25,35 @@ function InformationPanel({ items, title }) {
   );
 }
 
-function EmptyDashboard({ activeRole, displayName }) {
+const employeeQuickLinks = [
+  { label: "Attendance", view: "attendance", description: "View your attendance records." },
+  { label: "Performance", view: "performance", description: "Review your goals and evaluations." },
+  { label: "AI Chatbot", view: "chatbot", description: "Get help from the HR assistant." },
+];
+
+function EmployeeQuickLinks({ onNavigate }) {
+  return (
+    <section aria-labelledby="employee-quick-links-title" className="employee-quick-links">
+      <h2 id="employee-quick-links-title">Quick access</h2>
+      <div className="employee-quick-links-grid">
+        {employeeQuickLinks.map(({ description, label, view }) => (
+          <button
+            aria-label={label}
+            className="employee-quick-link"
+            key={view}
+            onClick={() => onNavigate(view)}
+            type="button"
+          >
+            <strong>{label}</strong>
+            <span>{description}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function EmptyDashboard({ activeRole, displayName, onNavigate }) {
   return (
     <div className="dashboard-page">
       <header className="dashboard-page-heading">
@@ -35,6 +63,7 @@ function EmptyDashboard({ activeRole, displayName }) {
           <p className="dashboard-subtitle">Welcome, {displayName}.</p>
         </div>
       </header>
+      {activeRole === "Employee" && <EmployeeQuickLinks onNavigate={onNavigate} />}
       <section className="dashboard-panel" role="status">
         <div className="dashboard-panel-heading">
           <div>
@@ -48,14 +77,14 @@ function EmptyDashboard({ activeRole, displayName }) {
   );
 }
 
-export default function Dashboard({ activeRole, dashboardSummary, user }) {
+export default function Dashboard({ activeRole, dashboardSummary, onNavigate, user }) {
   const today = useMemo(() => new Intl.DateTimeFormat("en", {
     weekday: "long", day: "numeric", month: "short", year: "numeric",
   }).format(new Date()), []);
   const displayName = user?.employee?.fullName || user?.email || "there";
   const data = dashboardSummary;
 
-  if (!data) return <EmptyDashboard activeRole={activeRole} displayName={displayName} />;
+  if (!data) return <EmptyDashboard activeRole={activeRole} displayName={displayName} onNavigate={onNavigate} />;
 
   let title = "Dashboard";
   let subtitle = `Welcome, ${displayName}.`;
@@ -142,6 +171,7 @@ export default function Dashboard({ activeRole, dashboardSummary, user }) {
       <EmptyDashboard
         activeRole={activeRole}
         displayName={data.employee?.fullName ?? displayName}
+        onNavigate={onNavigate}
       />
     );
   }
@@ -155,6 +185,7 @@ export default function Dashboard({ activeRole, dashboardSummary, user }) {
           <p className="dashboard-subtitle">{subtitle}</p>
         </div>
       </header>
+      {activeRole === "Employee" && <EmployeeQuickLinks onNavigate={onNavigate} />}
       <div className="dashboard-date">{today}</div>
       <section aria-label="Key metrics" className="dashboard-metrics">
         {metrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}

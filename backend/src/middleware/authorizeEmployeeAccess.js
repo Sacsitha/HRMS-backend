@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { isManagerNameMatch } = require("../utils/employeeManagerAccess");
 
 const HR_ROLES = ["System Admin", "HR Manager", "HR Officer"];
 
@@ -20,7 +21,13 @@ function authorizeEmployeeAccess(req, res, next) {
                 }),
                 prisma.employee.findUnique({
                     where: { employeeId },
-                    select: { userId: true }
+                    select: {
+                        userId: true,
+                        employmentRecords: {
+                            where: { endDate: null },
+                            select: { managerName: true }
+                        }
+                    }
                 })
             ]);
 
@@ -28,6 +35,28 @@ function authorizeEmployeeAccess(req, res, next) {
                 return res.status(404).json({ error: "Employee not found." });
             }
             if (hrAssignment || employee.userId === req.auth.userId) {
+                return next();
+            }
+            const managerAssignment = await prisma.userRole.findFirst({
+                where: {
+                    userId: req.auth.userId,
+                    role: { roleName: { in: ["Department Manager"] } }
+                },
+                select: { userId: true }
+            });
+            if (!managerAssignment) {
+                return res.status(403).json({ error: "You are not authorized to access this employee's records." });
+            }
+            const manager = await prisma.employee.findFirst({
+                where: { userId: req.auth.userId, deletedAt: null },
+                select: { fullName: true }
+            });
+            if (
+                manager
+                && employee.employmentRecords.some((record) =>
+                    isManagerNameMatch(manager.fullName, record.managerName),
+                )
+            ) {
                 return next();
             }
             return res.status(403).json({ error: "You are not authorized to access this employee's records." });

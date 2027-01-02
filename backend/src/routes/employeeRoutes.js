@@ -26,8 +26,8 @@ router.patch("/me", authenticate, updateOwnProfile);
 // Directory and cross-employee updates require both an active session and the matching permission.
 router.get("/", authenticate, authorizePermission("employees:read"), listEmployees);
 router.get("/:employeeId/profile-details", authenticate, authorizeEmployeeAccess, getEmployeeProfile);
-router.patch("/:employeeId/profile-details", authenticate, authorizePermission("employees:update"), updateEmployeeProfile);
-router.patch("/:employeeId", authenticate, authorizePermission("employees:update"), updateEmployee);
+router.patch("/:employeeId/profile-details", authenticate, authorizePermission("employees:update"), authorizeEmployeeAccess, updateEmployeeProfile);
+router.patch("/:employeeId", authenticate, authorizePermission("employees:update"), authorizeEmployeeAccess, updateEmployee);
 router.delete("/:employeeId", authenticate, authorizePermission("employees:delete"), deleteEmployee);
 
 module.exports = router;

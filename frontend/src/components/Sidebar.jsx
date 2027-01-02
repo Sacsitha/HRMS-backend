@@ -2,18 +2,18 @@ const navigationByRole = {
   "System Administrator": [
     ["Dashboard", "dashboard"], ["Employee", "directory"], ["Departments", "departments"],
     ["Job Positions", "positions"], ["Leave", "leave"], ["Performance", "performance"],
-    ["Attendance", "attendance"], ["Recruitment", "recruitment"], ["Payroll", "payroll"],
-    ["Training", "training"], ["Reports", "reports"], ["AI Chatbot", "chatbot"], ["Settings", "settings"],
+    ["Recruitment", "recruitment"], ["Payroll", "payroll"],
+    ["Training", "training"], ["Reports", "reports"], ["Settings", "settings"],
   ],
   "HR Manager": [
     ["Dashboard", "dashboard"], ["Employee", "directory"], ["Departments", "departments"],
     ["Job Positions", "positions"], ["Leave", "leave"], ["Performance", "performance"],
-    ["Attendance", "attendance"], ["Recruitment", "recruitment"], ["Payroll", "payroll"],
-    ["Training", "training"], ["Reports", "reports"], ["AI Chatbot", "chatbot"], ["Settings", "settings"],
+    ["Recruitment", "recruitment"], ["Payroll", "payroll"],
+    ["Training", "training"], ["Reports", "reports"], ["Settings", "settings"],
   ],
   "HR Officer": [
     ["Dashboard", "dashboard"], ["Employee", "directory"], ["Leave", "leave"],
-    ["Attendance", "attendance"], ["Training", "training"], ["Settings", "settings"],
+    ["Training", "training"], ["Settings", "settings"],
   ],
   CEO: [["Dashboard", "dashboard"], ["Reports", "reports"]],
   "Department Manager": [
@@ -21,9 +21,8 @@ const navigationByRole = {
     ["Performance", "performance"], ["Attendance", "attendance"], ["Reports", "reports"],
   ],
   Employee: [
-    ["Dashboard", "dashboard"], ["Leave", "leave"], ["Performance", "performance"],
-    ["Attendance", "attendance"], ["Training", "training"], ["Payroll", "payroll"],
-    ["AI Chatbot", "chatbot"], ["Settings", "settings"],
+    ["Dashboard", "dashboard"], ["Leave", "leave"], ["Training", "training"],
+    ["Payroll", "payroll"], ["Settings", "settings"],
   ],
   Recruiter: [["Dashboard", "dashboard"], ["Recruitment", "recruitment"], ["Reports", "reports"]],
   "Payroll Officer": [["Dashboard", "dashboard"], ["Payroll", "payroll"], ["Reports", "reports"]],

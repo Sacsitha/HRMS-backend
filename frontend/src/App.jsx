@@ -182,7 +182,7 @@ export default function App() {
         const roles = Array.isArray(user.roles) ? user.roles : [];
         const role = uiRoleFromUser(user);
         const hasDirectoryAccess = roles.some((name) =>
-          ["System Admin", "HR Manager", "HR Officer"].includes(name),
+          ["System Admin", "HR Manager", "HR Officer", "Department Manager"].includes(name),
         );
         const canViewDashboard = roles.some((name) =>
           ["System Admin", "HR Manager", "HR Officer", "CEO", "Recruiter", "Department Manager", "Employee"].includes(name),
@@ -551,6 +551,7 @@ export default function App() {
   }
 
   const managementAllowed = ["System Administrator", "HR Manager", "HR Officer"].includes(activeRole);
+  const employeeWorkspaceAllowed = managementAllowed || activeRole === "Department Manager";
 
   return (
     <div className="app-shell">
@@ -562,8 +563,8 @@ export default function App() {
         </header>
         <div className="workspace">
           {activeView === "dashboard" ? (
-            <Dashboard activeRole={activeRole} dashboardSummary={dashboardSummary} user={authUser} />
-          ) : employeePage && managementAllowed ? (
+            <Dashboard activeRole={activeRole} dashboardSummary={dashboardSummary} onNavigate={navigateToView} user={authUser} />
+          ) : employeePage && employeeWorkspaceAllowed && (activeView !== "addEmployee" || managementAllowed) ? (
             <EmployeeWorkspace
               activeRole={activeRole}
               activeView={activeView}

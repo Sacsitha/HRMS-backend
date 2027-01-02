@@ -64,7 +64,12 @@ const ROLE_PERMISSIONS = Object.freeze({
         "performance:feedback:read",
         "performance:history:read"
     ],
-    "Department Manager": [],
+    "Department Manager": [
+        "employees:read",
+        "employees:update",
+        "departments:read",
+        "positions:read"
+    ],
     Recruiter: [],
     Employee: []
 });

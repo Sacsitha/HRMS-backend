@@ -383,6 +383,8 @@ test("database-backed sessions preserve role authorization", async () => {
     const originalRoleLookup = prisma.userRole.findFirst;
     const originalFindMany = prisma.employee.findMany;
     const originalCount = prisma.employee.count;
+    const originalEmployeeLookup = prisma.employee.findUnique;
+    const originalManagerLookup = prisma.employee.findFirst;
     let roleLookupCalls = 0;
     let employeeQueryCalls = 0;
     let activeRole = "Employee";
@@ -399,6 +401,13 @@ test("database-backed sessions preserve role authorization", async () => {
         return [];
     };
     prisma.employee.count = async () => 0;
+    prisma.employee.findUnique = async () => ({
+        userId: 99,
+        employmentRecords: [{ managerName: "Another Manager" }]
+    });
+    prisma.employee.findFirst = async ({ where }) => (
+        where.userId === 7 ? { fullName: "Morgan Manager" } : null
+    );
 
     const server = app.listen(0, "127.0.0.1");
     try {
@@ -439,17 +448,20 @@ test("database-backed sessions preserve role authorization", async () => {
             body: JSON.stringify({ fullName: "Updated" })
         });
         assert.equal(restricted.status, 403);
-        assert.equal(roleLookupCalls, 8);
+        assert.equal(roleLookupCalls, 16);
         assert.equal(employeeQueryCalls, 3);
-        assert.ok(roleQueries.every((roles) => roles.includes("System Admin")));
-        assert.ok(roleQueries.every((roles) => roles.includes("HR Manager")));
-        assert.ok(roleQueries.every((roles) => roles.includes("HR Officer")));
+        const generalRoleQueries = roleQueries.filter((roles) => roles.length > 1);
+        assert.ok(generalRoleQueries.every((roles) => roles.includes("System Admin")));
+        assert.ok(generalRoleQueries.every((roles) => roles.includes("HR Manager")));
+        assert.ok(generalRoleQueries.every((roles) => roles.includes("HR Officer")));
     } finally {
         await new Promise((resolve) => server.close(resolve));
         prisma.session.findUnique = originalSessionLookup;
         prisma.userRole.findFirst = originalRoleLookup;
         prisma.employee.findMany = originalFindMany;
         prisma.employee.count = originalCount;
+        prisma.employee.findUnique = originalEmployeeLookup;
+        prisma.employee.findFirst = originalManagerLookup;
     }
 });
 

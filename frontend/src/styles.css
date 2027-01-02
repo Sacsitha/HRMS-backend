@@ -868,6 +868,56 @@ tbody tr:not(.total-row):hover {
   font-size: 12px;
 }
 
+.employee-quick-links {
+  display: grid;
+  gap: 10px;
+}
+
+.employee-quick-links h2 {
+  margin: 0;
+  color: #24323d;
+  font-size: 14px;
+}
+
+.employee-quick-links-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.employee-quick-link {
+  display: grid;
+  min-height: 82px;
+  align-content: center;
+  gap: 7px;
+  border: 1px solid #e8edf1;
+  border-radius: 9px;
+  background: #fff;
+  padding: 14px 16px;
+  text-align: left;
+  box-shadow: var(--panel-shadow);
+  cursor: pointer;
+}
+
+.employee-quick-link:hover {
+  border-color: #8acbda;
+}
+
+.employee-quick-link:focus-visible {
+  outline: 3px solid rgb(7 151 181 / 20%);
+  outline-offset: 2px;
+}
+
+.employee-quick-link strong {
+  color: #24323d;
+  font-size: 12px;
+}
+
+.employee-quick-link span {
+  color: #788694;
+  font-size: 10px;
+}
+
 .role-preview-control {
   display: grid;
   min-width: 190px;

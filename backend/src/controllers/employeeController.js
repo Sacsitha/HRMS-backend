@@ -1,6 +1,7 @@
 const prisma = require("../config/prisma");
 const { hashPassword } = require("../utils/password");
 const { validateDeletionRequest } = require("../utils/deletion");
+const { getManagedEmployeeWhere } = require("../utils/employeeManagerAccess");
 
 function validateRegistration(body) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -360,9 +361,32 @@ async function listEmployees(req, res) {
         return res.status(400).json({ error: validation.error });
     }
 
-    const { page, limit, skip, where } = validation.value;
+    const { page, limit, skip, where: queryWhere } = validation.value;
 
     try {
+        const managerAssignment = req.auth?.userId
+            ? await prisma.userRole.findFirst({
+                where: {
+                    userId: req.auth.userId,
+                    role: { roleName: { in: ["Department Manager"] } }
+                },
+                select: { userId: true }
+            })
+            : null;
+        let where = queryWhere;
+        if (managerAssignment) {
+            const manager = await prisma.employee.findFirst({
+                where: { userId: req.auth.userId, deletedAt: null },
+                select: { fullName: true }
+            });
+            if (!manager?.fullName?.trim()) {
+                return res.status(200).json({
+                    employees: [],
+                    pagination: { page, limit, total: 0, totalPages: 0 }
+                });
+            }
+            where = { ...queryWhere, ...getManagedEmployeeWhere(manager.fullName.trim()) };
+        }
         const [employees, total] = await Promise.all([
             prisma.employee.findMany({
                 where: { ...where, deletedAt: null },

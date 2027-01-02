@@ -125,6 +125,35 @@ describe("EmployeeWorkspace error handling", () => {
     expect(screen.queryByRole("button", { name: "Delete QA Employee" })).not.toBeInTheDocument();
   });
 
+  it("limits department managers to viewing and editing employees assigned to them", () => {
+    render(
+      <EmployeeWorkspace
+        activeRole="Department Manager"
+        activeView="directory"
+        departments={departments}
+        editReturnView="directory"
+        employees={[makeEmployee()]}
+        notice=""
+        noticeIsError={false}
+        onCreate={vi.fn()}
+        onDelete={vi.fn()}
+        onDownload={vi.fn()}
+        onEdit={vi.fn()}
+        onNavigate={vi.fn()}
+        onUpdate={vi.fn()}
+        onView={vi.fn()}
+        positions={positions}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "View QA Employee" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit QA Employee" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Employee" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete QA Employee" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Departments" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Job Positions" })).not.toBeInTheDocument();
+  });
+
   it("surfaces API errors when adding an employee", async () => {
     const onCreate = vi.fn().mockResolvedValue({ error: "An employee with this email already exists." });
     const { container } = render(

@@ -82,10 +82,11 @@ function exportEmployees(employees, departments) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function EmployeeTabs({ activeView, onNavigate }) {
+function EmployeeTabs({ activeRole, activeView, onNavigate }) {
+  const visibleTabs = activeRole === "Department Manager" ? employeeTabs.slice(0, 1) : employeeTabs;
   return (
     <nav aria-label="Employee workspace" className="employee-tabs">
-      {employeeTabs.map(([label, view]) => (
+      {visibleTabs.map(([label, view]) => (
         <button
           aria-current={activeView === view ? "page" : undefined}
           className={`employee-tab${activeView === view ? " is-active" : ""}`}
@@ -679,16 +680,18 @@ function EmployeeDirectory({
         <div>
           <p className="employee-breadcrumb">HRMS WORKSPACE <span>/</span> PEOPLE</p>
           <h1>Employee</h1>
-          <p className="employee-page-description">Manage employee records, departments, and job positions.</p>
+          <p className="employee-page-description">{activeRole === "Department Manager" ? "View and edit employees assigned to you." : "Manage employee records, departments, and job positions."}</p>
         </div>
         <div className="employee-heading-actions">
           <button className="button button-secondary" onClick={() => exportEmployees(filteredEmployees, departments)} type="button">Export CSV</button>
-          <button className="button button-primary" onClick={() => onNavigate("addEmployee")} type="button"><span aria-hidden="true">+</span> Add Employee</button>
+          {activeRole !== "Department Manager" && (
+            <button className="button button-primary" onClick={() => onNavigate("addEmployee")} type="button"><span aria-hidden="true">+</span> Add Employee</button>
+          )}
         </div>
       </header>
 
       <section aria-label="Employee directory" className="employee-directory-panel">
-        <EmployeeTabs activeView={activeView} onNavigate={onNavigate} />
+        <EmployeeTabs activeRole={activeRole} activeView={activeView} onNavigate={onNavigate} />
         <div className="employee-directory-tools">
           <label className="employee-search">
             <SearchIcon />
