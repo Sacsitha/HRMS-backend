@@ -7,6 +7,7 @@ const {
 } = require("../utils/evaluationCriteria");
 const {
   assertEmployeeAccess,
+  assertNotSelfReview,
   assertEvaluationEditor,
   requireEmployeeActor,
 } = require("../middleware/performanceAuthorization");
@@ -50,6 +51,7 @@ const updateEvaluation = async (req, res, next) => {
         requireActor: true,
         hideResource: true,
       });
+      assertNotSelfReview(req, existing.employeeId);
       await requireEmployeeActor(req, tx);
       assertEvaluationEditor(req, existing);
       if (existing.status !== "Draft") {

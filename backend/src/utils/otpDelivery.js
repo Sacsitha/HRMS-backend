@@ -1,7 +1,7 @@
 const nodemailer = require("nodemailer");
 const twilio = require("twilio");
 
-// Console delivery is intentionally restricted to local development and masks recipient details.
+// Console OTPs are limited to local development and never include full recipient details.
 function maskRecipient(recipient, isEmail) {
     if (isEmail) {
         const separator = recipient.indexOf("@");
@@ -27,11 +27,27 @@ function logDevelopmentOtp(channel, recipient, code, isEmail) {
     if (process.env.OTP_DELIVERY_MODE !== "console") {
         return false;
     }
+
     if (process.env.NODE_ENV !== "development") {
         throw new Error("Console OTP delivery is only allowed in development.");
     }
     if (!isSafeLocalDevelopmentDatabase()) {
-        throw new Error("Console OTP delivery is restricted to the local development database.");
+        throw new Error("Console OTP delivery requires loopback database hrms_dev_payroll2.");
+    }
+
+    let databaseUrl;
+    try {
+        databaseUrl = new URL(process.env.DATABASE_URL || "");
+    } catch {
+        throw new Error("Console OTP delivery requires the local development database.");
+    }
+
+    const databaseName = decodeURIComponent(databaseUrl.pathname.replace(/^\//, ""));
+    if (
+        databaseName !== "hrms_dev_payroll2"
+        || !["localhost", "127.0.0.1", "::1", "[::1]"].includes(databaseUrl.hostname)
+    ) {
+        throw new Error("Console OTP delivery requires loopback database hrms_dev_payroll2.");
     }
 
     console.info(`[LOCAL OTP ONLY] ${channel} for ${maskRecipient(recipient, isEmail)}: ${code}`);

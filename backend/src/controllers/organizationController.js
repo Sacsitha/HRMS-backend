@@ -141,7 +141,6 @@ async function updateDepartment(req, res) {
         return res.status(400).json({ error: "A valid department ID and JSON body are required." });
     }
     const values = validation.value;
-
     try {
         const existing = await models.department.findFirst({ where: { departmentId, deletedAt: null } });
         if (!existing) {
@@ -171,7 +170,14 @@ async function updateDepartment(req, res) {
                 "department_updated",
                 "department",
                 departmentId,
-                { oldName: existing.name, ...values }
+                {
+                    oldName: existing.name,
+                    newName: values.name ?? existing.name,
+                    ...(Object.hasOwn(values, "description") ? {
+                        oldDescription: existing.description,
+                        newDescription: values.description
+                    } : {})
+                }
             );
             return updated;
         });

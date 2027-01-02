@@ -26,6 +26,7 @@ function EntityForm({
   initialValues,
   mode,
   onSubmit,
+  resetKey,
   selectedName,
 }) {
   const [values, setValues] = useState(initialValues);
@@ -33,10 +34,14 @@ function EntityForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    // A selected row change starts a fresh edit context instead of carrying stale errors or values forward.
-    setValues(initialValues);
+    // Reset the form when a different record is selected without discarding in-progress edits on rerenders.
+    setValues({
+      name: initialValues.name,
+      description: initialValues.description,
+      departmentId: initialValues.departmentId,
+    });
     setError("");
-  }, [initialValues]);
+  }, [initialValues.name, initialValues.description, initialValues.departmentId, resetKey]);
 
   function updateField(event) {
     setValues((current) => ({ ...current, [event.target.name]: event.target.value }));
@@ -76,6 +81,7 @@ function EntityForm({
         <input
           autoComplete="off"
           maxLength={100}
+          disabled={isSubmitting}
           name="name"
           onChange={updateField}
           placeholder={`Enter ${entityLabel.toLowerCase()} name`}
@@ -89,6 +95,7 @@ function EntityForm({
           <span>Department <b>*</b></span>
           <select
             name="departmentId"
+            disabled={isSubmitting}
             onChange={updateField}
             required
             value={values.departmentId}
@@ -105,6 +112,7 @@ function EntityForm({
         <span>Description</span>
         <textarea
           maxLength={5000}
+          disabled={isSubmitting}
           name="description"
           onChange={updateField}
           placeholder={`Describe this ${entityLabel.toLowerCase()}`}
@@ -117,7 +125,7 @@ function EntityForm({
 
       <div className="form-actions">
         {mode === "edit" && (
-          <button className="button button-secondary" disabled={!selectedName} type="button" onClick={() => setValues(initialValues)}>
+          <button className="button button-secondary" disabled={!selectedName || isSubmitting} type="button" onClick={() => setValues(initialValues)}>
             Reset
           </button>
         )}
@@ -138,6 +146,9 @@ export default function ManagementWorkspace({
   onDelete,
   onUpdate,
   successMessage,
+  loading = false,
+  loadError = "",
+  onRetry,
   type,
 }) {
   const [query, setQuery] = useState("");
@@ -145,12 +156,23 @@ export default function ManagementWorkspace({
   const [selectedId, setSelectedId] = useState(items[0]?.id ?? null);
   const [itemToDelete, setItemToDelete] = useState(null);
   const entityKey = type === "position" ? "positions" : "departments";
+  const canManage = activeRole === "HR Manager"
+    || (type === "position" && ["System Administrator", "HR Officer"].includes(activeRole));
+  const canDelete = type === "department"
+    ? activeRole === "HR Manager"
+    : ["System Administrator", "HR Manager"].includes(activeRole);
 
   useEffect(() => {
     setSelectedId(items[0]?.id ?? null);
     setQuery("");
     setDepartmentFilter("all");
   }, [entityKey]);
+
+  useEffect(() => {
+    if (!items.some((item) => item.id === selectedId)) {
+      setSelectedId(items[0]?.id ?? null);
+    }
+  }, [items, selectedId]);
 
   const filteredItems = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -224,6 +246,19 @@ export default function ManagementWorkspace({
     [emptyValues, selectedItem],
   );
 
+  if (loading) {
+    return <section aria-live="polite" className="performance-loading panel">Loading departments…</section>;
+  }
+  if (loadError) {
+    return (
+      <section className="performance-load-error panel">
+        <h1>Unable to load departments</h1>
+        <p role="alert">{loadError}</p>
+        <button className="button button-secondary" onClick={onRetry} type="button">Retry</button>
+      </section>
+    );
+  }
+
   return (
     <>
       <div className="page-heading">
@@ -236,13 +271,15 @@ export default function ManagementWorkspace({
               : "Organize departments and maintain a clear company structure."}
           </p>
         </div>
-        <button
-          className="button button-primary heading-action"
-          onClick={() => document.getElementById("add-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}
-          type="button"
-        >
-          <span aria-hidden="true">+</span> Add {entityLabel}
-        </button>
+        {canManage && (
+          <button
+            className="button button-primary heading-action"
+            onClick={() => document.getElementById("add-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+            type="button"
+          >
+            <span aria-hidden="true">+</span> Add {entityLabel}
+          </button>
+        )}
       </div>
 
       <Notice>
@@ -344,12 +381,11 @@ export default function ManagementWorkspace({
                           className="text-button"
                           onClick={() => setSelectedId(item.id)}
                           type="button"
+                          hidden={!canManage}
                         >
                           Edit
                         </button>
-                        {(type === "department"
-                          ? activeRole === "HR Manager"
-                          : ["HR Manager", "System Administrator"].includes(activeRole)) && (
+                        {canDelete && (
                           <button
                             aria-label={`Delete ${item.name}`}
                             className="text-button delete-row-button"
@@ -366,8 +402,10 @@ export default function ManagementWorkspace({
               })}
               {filteredItems.length === 0 && (
                 <tr>
-                  <td className="empty-state" colSpan="5">
-                    No {entityLabel.toLowerCase()} match your search.
+                  <td className="empty-state" colSpan={5}>
+                    {items.length === 0
+                      ? `No ${entityLabel.toLowerCase()} records yet.`
+                      : `No ${entityLabel.toLowerCase()} match your search.`}
                   </td>
                 </tr>
               )}
@@ -394,27 +432,30 @@ export default function ManagementWorkspace({
         </div>
       </section>
 
-      <div className="forms-grid">
-        <div id="add-form">
+      {canManage && (
+        <div className="forms-grid">
+          <div id="add-form">
+            <EntityForm
+              actionLabel={`Add ${entityLabel}`}
+              departments={type === "position" ? departments : undefined}
+              entityLabel={type === "position" ? "Position" : "Department"}
+              initialValues={emptyValues}
+              mode="add"
+              onSubmit={addItem}
+              resetKey={entityKey}
+            />
+          </div>
           <EntityForm
-            actionLabel={`Add ${entityLabel}`}
-            departments={type === "position" ? departments : undefined}
+            actionLabel="Save changes"
             entityLabel={type === "position" ? "Position" : "Department"}
-            initialValues={emptyValues}
-            mode="add"
-            onSubmit={addItem}
+            initialValues={selectedValues}
+            mode="edit"
+            onSubmit={editItem}
+            resetKey={selectedId}
+            selectedName={selectedItem?.name}
           />
         </div>
-        <EntityForm
-          actionLabel="Save changes"
-          entityLabel={type === "position" ? "Position" : "Department"}
-          initialValues={selectedValues}
-          mode="edit"
-          onSubmit={editItem}
-          departments={type === "position" ? departments : undefined}
-          selectedName={selectedItem?.name}
-        />
-      </div>
+      )}
 
       <Notice variant="success">
         <strong>{successMessage || "Connected to live organization data"}</strong>

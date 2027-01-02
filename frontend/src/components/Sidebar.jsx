@@ -1,4 +1,7 @@
 // Role-specific links are a presentation aid; protected API routes enforce authorization independently.
+import ProfileMenu from "./ProfileMenu.jsx";
+import { payrollViewForRoles } from "../payrollNavigation.js";
+
 const navigationByRole = {
   "System Administrator": [
     ["Dashboard", "dashboard"], ["Employee", "directory"], ["Departments", "departments"],
@@ -13,7 +16,8 @@ const navigationByRole = {
     ["Training", "training"], ["Reports", "reports"], ["Settings", "settings"],
   ],
   "HR Officer": [
-    ["Dashboard", "dashboard"], ["Employee", "directory"], ["Leave", "leave"],
+    ["Dashboard", "dashboard"], ["Employee", "directory"], ["Job Positions", "positions"],
+    ["Leave", "leave"], ["Performance", "performance"], ["Payroll", "payroll"],
     ["Training", "training"], ["Settings", "settings"],
   ],
   CEO: [["Dashboard", "dashboard"], ["Reports", "reports"]],
@@ -68,11 +72,22 @@ function NavIcon({ name }) {
   );
 }
 
-export default function Sidebar({ activeRole, activeView, onNavigate, onSignOut, profileName }) {
+export default function Sidebar({
+  activeRole,
+  activeView,
+  onNavigate,
+  onSignOut,
+  payrollTarget,
+  profileName,
+  profileRole,
+  signOutError,
+  signingOut,
+  userContext,
+}) {
   const links = navigationByRole[activeRole] ?? navigationByRole["HR Manager"];
-  const name = profileName || "Account";
-  const initials = name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
-
+  const resolvedProfileName = profileName || "Account";
+  const resolvedProfileRole = profileRole || activeRole;
+  const payrollDestination = payrollTarget || payrollViewForRoles(userContext?.roles);
   return (
     <aside className="sidebar">
       <a className="brand" href="#" onClick={() => onNavigate("dashboard")}>
@@ -80,30 +95,34 @@ export default function Sidebar({ activeRole, activeView, onNavigate, onSignOut,
       </a>
 
       <nav aria-label="Main navigation" className="sidebar-nav">
-        {links.map(([label, view]) => (
-          <button
-            aria-current={activeView === view || (view === "directory" && ["addEmployee", "editEmployee", "viewEmployee"].includes(activeView)) ? "page" : undefined}
-            className={`nav-link ${activeView === view || (view === "directory" && ["addEmployee", "editEmployee", "viewEmployee"].includes(activeView)) ? "is-current" : ""}`}
-            key={view}
-            onClick={() => onNavigate(view)}
-            type="button"
-          >
-            <NavIcon name={view === "directory" || view === "departments" || view === "positions" ? "employee" : view} />
-            <span>{label}</span>
-          </button>
-        ))}
+        {links.map(([label, view]) => {
+          const current = activeView === view
+            || (view === "directory" && ["addEmployee", "editEmployee", "viewEmployee"].includes(activeView))
+            || (view === "performance" && activeView === "my-performance")
+            || (view === "payroll" && activeView === payrollDestination);
+          return (
+            <button
+              aria-current={current ? "page" : undefined}
+              className={`nav-link ${current ? "is-current" : ""}`}
+              key={view}
+              onClick={() => onNavigate(view === "payroll" ? payrollDestination : view)}
+              type="button"
+            >
+              <NavIcon name={view === "directory" || view === "departments" || view === "positions" ? "employee" : view} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
       </nav>
 
-      <div className="sidebar-profile">
-        <div aria-hidden="true" className="avatar">{initials}</div>
-        <div className="profile-copy">
-          <strong>{name}</strong>
-          <span>{activeRole}</span>
-        </div>
-        <button aria-label="Sign out" className="profile-menu" onClick={onSignOut} type="button">
-          Sign out
-        </button>
-      </div>
+      <ProfileMenu
+        onSignOut={onSignOut}
+        profileName={resolvedProfileName}
+        profileRole={resolvedProfileRole}
+        signOutError={signOutError}
+        signingOut={signingOut}
+        userContext={userContext}
+      />
     </aside>
   );
 }

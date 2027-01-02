@@ -2,6 +2,7 @@
 const AppError = require("../utils/AppError");
 const {
   assertEmployeeAccess,
+  assertNotSelfReview,
   requireEmployeeActor,
 } = require("../middleware/performanceAuthorization");
 const {
@@ -47,6 +48,7 @@ const createEvaluation = async (req, res, next) => {
 
     const { employeeId } = body;
     assertEmployeeAccess(req, employeeId, "performance:evaluations:write", true);
+    assertNotSelfReview(req, employeeId);
     const actorEmployeeId = await requireEmployeeActor(req, models);
     const periodLabel = body.periodLabel.trim();
 

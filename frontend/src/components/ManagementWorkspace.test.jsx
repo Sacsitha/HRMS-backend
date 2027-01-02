@@ -14,6 +14,7 @@ describe("ManagementWorkspace", () => {
 
     render(
       <ManagementWorkspace
+        activeRole="HR Manager"
         departments={departments}
         entityLabel="Department"
         items={departments}
@@ -36,6 +37,7 @@ describe("ManagementWorkspace", () => {
 
     render(
       <ManagementWorkspace
+        activeRole="HR Manager"
         departments={departments}
         entityLabel="Department"
         items={departments}

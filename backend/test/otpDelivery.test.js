@@ -1,54 +1,109 @@
-const test = require("node:test");
 const assert = require("node:assert/strict");
-const otpDelivery = require("../src/utils/otpDelivery");
+const test = require("node:test");
+const { sendEmailOtp, sendSmsOtp } = require("../src/utils/otpDelivery");
 
-test("development console mode logs masked local email and SMS codes", async () => {
-    const previousMode = process.env.OTP_DELIVERY_MODE;
-    const previousNodeEnv = process.env.NODE_ENV;
-    const previousDatabaseUrl = process.env.DATABASE_URL;
-    const previousConsoleInfo = console.info;
-    const messages = [];
+const localDatabaseUrl = "postgresql://local:local@127.0.0.1:5432/hrms_dev_payroll2?schema=public";
 
-    process.env.OTP_DELIVERY_MODE = "console";
-    process.env.NODE_ENV = "development";
-    process.env.DATABASE_URL = "postgresql://test:test@localhost:5432/hrms_dev_payroll2";
-    console.info = (message) => messages.push(message);
-
-    try {
-        await otpDelivery.sendEmailOtp("demo@example.invalid", "123456");
-        await otpDelivery.sendSmsOtp("+94761542383", "654321");
-    } finally {
-        console.info = previousConsoleInfo;
-        if (previousMode === undefined) delete process.env.OTP_DELIVERY_MODE;
-        else process.env.OTP_DELIVERY_MODE = previousMode;
-        if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-        else process.env.NODE_ENV = previousNodeEnv;
-        if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-        else process.env.DATABASE_URL = previousDatabaseUrl;
+async function withEnvironment(values, run) {
+    const previous = new Map(
+        Object.keys(values).map((key) => [key, process.env[key]]),
+    );
+    for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
     }
+    try {
+        await run();
+    } finally {
+        for (const [key, value] of previous) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    }
+}
 
-    assert.equal(messages.length, 2);
-    assert.match(messages[0], /\[LOCAL OTP ONLY\] EMAIL for d\*\*\*@example\.invalid: 123456/);
-    assert.match(messages[1], /\[LOCAL OTP ONLY\] SMS for \+94\*\*\*83: 654321/);
-    assert.equal(messages.some((message) => message.includes("demo@example.invalid")), false);
+test("development OTP console logs masked recipients only for hrms_dev_payroll2", async () => {
+    await withEnvironment({
+        NODE_ENV: "development",
+        OTP_DELIVERY_MODE: "console",
+        HRMS_DEV_OTP_CONSOLE: undefined,
+        DATABASE_URL: localDatabaseUrl,
+        SMTP_HOST: undefined,
+        SMTP_PORT: undefined,
+        SMTP_FROM: undefined,
+        TWILIO_ACCOUNT_SID: undefined,
+        TWILIO_AUTH_TOKEN: undefined,
+        TWILIO_FROM_NUMBER: undefined,
+    }, async () => {
+        const messages = [];
+        const originalInfo = console.info;
+        console.info = (message) => messages.push(message);
+        try {
+            await sendEmailOtp("hr.manager@example.invalid", "123456");
+            await sendSmsOtp("+15555550101", "654321");
+        } finally {
+            console.info = originalInfo;
+        }
+
+        assert.deepEqual(messages, [
+            "[LOCAL OTP ONLY] EMAIL for h***@example.invalid: 123456",
+            "[LOCAL OTP ONLY] SMS for +15***01: 654321",
+        ]);
+        assert.equal(messages.some((message) => message.includes("hr.manager")), false);
+        assert.equal(messages.some((message) => message.includes("+15555550101")), false);
+    });
 });
 
-test("console OTP mode refuses to run outside development", async () => {
-    const previousMode = process.env.OTP_DELIVERY_MODE;
-    const previousNodeEnv = process.env.NODE_ENV;
+test("development OTP console refuses production and non-target databases", async () => {
+    await withEnvironment({
+        NODE_ENV: "development",
+        OTP_DELIVERY_MODE: "console",
+        DATABASE_URL: localDatabaseUrl,
+    }, async () => {
+        const messages = [];
+        const originalInfo = console.info;
+        console.info = (message) => messages.push(message);
+        try {
+            process.env.NODE_ENV = "production";
+            await assert.rejects(
+                sendEmailOtp("hr.manager@example.invalid", "123456"),
+                /only allowed in development/,
+            );
 
-    process.env.OTP_DELIVERY_MODE = "console";
-    process.env.NODE_ENV = "production";
+            process.env.NODE_ENV = "development";
+            process.env.DATABASE_URL = "postgresql://local:local@127.0.0.1:5432/hrms_db";
+            await assert.rejects(
+                sendSmsOtp("+15555550101", "654321"),
+                /requires loopback database hrms_dev_payroll2/,
+            );
+        } finally {
+            console.info = originalInfo;
+        }
 
-    try {
+        assert.deepEqual(messages, []);
+    });
+});
+
+test("development OTP console is off by default", async () => {
+    await withEnvironment({
+        NODE_ENV: "development",
+        OTP_DELIVERY_MODE: undefined,
+        HRMS_DEV_OTP_CONSOLE: undefined,
+        DATABASE_URL: localDatabaseUrl,
+        SMTP_HOST: undefined,
+        SMTP_PORT: undefined,
+        SMTP_FROM: undefined,
+        TWILIO_ACCOUNT_SID: undefined,
+        TWILIO_AUTH_TOKEN: undefined,
+        TWILIO_FROM_NUMBER: undefined,
+    }, async () => {
         await assert.rejects(
-            otpDelivery.sendEmailOtp("demo@example.invalid", "123456"),
-            /only allowed in development/
+            sendEmailOtp("hr.manager@example.invalid", "123456"),
+            /SMTP delivery is not configured/,
         );
-    } finally {
-        if (previousMode === undefined) delete process.env.OTP_DELIVERY_MODE;
-        else process.env.OTP_DELIVERY_MODE = previousMode;
-        if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
-        else process.env.NODE_ENV = previousNodeEnv;
-    }
+        await assert.rejects(
+            sendSmsOtp("+15555550101", "654321"),
+            /SMS delivery is not configured/,
+        );
+    });
 });
