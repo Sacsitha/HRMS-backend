@@ -10,6 +10,7 @@ export default function DeleteConfirmationDialog({ entityName, entityType, onCan
     setSubmitting(true);
     setError("");
     try {
+      // The server records this reason with the soft-delete audit event.
       const result = await onConfirm(reason.trim());
       if (result?.error) setError(result.error);
     } catch (submitError) {

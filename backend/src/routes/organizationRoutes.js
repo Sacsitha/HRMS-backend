@@ -14,6 +14,7 @@ const authorizePermission = require("../middleware/authorizePermission");
 
 const router = express.Router();
 
+// Each operation has its own permission so read access does not imply the ability to manage records.
 router.get("/departments", authenticate, authorizePermission("departments:read"), listDepartments);
 router.post("/departments", authenticate, authorizePermission("departments:manage"), createDepartment);
 router.patch("/departments/:departmentId", authenticate, authorizePermission("departments:manage"), updateDepartment);

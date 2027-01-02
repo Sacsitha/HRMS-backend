@@ -1,6 +1,7 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const { endOfDay, parseDateRange } = require("../utils/dateFilters");
 
+// Dashboard queries are composed according to the caller's persisted role and employee scope.
 const ORGANIZATION_ROLES = new Set(["System Admin", "HR Manager", "HR Officer", "CEO"]);
 const ROLE_PRIORITY = [
     "System Admin",
@@ -81,7 +82,7 @@ function mapRecruitmentSummary(vacancyGroups, applicationGroups) {
 }
 
 async function getDashboardRole(userId) {
-    const assignments = await prisma.userRole.findMany({
+    const assignments = await models.userRole.list({
         where: { userId },
         select: { role: { select: { roleName: true } } }
     });
@@ -140,13 +141,13 @@ async function getOrganizationSummary(filters) {
         leaveGroups,
         attendanceGroups
     ] = await Promise.all([
-        prisma.employee.count({ where: employeeWhere }),
-        prisma.employee.groupBy({
+        models.employee.count({ where: employeeWhere }),
+        models.employee.group({
             by: ["isActive"],
             where: employeeWhere,
             _count: { _all: true }
         }),
-        prisma.department.findMany({
+        models.department.list({
             where: departmentId === undefined ? {} : { departmentId },
             orderBy: { name: "asc" },
             select: {
@@ -155,22 +156,22 @@ async function getOrganizationSummary(filters) {
                 _count: { select: { employees: true } }
             }
         }),
-        prisma.jobVacancy.groupBy({
+        models.jobVacancy.group({
             by: ["status"],
             where: vacancyWhere,
             _count: { _all: true }
         }),
-        prisma.jobApplication.groupBy({
+        models.jobApplication.group({
             by: ["status"],
             where: applicationWhere,
             _count: { _all: true }
         }),
-        prisma.leaveRequest.groupBy({
+        models.leaveRequest.group({
             by: ["status"],
             where: leaveWhere,
             _count: { _all: true }
         }),
-        prisma.attendance.groupBy({
+        models.attendance.group({
             by: ["status"],
             where: attendanceWhere,
             _count: { _all: true }
@@ -232,12 +233,12 @@ async function getRecruitmentSummary(filters) {
         })
     };
     const [vacancyGroups, applicationGroups] = await Promise.all([
-        prisma.jobVacancy.groupBy({
+        models.jobVacancy.group({
             by: ["status"],
             where: vacancyWhere,
             _count: { _all: true }
         }),
-        prisma.jobApplication.groupBy({
+        models.jobApplication.group({
             by: ["status"],
             where: applicationWhere,
             _count: { _all: true }
@@ -250,7 +251,7 @@ async function getRecruitmentSummary(filters) {
 }
 
 async function getPersonalSummary(userId, filters) {
-    const employee = await prisma.employee.findUnique({
+    const employee = await models.employee.findBy({
         where: { userId },
         select: {
             employeeId: true,
@@ -281,22 +282,22 @@ async function getPersonalSummary(userId, filters) {
         date: { gte: rangeStart, lte: rangeEnd }
     };
     const [leaveGroups, attendanceGroups, goalGroups, evaluationCount] = await Promise.all([
-        prisma.leaveRequest.groupBy({
+        models.leaveRequest.group({
             by: ["status"],
             where: leaveWhere,
             _count: { _all: true }
         }),
-        prisma.attendance.groupBy({
+        models.attendance.group({
             by: ["status"],
             where: attendanceWhere,
             _count: { _all: true }
         }),
-        prisma.performanceGoal.groupBy({
+        models.performanceGoal.group({
             by: ["status"],
             where: { employeeId: employee.employeeId },
             _count: { _all: true }
         }),
-        prisma.performanceEvaluation.count({
+        models.performanceEvaluation.count({
             where: { employeeId: employee.employeeId }
         })
     ]);

@@ -1,5 +1,6 @@
 import { Component } from "react";
 
+// React error boundaries catch render/lifecycle failures, not rejected async work or event-handler errors.
 export default class ErrorBoundary extends Component {
   state = { hasError: false };
 

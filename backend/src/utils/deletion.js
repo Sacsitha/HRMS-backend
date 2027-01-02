@@ -1,3 +1,4 @@
+// Require a reason so destructive administrative actions can be explained in the audit history.
 function validateDeletionRequest(body) {
     if (
         !body

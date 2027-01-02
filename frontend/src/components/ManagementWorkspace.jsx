@@ -33,6 +33,7 @@ function EntityForm({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    // A selected row change starts a fresh edit context instead of carrying stale errors or values forward.
     setValues(initialValues);
     setError("");
   }, [initialValues]);

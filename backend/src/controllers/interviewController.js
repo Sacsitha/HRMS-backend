@@ -1,9 +1,9 @@
-const { Prisma } = require("@prisma/client");
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 
 const maxPrismaInt = 2147483647;
 const maxDurationMinutes = 24 * 60;
 const defaultDurationMinutes = 60;
+// Conflict detection is shared by create and update so both paths enforce the same scheduling invariant.
 const interviewResponse = {
     application: {
         include: {
@@ -201,7 +201,7 @@ async function findConflictingInterview(transaction, {
 
     const proposedEnd = new Date(interviewDate.getTime() + durationMinutes * 60 * 1000);
     const earliestStart = new Date(interviewDate.getTime() - maxDurationMinutes * 60 * 1000);
-    const interviews = await transaction.interview.findMany({
+    const interviews = await transaction.interview.list({
         where: {
             interviewerEmployeeId,
             interviewStatus: "Scheduled",
@@ -238,8 +238,8 @@ async function scheduleInterview(req, res) {
     }
 
     try {
-        const interview = await prisma.$transaction(async (transaction) => {
-            const application = await transaction.jobApplication.findUnique({
+        const interview = await models.withTransaction(async (transaction) => {
+            const application = await transaction.jobApplication.findBy({
                 where: { applicationId: req.body.applicationId },
                 select: { applicationId: true }
             });
@@ -267,7 +267,7 @@ async function scheduleInterview(req, res) {
                 },
                 include: interviewResponse
             });
-        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        }, { isolationLevel: "Serializable" });
 
         if (interview.error === "APPLICATION_NOT_FOUND") {
             return sendError(res, 404, "APPLICATION_NOT_FOUND", "Job application not found");
@@ -305,8 +305,8 @@ async function updateInterview(req, res) {
     }
 
     try {
-        const interview = await prisma.$transaction(async (transaction) => {
-            const existing = await transaction.interview.findUnique({
+        const interview = await models.withTransaction(async (transaction) => {
+            const existing = await transaction.interview.findBy({
                 where: { interviewId }
             });
 
@@ -341,7 +341,7 @@ async function updateInterview(req, res) {
                 data: validation.data,
                 include: interviewResponse
             });
-        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        }, { isolationLevel: "Serializable" });
 
         if (interview.error === "NOT_FOUND") {
             return sendError(res, 404, "NOT_FOUND", "Interview not found");
@@ -378,7 +378,7 @@ async function cancelInterview(req, res) {
     }
 
     try {
-        const interview = await prisma.$transaction(async (transaction) => {
+        const interview = await models.withTransaction(async (transaction) => {
             const result = await transaction.interview.updateMany({
                 where: {
                     interviewId,
@@ -388,7 +388,7 @@ async function cancelInterview(req, res) {
             });
 
             if (result.count === 0) {
-                const existing = await transaction.interview.findUnique({
+                const existing = await transaction.interview.findBy({
                     where: { interviewId },
                     select: { interviewStatus: true }
                 });
@@ -397,7 +397,7 @@ async function cancelInterview(req, res) {
                 };
             }
 
-            return transaction.interview.findUnique({
+            return transaction.interview.findBy({
                 where: { interviewId },
                 include: interviewResponse
             });

@@ -7,8 +7,11 @@ This document describes the Leave Management and Attendance Management API under
 The module follows the existing Express/Prisma layout:
 
 - `src/routes/` declares versioned HTTP endpoints.
-- `src/controllers/` validates request context and translates requests into service calls.
-- `src/services/` applies leave, attendance, and leave-type rules through Prisma.
+- `src/controllers/` validates request context and translates requests into service/model calls.
+- `src/services/` applies leave, attendance, and leave-type rules using the model repositories.
+- `src/models/` owns persistence access through explicit, entity-scoped repositories. Repository methods provide the allowed read, write, aggregate, and grouping operations; controllers, services, and middleware do not import Prisma or access Prisma delegates directly.
+- The model collection's `withTransaction` method creates transaction-scoped repositories for each callback. Use those repositories for every read and write participating in the transaction so the existing atomicity and isolation guarantees are preserved.
+- `src/config/prisma.js` is the sole Prisma client construction point; `prisma/schema.prisma` remains the database schema.
 - `src/utils/` contains strict input validation, error creation, and the expected trusted employee/manager context contract.
 - `src/middleware/authenticationUnavailable.js` rejects module requests until verified authentication is integrated.
 

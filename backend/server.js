@@ -10,6 +10,7 @@ if (useLocalOtpConsole && process.env.NODE_ENV !== "development") {
 const app = require("./src/app");
 const prisma = require("./src/config/prisma");
 
+// Bind only the development OTP-console mode to loopback; all other modes use the configured listener.
 async function startServer() {
     try {
         await prisma.$connect();

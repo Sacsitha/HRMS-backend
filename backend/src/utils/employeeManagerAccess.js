@@ -10,6 +10,7 @@ function getManagedEmployeeWhere(managerName) {
 }
 
 function isManagerNameMatch(managerName, assignedManagerName) {
+    // Manager assignments are stored as names in employment history, so compare normalized text.
     return typeof managerName === "string"
         && typeof assignedManagerName === "string"
         && managerName.trim().toLowerCase() === assignedManagerName.trim().toLowerCase();

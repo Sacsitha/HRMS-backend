@@ -1,17 +1,16 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const AppError = require("../utils/AppError");
 const { assertEmployeeAccess } = require("../middleware/performanceAuthorization");
 const { getPagination, parsePositiveInteger } = require("../utils/requestValidation");
 
 const GOAL_STATUSES = ["NotStarted", "InProgress", "Completed", "Cancelled"];
 
-// READ: all goals of one employee, with a progress summary
 const getEmployeeGoals = async (req, res, next) => {
   try {
     const employeeId = parsePositiveInteger(req.params.employeeId, "employeeId");
     assertEmployeeAccess(req, employeeId, "performance:goals:read", { hideResource: true });
 
-    const employee = await prisma.employee.findUnique({ where: { employeeId } });
+    const employee = await models.employee.findBy({ where: { employeeId } });
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
 
     const { page, limit } = getPagination(req.query);
@@ -25,20 +24,20 @@ const getEmployeeGoals = async (req, res, next) => {
     }
 
     const [items, total, grouped, overall] = await Promise.all([
-      prisma.performanceGoal.findMany({
+      models.performanceGoal.list({
         where,
         skip: (page - 1) * limit,
         take: limit,
         orderBy: { dueDate: "asc" },
       }),
-      prisma.performanceGoal.count({ where }),
+      models.performanceGoal.count({ where }),
       // The summary always covers all goals of the employee, not only the filtered ones
-      prisma.performanceGoal.groupBy({
+      models.performanceGoal.group({
         by: ["status"],
         where: { employeeId },
         _count: { _all: true },
       }),
-      prisma.performanceGoal.aggregate({
+      models.performanceGoal.aggregate({
         where: { employeeId },
         _avg: { progress: true },
       }),

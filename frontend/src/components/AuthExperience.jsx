@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../api/client.js";
 
+// Read the one-time setup token from the fragment, which is not sent in the initial HTTP request.
 function getPasswordSetupToken() {
   return new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
 }
@@ -165,6 +166,7 @@ export default function AuthExperience({ onAuthenticated }) {
       setError("Your verification codes have expired. Request new codes to continue.");
       return;
     }
+    // The challenge requires separate six-digit codes from both delivery channels.
     if (!/^\d{6}$/.test(emailOtp) || !/^\d{6}$/.test(smsOtp)) {
       setError("Enter both six-digit verification codes.");
       return;

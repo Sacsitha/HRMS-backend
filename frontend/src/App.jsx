@@ -156,6 +156,7 @@ export default function App() {
   const [reloadWorkspace, setReloadWorkspace] = useState(0);
 
   useEffect(() => {
+    // Restore cookie-backed sessions on first render; the API client sends the session cookie automatically.
     let active = true;
     apiRequest("/api/auth/me")
       .then((user) => {
@@ -171,6 +172,7 @@ export default function App() {
 
   useEffect(() => {
     if (!authSession) return undefined;
+    // Ignore late responses if the user signs out or the workspace effect is replaced.
     let active = true;
 
     async function loadWorkspace() {
@@ -181,6 +183,7 @@ export default function App() {
           ?? await apiRequest("/api/auth/me", { token: authSession.token });
         const roles = Array.isArray(user.roles) ? user.roles : [];
         const role = uiRoleFromUser(user);
+        // These checks control UI visibility only; the backend remains the authorization boundary.
         const hasDirectoryAccess = roles.some((name) =>
           ["System Admin", "HR Manager", "HR Officer", "Department Manager"].includes(name),
         );

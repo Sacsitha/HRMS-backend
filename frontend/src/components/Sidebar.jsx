@@ -1,3 +1,4 @@
+// Role-specific links are a presentation aid; protected API routes enforce authorization independently.
 const navigationByRole = {
   "System Administrator": [
     ["Dashboard", "dashboard"], ["Employee", "directory"], ["Departments", "departments"],

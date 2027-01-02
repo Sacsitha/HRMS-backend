@@ -21,6 +21,7 @@ const authorizePermission = require("../middleware/authorizePermission");
 
 const router = express.Router();
 
+// Employment lifecycle actions require explicit permissions; personal records use employee-scope authorization.
 router.get(
     "/:employeeId/employment-history",
     authenticate,

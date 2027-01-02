@@ -1,6 +1,7 @@
 const nodemailer = require("nodemailer");
 const twilio = require("twilio");
 
+// Console delivery is intentionally restricted to local development and masks recipient details.
 function maskRecipient(recipient, isEmail) {
     if (isEmail) {
         const separator = recipient.indexOf("@");
@@ -81,6 +82,7 @@ async function sendPasswordResetEmail(email, token) {
     if (url.protocol !== "http:" && url.protocol !== "https:") {
         throw new Error("Password reset URL must use HTTP or HTTPS.");
     }
+    // Keep the one-time token in the URL fragment so browsers do not send it in the initial HTTP request.
     const fragment = new URLSearchParams(url.hash.slice(1));
     fragment.set("token", token);
     url.hash = fragment.toString();

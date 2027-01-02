@@ -1,8 +1,9 @@
-const { createHash, randomBytes } = require("node:crypto");
-const prisma = require("../config/prisma");
+﻿const { createHash, randomBytes } = require("node:crypto");
+const models = require("../models");
 const otpDelivery = require("../utils/otpDelivery");
 const { hashPassword } = require("../utils/password");
 
+// Profile provisioning creates linked records and a one-time setup credential as one controlled workflow.
 const INVITATION_TTL_MS = 15 * 60 * 1000;
 const PROFILE_FIELDS = [
     "fullName",
@@ -248,7 +249,7 @@ async function getEmployeeProfile(req, res) {
     const employeeId = parseId(req.params.employeeId);
     if (!employeeId) return res.status(400).json({ error: "A valid employee ID is required." });
     try {
-        const employee = await prisma.employee.findUnique({
+        const employee = await models.employee.findBy({
             where: { employeeId, deletedAt: null },
             select: {
                 employeeId: true,
@@ -303,8 +304,8 @@ async function createEmployee(req, res) {
     try {
         const randomPassword = randomBytes(32).toString("base64url");
         const passwordHash = await hashPassword(randomPassword);
-        const employee = await prisma.$transaction(async (transaction) => {
-            const role = await transaction.role.findUnique({ where: { roleName } });
+        const employee = await models.withTransaction(async (transaction) => {
+            const role = await transaction.role.findBy({ where: { roleName } });
             if (!role) throw new Error("The default Employee role has not been seeded.");
             const user = await transaction.user.create({
                 data: {
@@ -315,7 +316,7 @@ async function createEmployee(req, res) {
                 select: { userId: true }
             });
             createdUserId = user.userId;
-            const department = await transaction.department.findUnique({
+            const department = await transaction.department.findBy({
                 where: { departmentId: employment.departmentId, deletedAt: null },
                 select: { departmentId: true, name: true }
             });
@@ -386,7 +387,7 @@ async function createEmployee(req, res) {
         try {
             await otpDelivery.sendPasswordResetEmail(profile.email, setupToken);
         } catch (deliveryError) {
-            await prisma.$transaction(async (transaction) => {
+            await models.withTransaction(async (transaction) => {
                 await transaction.passwordResetToken.deleteMany({ where: { userId: createdUserId } });
                 await transaction.employmentRecord.deleteMany({ where: { employeeId: createdEmployeeId } });
                 await transaction.emergencyContact.deleteMany({ where: { employeeId: createdEmployeeId } });
@@ -437,8 +438,8 @@ async function updateEmployeeProfile(req, res) {
     const { profile, employment, emergencyContact } = validation.value;
 
     try {
-        const updated = await prisma.$transaction(async (transaction) => {
-            const existing = await transaction.employee.findUnique({
+        const updated = await models.withTransaction(async (transaction) => {
+            const existing = await transaction.employee.findBy({
                 where: { employeeId, deletedAt: null },
                 select: {
                     employeeId: true,
@@ -468,7 +469,7 @@ async function updateEmployeeProfile(req, res) {
             }
 
             const [department, position, currentEmployment, historicalRecords] = await Promise.all([
-                transaction.department.findUnique({
+                transaction.department.findBy({
                     where: { departmentId: employment.departmentId, deletedAt: null },
                     select: { departmentId: true, name: true }
                 }),
@@ -486,7 +487,7 @@ async function updateEmployeeProfile(req, res) {
                     where: { employeeId, endDate: null },
                     orderBy: { startDate: "desc" }
                 }),
-                transaction.employmentRecord.findMany({
+                transaction.employmentRecord.list({
                     where: { employeeId, endDate: { not: null } },
                     select: { endDate: true }
                 })

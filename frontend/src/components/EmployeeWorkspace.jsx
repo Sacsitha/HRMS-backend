@@ -56,6 +56,7 @@ function displayDate(date) {
 
 function csvCell(value) {
   const text = String(value ?? "");
+  // Prefix formula-like values so exported employee data cannot execute as a spreadsheet formula.
   const safeText = /^[\u0000-\u0020]*[=+\-@]/.test(text) ? `'${text}` : text;
   return `"${safeText.replaceAll('"', '""')}"`;
 }

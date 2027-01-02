@@ -2,6 +2,7 @@ const leaveTypeService = require('../services/leaveType.service');
 const { getEmployeePrincipal, getManagerPrincipal } = require('../utils/leaveAttendancePrincipal');
 const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
 
+// Read operations require an authenticated employee principal; writes additionally require manager scope.
 const getAllLeaveTypes = async (req, res, next) => {
   try {
     getEmployeePrincipal(req);

@@ -4,6 +4,7 @@ import App from "./App.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import "./styles.css";
 
+// Keep render failures isolated from the rest of the host page.
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <ErrorBoundary>

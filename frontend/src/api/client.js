@@ -1,3 +1,4 @@
+// Centralize credential transport, response parsing, and safe API error messages for the UI.
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 
 async function readResponse(response) {
@@ -66,6 +67,7 @@ export function uploadEmployeeDocument(employeeId, file, token) {
     jpeg: "image/jpeg",
     png: "image/png",
   }[extension] || "application/octet-stream";
+  // Send the file as binary; JSON encoding would corrupt the uploaded document.
   return send(`/api/employees/${employeeId}/documents`, {
     method: "POST",
     token,
@@ -94,5 +96,6 @@ export async function downloadEmployeeDocument(employeeId, documentId, token) {
     }
     throw new Error(getErrorMessage(result, response.status));
   }
+  // Preserve the response as a Blob so callers can download it without exposing a server path.
   return response.blob();
 }

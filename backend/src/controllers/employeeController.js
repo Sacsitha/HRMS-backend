@@ -1,8 +1,9 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const { hashPassword } = require("../utils/password");
 const { validateDeletionRequest } = require("../utils/deletion");
 const { getManagedEmployeeWhere } = require("../utils/employeeManagerAccess");
 
+// Validate onboarding data before hashing credentials or creating linked employee records.
 function validateRegistration(body) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
         return { error: "Request body must be a JSON object." };
@@ -49,8 +50,8 @@ async function registerEmployee(req, res) {
 
     try {
         const [existingUser, existingEmployee] = await Promise.all([
-            prisma.user.findUnique({ where: { email } }),
-            prisma.employee.findUnique({ where: { email } })
+            models.user.findBy({ where: { email } }),
+            models.employee.findBy({ where: { email } })
         ]);
 
         if (existingUser || existingEmployee) {
@@ -58,7 +59,7 @@ async function registerEmployee(req, res) {
         }
 
         const passwordHash = await hashPassword(password);
-        const employee = await prisma.employee.create({
+        const employee = await models.employee.create({
             data: {
                 fullName,
                 email,
@@ -106,7 +107,7 @@ async function registerEmployee(req, res) {
 
 async function getOwnProfile(req, res) {
     try {
-        const employee = await prisma.employee.findUnique({
+        const employee = await models.employee.findBy({
             where: { userId: req.auth.userId, deletedAt: null },
             select: {
                 employeeId: true,
@@ -242,8 +243,8 @@ async function updateOwnProfile(req, res) {
     }
 
     try {
-        const result = await prisma.$transaction(async (transaction) => {
-            const existing = await transaction.employee.findUnique({
+        const result = await models.withTransaction(async (transaction) => {
+            const existing = await transaction.employee.findBy({
                 where: { userId: req.auth.userId, deletedAt: null },
                 select: {
                     employeeId: true,
@@ -365,7 +366,7 @@ async function listEmployees(req, res) {
 
     try {
         const managerAssignment = req.auth?.userId
-            ? await prisma.userRole.findFirst({
+            ? await models.userRole.findFirst({
                 where: {
                     userId: req.auth.userId,
                     role: { roleName: { in: ["Department Manager"] } }
@@ -375,7 +376,7 @@ async function listEmployees(req, res) {
             : null;
         let where = queryWhere;
         if (managerAssignment) {
-            const manager = await prisma.employee.findFirst({
+            const manager = await models.employee.findFirst({
                 where: { userId: req.auth.userId, deletedAt: null },
                 select: { fullName: true }
             });
@@ -388,7 +389,7 @@ async function listEmployees(req, res) {
             where = { ...queryWhere, ...getManagedEmployeeWhere(manager.fullName.trim()) };
         }
         const [employees, total] = await Promise.all([
-            prisma.employee.findMany({
+            models.employee.list({
                 where: { ...where, deletedAt: null },
                 skip,
                 take: limit,
@@ -416,7 +417,7 @@ async function listEmployees(req, res) {
                     }
                 }
             }),
-            prisma.employee.count({ where: { ...where, deletedAt: null } })
+            models.employee.count({ where: { ...where, deletedAt: null } })
         ]);
 
         return res.status(200).json({
@@ -447,7 +448,7 @@ async function deleteEmployee(req, res) {
     if (validation.error) return res.status(400).json({ error: validation.error });
 
     try {
-        const result = await prisma.$transaction(async (transaction) => {
+        const result = await models.withTransaction(async (transaction) => {
             const employee = await transaction.employee.findFirst({
                 where: { employeeId, deletedAt: null },
                 select: { employeeId: true, userId: true, fullName: true, email: true }
@@ -565,8 +566,8 @@ async function updateEmployee(req, res) {
     }
 
     try {
-        const result = await prisma.$transaction(async (transaction) => {
-            const existing = await transaction.employee.findUnique({
+        const result = await models.withTransaction(async (transaction) => {
+            const existing = await transaction.employee.findBy({
                 where: { employeeId, deletedAt: null },
                 select: {
                     employeeId: true,

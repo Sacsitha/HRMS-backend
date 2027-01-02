@@ -5,6 +5,7 @@ const { getDashboardSummary } = require("../controllers/dashboardController");
 const authenticate = require("../middleware/authenticate");
 const authorizeRole = require("../middleware/authorizeRole");
 
+// The role gate controls entry; the controller further limits each summary to that role's data scope.
 router.get(
     "/dashboard/summary",
     authenticate,

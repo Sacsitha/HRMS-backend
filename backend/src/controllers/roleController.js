@@ -1,5 +1,6 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 
+// Role-management mutations persist their audit records in the same transaction.
 const parsePositiveInteger = (value) => {
     if (typeof value === "number") {
         return Number.isSafeInteger(value) && value > 0 ? value : null;
@@ -120,10 +121,9 @@ const ensureAnotherSystemAdminRemains = async (transaction, roleId) => {
     }
 };
 
-// Get all available roles
 const getAllRoles = async (req, res) => {
     try {
-        const roles = await prisma.role.findMany({
+        const roles = await models.role.list({
             select: {
                 roleId: true,
                 roleName: true,
@@ -167,7 +167,7 @@ const getUsersWithRoles = async (req, res) => {
 
     try {
         const [users, total] = await Promise.all([
-            prisma.user.findMany({
+            models.user.list({
                 select: {
                     userId: true,
                     email: true,
@@ -187,7 +187,7 @@ const getUsersWithRoles = async (req, res) => {
                 skip: parsed.pagination.skip,
                 take: parsed.pagination.pageSize
             }),
-            prisma.user.count()
+            models.user.count()
         ]);
 
         return res.status(200).json({
@@ -219,7 +219,6 @@ const getUsersWithRoles = async (req, res) => {
     }
 };
 
-// Assign a role to a user
 const assignUserRole = async (req, res) => {
     try {
         const userId = parsePositiveInteger(req.params.userId);
@@ -246,8 +245,8 @@ const assignUserRole = async (req, res) => {
             });
         }
 
-        const userRole = await prisma.$transaction(async (transaction) => {
-            const user = await transaction.user.findUnique({
+        const userRole = await models.withTransaction(async (transaction) => {
+            const user = await transaction.user.findBy({
                 where: { userId },
                 select: { userId: true }
             });
@@ -255,7 +254,7 @@ const assignUserRole = async (req, res) => {
                 throw createRequestError(404, "USER_NOT_FOUND", "User not found");
             }
 
-            const role = await transaction.role.findUnique({
+            const role = await transaction.role.findBy({
                 where: { roleId },
                 select: { roleId: true, roleName: true }
             });
@@ -271,7 +270,7 @@ const assignUserRole = async (req, res) => {
                 );
             }
 
-            const existingAssignment = await transaction.userRole.findUnique({
+            const existingAssignment = await transaction.userRole.findBy({
                 where: {
                     userId_roleId: {
                         userId,
@@ -319,7 +318,6 @@ const assignUserRole = async (req, res) => {
     }
 };
 
-// Replace one assigned role without changing the user's other roles.
 const updateUserRole = async (req, res) => {
     try {
         const userId = parsePositiveInteger(req.params.userId);
@@ -357,8 +355,8 @@ const updateUserRole = async (req, res) => {
             });
         }
 
-        const userRole = await prisma.$transaction(async (transaction) => {
-            const user = await transaction.user.findUnique({
+        const userRole = await models.withTransaction(async (transaction) => {
+            const user = await transaction.user.findBy({
                 where: { userId },
                 select: { userId: true }
             });
@@ -367,11 +365,11 @@ const updateUserRole = async (req, res) => {
             }
 
             const [oldRole, newRole] = await Promise.all([
-                transaction.role.findUnique({
+                transaction.role.findBy({
                     where: { roleId: oldRoleId },
                     select: { roleId: true, roleName: true }
                 }),
-                transaction.role.findUnique({
+                transaction.role.findBy({
                     where: { roleId: newRoleId },
                     select: { roleId: true, roleName: true }
                 })
@@ -388,7 +386,7 @@ const updateUserRole = async (req, res) => {
                 );
             }
 
-            const existingAssignment = await transaction.userRole.findUnique({
+            const existingAssignment = await transaction.userRole.findBy({
                 where: {
                     userId_roleId: {
                         userId,
@@ -408,7 +406,7 @@ const updateUserRole = async (req, res) => {
                 await ensureAnotherSystemAdminRemains(transaction, oldRoleId);
             }
 
-            const duplicateAssignment = await transaction.userRole.findUnique({
+            const duplicateAssignment = await transaction.userRole.findBy({
                 where: {
                     userId_roleId: {
                         userId,
@@ -465,7 +463,6 @@ const updateUserRole = async (req, res) => {
     }
 };
 
-// Get roles assigned to a user
 const getUserRoles = async (req, res) => {
     try {
         const userId = parsePositiveInteger(req.params.userId);
@@ -492,7 +489,7 @@ const getUserRoles = async (req, res) => {
         }
 
         if (userId !== actorUserId) {
-            const isSystemAdmin = await prisma.userRole.findFirst({
+            const isSystemAdmin = await models.userRole.findFirst({
                 where: {
                     userId: actorUserId,
                     role: { roleName: { in: ["System Admin"] } }
@@ -511,7 +508,7 @@ const getUserRoles = async (req, res) => {
             }
         }
 
-        const user = await prisma.user.findUnique({
+        const user = await models.user.findBy({
             where: { userId },
             select: { userId: true }
         });
@@ -525,7 +522,7 @@ const getUserRoles = async (req, res) => {
             });
         }
 
-        const userRoles = await prisma.userRole.findMany({
+        const userRoles = await models.userRole.list({
             where: { userId },
             select: {
                 userId: true,
@@ -559,7 +556,6 @@ const getUserRoles = async (req, res) => {
     }
 };
 
-// Remove a role from a user
 const removeUserRole = async (req, res) => {
     try {
         const userId = parsePositiveInteger(req.params.userId);
@@ -586,8 +582,8 @@ const removeUserRole = async (req, res) => {
             });
         }
 
-        await prisma.$transaction(async (transaction) => {
-            const user = await transaction.user.findUnique({
+        await models.withTransaction(async (transaction) => {
+            const user = await transaction.user.findBy({
                 where: { userId },
                 select: { userId: true }
             });
@@ -595,7 +591,7 @@ const removeUserRole = async (req, res) => {
                 throw createRequestError(404, "USER_NOT_FOUND", "User not found");
             }
 
-            const userRole = await transaction.userRole.findUnique({
+            const userRole = await transaction.userRole.findBy({
                 where: {
                     userId_roleId: {
                         userId,

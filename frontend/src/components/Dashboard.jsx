@@ -91,6 +91,7 @@ export default function Dashboard({ activeRole, dashboardSummary, onNavigate, us
   let metrics = [];
   let panels = [];
 
+  // The backend returns a role-specific summary kind; render only fields supported by that contract.
   if (data.kind === "organization") {
     title = "Workforce overview";
     metrics = [
