@@ -5,6 +5,8 @@ const {
 } = require('../utils/leaveAttendancePrincipal');
 
 const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
+
+// Submit a leave request on behalf of the authenticated employee only.
 const applyLeave = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
@@ -13,6 +15,7 @@ const applyLeave = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Return leave history belonging to the authenticated employee.
 const getMyLeaves = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
@@ -21,23 +24,29 @@ const getMyLeaves = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Compute remaining balance dynamically from approved leave dates (supports optional ?year=YYYY).
 const getLeaveBalance = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
-    const balance = await leaveRequestService.getLeaveBalance(principal.employeeId);
+    const year = req.query && req.query.year !== undefined
+      ? parsePositiveInteger(req.query.year, 'year')
+      : undefined;
+    const balance = await leaveRequestService.getLeaveBalance(principal.employeeId, year);
     res.status(200).json({ success: true, message: 'Leave balance retrieved', data: balance });
   } catch (err) { next(err); }
 };
 
+// Only the owner of a PENDING leave request can cancel it (soft-cancelled to preserve history).
 const cancelLeave = async (req, res, next) => {
   try {
     const principal = getEmployeePrincipal(req);
     const leaveRequestId = parsePositiveInteger(req.params.id, 'id');
-    await leaveRequestService.cancelLeave(principal.employeeId, leaveRequestId);
-    res.status(200).json({ success: true, message: 'Leave request cancelled', data: null });
+    const cancelled = await leaveRequestService.cancelLeave(principal.employeeId, leaveRequestId);
+    res.status(200).json({ success: true, message: 'Leave request cancelled', data: cancelled });
   } catch (err) { next(err); }
 };
 
+// Manager queue filtered to employees in managedEmployeeIds.
 const getPendingLeaves = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -46,6 +55,7 @@ const getPendingLeaves = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Full leave history for employees in managedEmployeeIds.
 const getAllLeaves = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -54,6 +64,7 @@ const getAllLeaves = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Approve a PENDING request inside the manager's verified scope.
 const approveLeave = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -67,6 +78,7 @@ const approveLeave = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Reject a PENDING request inside the manager's verified scope.
 const rejectLeave = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);
@@ -81,6 +93,12 @@ const rejectLeave = async (req, res, next) => {
 };
 
 module.exports = {
-  applyLeave, getMyLeaves, getLeaveBalance, cancelLeave,
-  getPendingLeaves, getAllLeaves, approveLeave, rejectLeave
+  applyLeave,
+  getMyLeaves,
+  getLeaveBalance,
+  cancelLeave,
+  getPendingLeaves,
+  getAllLeaves,
+  approveLeave,
+  rejectLeave
 };

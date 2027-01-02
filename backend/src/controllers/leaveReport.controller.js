@@ -1,5 +1,6 @@
 const leaveReportService = require('../services/leaveReport.service');
 
+// HR Manager summary report with optional from, to, and status filters.
 const getLeaveSummary = async (req, res, next) => {
   try {
     const { from, to, status } = req.query;

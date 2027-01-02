@@ -78,8 +78,9 @@ model Employee {
   interviews       Interview[]
   screeningReviews ScreeningReview[]
   leaveRequests    LeaveRequest[]   @relation("LeaveRequestEmployee")
-  reviewedLeaves   LeaveRequest[]   @relation("LeaveRequestReviewer")
-  attendance       Attendance[]
+  reviewedLeaves      LeaveRequest[]          @relation("LeaveRequestReviewer")
+  attendance          Attendance[]
+  scheduleAssignments ScheduleAssignment[]
     performanceGoals PerformanceGoal[]
      evaluations      PerformanceEvaluation[]
        feedbacks        PerformanceFeedback[]
@@ -264,19 +265,47 @@ enum LeaveStatus {
   PENDING
   APPROVED
   REJECTED
+  CANCELLED
+}
+
+enum LeaveTypeAuditAction {
+  CREATE
+  UPDATE
+  DEACTIVATE
 }
 
 model LeaveType {
-  leaveTypeId Int      @id @default(autoincrement()) @map("leave_type_id")
-  name        String   @unique @db.VarChar(100)
-  maxDays     Int      @map("max_days")
-  description String?  @db.Text
-  isActive    Boolean  @default(true) @map("is_active")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  leaveTypeId         Int              @id @default(autoincrement()) @map("leave_type_id")
+  name                String           @unique @db.VarChar(100)
+  maxDays             Int              @map("max_days")
+  description         String?          @db.Text
+  allowCarryForward   Boolean          @default(false) @map("allow_carry_forward")
+  maxCarryForwardDays Int              @default(0) @map("max_carry_forward_days")
+  isActive            Boolean          @default(true) @map("is_active")
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt           DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
 
   leaveRequests LeaveRequest[]
+  audits        LeaveTypeAudit[]
 
   @@map("leave_types")
+}
+
+// Audit trail for every leave type creation, update, and deactivation (HP-4 / UC-G04).
+model LeaveTypeAudit {
+  auditId     Int                  @id @default(autoincrement()) @map("audit_id")
+  leaveTypeId Int                  @map("leave_type_id")
+  actorUserId Int                  @map("actor_user_id")
+  action      LeaveTypeAuditAction
+  oldValues   Json?                @map("old_values")
+  newValues   Json?                @map("new_values")
+  changedAt   DateTime             @default(now()) @map("changed_at") @db.Timestamp(0)
+
+  leaveType LeaveType @relation(fields: [leaveTypeId], references: [leaveTypeId], onDelete: Cascade)
+
+  @@index([leaveTypeId, changedAt])
+  @@index([actorUserId, changedAt])
+  @@map("leave_type_audits")
 }
 
 model LeaveRequest {
@@ -315,6 +344,35 @@ model Attendance {
 
   @@unique([employeeId, date])
   @@map("attendance")
+}
+
+// Work schedules and effective-dated shift assignments (HP-5 / UC-G05).
+model WorkSchedule {
+  scheduleId   Int                  @id @default(autoincrement()) @map("schedule_id")
+  name         String               @unique @db.VarChar(100)
+  startTime    String               @map("start_time") @db.Char(5)
+  endTime      String               @map("end_time") @db.Char(5)
+  graceMinutes Int                  @default(15) @map("grace_minutes")
+  workDays     String               @default("MON,TUE,WED,THU,FRI") @map("work_days") @db.VarChar(60)
+  isActive     Boolean              @default(true) @map("is_active")
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamp(0)
+  assignments  ScheduleAssignment[]
+
+  @@map("work_schedules")
+}
+
+model ScheduleAssignment {
+  assignmentId  Int          @id @default(autoincrement()) @map("assignment_id")
+  employeeId    Int          @map("employee_id")
+  scheduleId    Int          @map("schedule_id")
+  effectiveFrom DateTime     @map("effective_from") @db.Date
+  effectiveTo   DateTime?    @map("effective_to") @db.Date
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamp(0)
+  employee      Employee     @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  schedule      WorkSchedule @relation(fields: [scheduleId], references: [scheduleId], onDelete: Restrict)
+
+  @@index([employeeId, effectiveFrom, effectiveTo])
+  @@map("schedule_assignments")
 }
 model UserRole {
   userId     Int      @map("user_id")

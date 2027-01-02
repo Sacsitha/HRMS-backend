@@ -14,6 +14,7 @@ const reportRoutes = require("./routes/reportRoutes");
 const leaveTypeRoutes = require("./routes/leaveType.routes");
 const leaveRequestRoutes = require("./routes/leaveRequest.routes");
 const attendanceRoutes = require("./routes/attendance.routes");
+const workScheduleRoutes = require("./routes/workSchedule.routes");
 const leaveReportRoutes = require("./routes/leaveReport.routes");
 const authCheckRoutes = require("./routes/auth.routes"); // NEW
 const performanceGoalRoutes = require("./routes/performanceGoal.routes"); // NEW
@@ -61,6 +62,7 @@ app.use("/api/v1", reportRoutes);
 app.use("/api/v1/leave-types", leaveTypeRoutes);
 app.use("/api/v1/leave", leaveRequestRoutes);
 app.use("/api/v1/attendance", attendanceRoutes);
+app.use("/api/v1/work-schedules", workScheduleRoutes);
 app.use("/api/v1/leave-reports", leaveReportRoutes);
 
 // Authentication check 

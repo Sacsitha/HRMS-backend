@@ -50,32 +50,33 @@ after(async () => {
 });
 
 test('leave and attendance APIs fail closed for spoofed user and manager headers', async () => {
+  const spoof = { 'x-user-id': '42', 'x-user-role': 'MANAGER' };
+
+  // Every leave and attendance router needs a real session: spoofed headers get 401
   const attempts = [
+    fetch(`${baseUrl}/api/v1/leave-types`, { headers: spoof }),
     fetch(`${baseUrl}/api/v1/leave-types`, {
-      headers: { 'x-user-id': '42', 'x-user-role': 'MANAGER' }
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...spoof },
+      body: JSON.stringify({ name: 'Spoofed', maxDays: 5 })
     }),
-    fetch(`${baseUrl}/api/v1/leave/1/approve`, {
-      method: 'PUT',
-      headers: { 'x-user-id': '42', 'x-user-role': 'MANAGER' }
-    }),
+    fetch(`${baseUrl}/api/v1/leave/1/approve`, { method: 'PUT', headers: spoof }),
     fetch(`${baseUrl}/api/v1/attendance/checkin`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-user-id': '42', 'x-user-role': 'MANAGER' },
+      headers: { 'Content-Type': 'application/json', ...spoof },
       body: JSON.stringify({ employeeId: 7 })
     }),
-    fetch(`${baseUrl}/api/v1/attendance/employee/7`, {
-      headers: { 'x-user-id': '42', 'x-user-role': 'MANAGER' }
-    })
+    fetch(`${baseUrl}/api/v1/attendance/employee/7`, { headers: spoof })
   ];
 
-  const responses = await Promise.all(attempts);
-  for (const response of responses) {
-    assert.equal(response.status, 503);
-    assert.equal((await response.json()).error.code, 'AUTHENTICATION_NOT_CONFIGURED');
+  for (const response of await Promise.all(attempts)) {
+    assert.equal(response.status, 401);
   }
 });
 
-test('bearer tokens and mismatched body IDs do not bypass the auth integration block', async () => {
+test('bearer tokens and mismatched body IDs do not bypass real authentication', async () => {
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-'.repeat(4);
+
   const response = await fetch(`${baseUrl}/api/v1/attendance/checkin`, {
     method: 'POST',
     headers: {
@@ -87,10 +88,8 @@ test('bearer tokens and mismatched body IDs do not bypass the auth integration b
     body: JSON.stringify({ employeeId: 88 })
   });
 
-  assert.equal(response.status, 503);
-  assert.equal((await response.json()).error.code, 'AUTHENTICATION_NOT_CONFIGURED');
+  assert.equal(response.status, 401);
 });
-
 test('an auth user ID is never accepted as an employee ID', () => {
   assert.throws(
     () => getEmployeePrincipal({ user: { id: 8 }, headers: { 'x-user-id': '8' } }),
@@ -223,7 +222,7 @@ test('leave balance derives positive usage from dates, not a corrupt negative to
     }
   ]);
 
-  const [balance] = await leaveRequestService.getLeaveBalance(3);
+  const [balance] = await leaveRequestService.getLeaveBalance(3, 2026);
   assert.equal(balance.used, 3);
   assert.equal(balance.remaining, 17);
 });

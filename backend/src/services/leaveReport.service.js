@@ -1,15 +1,14 @@
 const prisma = require('../config/prisma');
+const { LEAVE_STATUS, LEAVE_STATUSES } = require('../config/leaveStatus');
 const { createError } = require('../utils/leaveAttendanceErrors');
 const { calculateInclusiveDays, parseIsoDate } = require('../utils/leaveAttendanceValidation');
-
-const STATUSES = ['PENDING', 'APPROVED', 'REJECTED'];
 
 const getLeaveSummary = async ({ from, to, status } = {}) => {
   const where = {};
 
   if (status !== undefined) {
-    if (!STATUSES.includes(status)) {
-      throw createError('status must be PENDING, APPROVED or REJECTED', 400, 'INVALID_INPUT');
+    if (!LEAVE_STATUSES.includes(status)) {
+      throw createError('status must be PENDING, APPROVED, REJECTED or CANCELLED', 400, 'INVALID_INPUT');
     }
     where.status = status;
   }
@@ -55,7 +54,12 @@ const getLeaveSummary = async ({ from, to, status } = {}) => {
     };
   });
 
-  const totals = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
+  const totals = {
+    [LEAVE_STATUS.PENDING]: 0,
+    [LEAVE_STATUS.APPROVED]: 0,
+    [LEAVE_STATUS.REJECTED]: 0,
+    [LEAVE_STATUS.CANCELLED]: 0
+  };
   items.forEach((item) => { totals[item.status] += 1; });
 
   return { totals, items };
