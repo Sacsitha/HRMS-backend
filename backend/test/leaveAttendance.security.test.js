@@ -314,3 +314,49 @@ test('internal error details are not exposed by the HTTP error handler', () => {
   assert.equal(responseBody.message, 'Internal server error');
   assert.equal(responseBody.error.code, 'INTERNAL_ERROR');
 });
+
+test('exposes safe client errors and maps Prisma conflicts without leaking details', () => {
+  const captureResponse = () => {
+    const captured = {};
+    return {
+      captured,
+      response: {
+        status(status) {
+          captured.status = status;
+          return this;
+        },
+        json(body) {
+          captured.body = body;
+          return this;
+        }
+      }
+    };
+  };
+  const validation = new Error('Invalid request body');
+  validation.statusCode = 422;
+  validation.code = 'VALIDATION_ERROR';
+  validation.expose = true;
+  const validationResult = captureResponse();
+
+  errorHandler(validation, {}, validationResult.response, () => {});
+
+  assert.equal(validationResult.captured.status, 422);
+  assert.deepEqual(validationResult.captured.body, {
+    success: false,
+    message: 'Invalid request body',
+    error: { code: 'VALIDATION_ERROR' }
+  });
+
+  const conflict = new Error('Sensitive database constraint details');
+  conflict.code = 'P2002';
+  const conflictResult = captureResponse();
+
+  errorHandler(conflict, {}, conflictResult.response, () => {});
+
+  assert.equal(conflictResult.captured.status, 409);
+  assert.deepEqual(conflictResult.captured.body, {
+    success: false,
+    message: 'A conflicting record already exists',
+    error: { code: 'DUPLICATE_RECORD' }
+  });
+});

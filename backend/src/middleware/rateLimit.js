@@ -1,5 +1,6 @@
 const RATE_LIMIT_MAX_KEYS = 10_000;
 
+// This in-memory limiter is process-local; use shared storage when running multiple backend instances.
 function createRateLimiter({ limit, windowMs }) {
     if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(windowMs) || windowMs < 1) {
         throw new TypeError("A positive rate limit and window duration are required.");
@@ -9,6 +10,7 @@ function createRateLimiter({ limit, windowMs }) {
 
     return function rateLimit(req, res, next) {
         const now = Date.now();
+        // Use Express's resolved client IP; configure trusted proxies before relying on forwarded IPs.
         const clientKey = req.ip || (req.socket && req.socket.remoteAddress) || "unknown";
         let client = clients.get(clientKey);
         if (client && client.resetAt <= now) {
@@ -16,6 +18,7 @@ function createRateLimiter({ limit, windowMs }) {
             client = null;
         }
         if (!client && clients.size >= RATE_LIMIT_MAX_KEYS) {
+            // Keep active counters instead of evicting them, which would let clients bypass the limit.
             for (const [key, entry] of clients) {
                 if (entry.resetAt <= now) {
                     clients.delete(key);

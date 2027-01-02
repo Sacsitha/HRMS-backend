@@ -1,7 +1,31 @@
 const nodemailer = require("nodemailer");
 const twilio = require("twilio");
 
+// Console delivery is intentionally restricted to local development and masks recipient details.
+function maskRecipient(recipient, isEmail) {
+    if (isEmail) {
+        const separator = recipient.indexOf("@");
+        return separator > 0 ? `${recipient[0]}***${recipient.slice(separator)}` : "***";
+    }
+
+    return `${recipient.slice(0, 3)}***${recipient.slice(-2)}`;
+}
+
+function logDevelopmentOtp(channel, recipient, code, isEmail) {
+    if (process.env.OTP_DELIVERY_MODE !== "console") {
+        return false;
+    }
+    if (process.env.NODE_ENV !== "development") {
+        throw new Error("Console OTP delivery is only allowed in development.");
+    }
+
+    console.info(`[LOCAL OTP ONLY] ${channel} for ${maskRecipient(recipient, isEmail)}: ${code}`);
+    return true;
+}
+
 async function sendEmailOtp(email, code) {
+    if (logDevelopmentOtp("EMAIL", email, code, true)) return;
+
     const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
 
     if (!SMTP_HOST || !SMTP_PORT || !SMTP_FROM || Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)) {
@@ -24,6 +48,8 @@ async function sendEmailOtp(email, code) {
 }
 
 async function sendSmsOtp(phone, code) {
+    if (logDevelopmentOtp("SMS", phone, code, false)) return;
+
     const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } = process.env;
 
     if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM_NUMBER) {
@@ -38,4 +64,46 @@ async function sendSmsOtp(phone, code) {
     });
 }
 
-module.exports = { sendEmailOtp, sendSmsOtp };
+async function sendPasswordResetEmail(email, token) {
+    const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
+    const resetUrl = process.env.PASSWORD_RESET_URL;
+
+    if (
+        !SMTP_HOST
+        || !SMTP_PORT
+        || !SMTP_FROM
+        || Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)
+        || !resetUrl
+    ) {
+        throw new Error("Password reset email delivery is not configured.");
+    }
+
+    const url = new URL(resetUrl);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+        throw new Error("Password reset URL must use HTTP or HTTPS.");
+    }
+    // Keep the one-time token in the URL fragment so browsers do not send it in the initial HTTP request.
+    const fragment = new URLSearchParams(url.hash.slice(1));
+    fragment.set("token", token);
+    url.hash = fragment.toString();
+    const transport = nodemailer.createTransport({
+        host: SMTP_HOST,
+        port: Number(SMTP_PORT),
+        secure: process.env.SMTP_SECURE === "true",
+        ...(SMTP_USER ? { auth: { user: SMTP_USER, pass: SMTP_PASSWORD } } : {})
+    });
+
+    await transport.sendMail({
+        from: SMTP_FROM,
+        to: email,
+        subject: "Reset your HRMS password",
+        text: `Use this link to reset your HRMS password: ${url.toString()}\nThis link expires in 15 minutes and can be used once.`
+    });
+}
+
+module.exports = {
+    sendEmailOtp,
+    sendSmsOtp,
+    sendPasswordResetEmail,
+    logDevelopmentOtp
+};

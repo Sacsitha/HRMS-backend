@@ -3,6 +3,7 @@ const router     = express.Router();
 const authenticationUnavailable = require('../middleware/authenticationUnavailable');
 const attendanceController = require('../controllers/attendance.controller');
 
+// Keep every attendance endpoint closed until trusted authentication and manager scope are integrated.
 router.use(authenticationUnavailable);
 
 router.post('/checkin',          attendanceController.checkIn);

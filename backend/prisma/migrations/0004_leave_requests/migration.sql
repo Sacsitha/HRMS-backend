@@ -1,0 +1,1 @@
+-- Leave types and requests are created by 0002_leave_attendance.

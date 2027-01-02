@@ -3,6 +3,7 @@ const router     = express.Router();
 const authenticationUnavailable = require('../middleware/authenticationUnavailable');
 const leaveTypeController = require('../controllers/leaveType.controller');
 
+// Leave-type reads and writes remain disabled until trusted authentication and manager authorization are wired.
 router.use(authenticationUnavailable);
 
 router.get('/',      leaveTypeController.getAllLeaveTypes);

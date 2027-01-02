@@ -11,9 +11,15 @@ const originalPrisma = require(prismaModulePath);
 const state = {
     employeeCount: 0,
     employees: [],
+    employeeStatusGroups: [],
+    departments: [],
     vacancyGroups: [],
     applicationGroups: [],
     leaveGroups: [],
+    attendanceGroups: [],
+    goalGroups: [],
+    evaluationCount: 0,
+    personalEmployee: null,
     sessions: new Map(),
     roles: new Map(),
     authorizationCalls: 0,
@@ -29,7 +35,16 @@ const prismaMock = {
             if (state.failure && state.failureModel === "employee") {
                 throw state.failure;
             }
-            return query ? state.employees.length : state.employeeCount;
+            return state.employeeCount || (query ? state.employees.length : 0);
+        },
+        async groupBy() {
+            if (state.failure && state.failureModel === "employee") {
+                throw state.failure;
+            }
+            return state.employeeStatusGroups;
+        },
+        async findUnique() {
+            return state.personalEmployee;
         },
         async findMany(query) {
             state.queries.push({ model: "employee", method: "findMany", query });
@@ -37,6 +52,26 @@ const prismaMock = {
                 throw state.failure;
             }
             return state.employees;
+        }
+    },
+    department: {
+        async findMany() {
+            return state.departments;
+        }
+    },
+    attendance: {
+        async groupBy() {
+            return state.attendanceGroups;
+        }
+    },
+    performanceGoal: {
+        async groupBy() {
+            return state.goalGroups;
+        }
+    },
+    performanceEvaluation: {
+        async count() {
+            return state.evaluationCount;
         }
     },
     jobVacancy: {
@@ -84,6 +119,10 @@ const prismaMock = {
             return where.role.roleName.in.includes(roleName)
                 ? { userId: where.userId }
                 : null;
+        },
+        async findMany({ where }) {
+            const roleName = state.roles.get(where.userId);
+            return roleName ? [{ role: { roleName } }] : [];
         }
     }
 };
@@ -127,9 +166,15 @@ after(async () => {
 beforeEach(() => {
     state.employeeCount = 0;
     state.employees = [];
+    state.employeeStatusGroups = [];
+    state.departments = [];
     state.vacancyGroups = [];
     state.applicationGroups = [];
     state.leaveGroups = [];
+    state.attendanceGroups = [];
+    state.goalGroups = [];
+    state.evaluationCount = 0;
+    state.personalEmployee = null;
     state.sessions = new Map();
     state.roles = new Map();
     state.authorizationCalls = 0;
@@ -159,8 +204,19 @@ const requestAs = (path, roleName, userId = 7) => {
     });
 };
 
-test("returns real-schema headcount, grouped recruitment, and unavailable metrics", async () => {
+test("returns database-backed headcount, recruitment, leave, and attendance metrics", async () => {
     state.employeeCount = 24;
+    state.employeeStatusGroups = [
+        { isActive: true, _count: { _all: 20 } },
+        { isActive: false, _count: { _all: 4 } }
+    ];
+    state.departments = [
+        { departmentId: 2, name: "Engineering", _count: { employees: 8 } }
+    ];
+    state.attendanceGroups = [
+        { status: "PRESENT", _count: { _all: 6 } },
+        { status: "ABSENT", _count: { _all: 2 } }
+    ];
     state.vacancyGroups = [
         { status: "Open", _count: { _all: 4 } },
         { status: "Closed", _count: { _all: 2 } },
@@ -185,24 +241,14 @@ test("returns real-schema headcount, grouped recruitment, and unavailable metric
 
     assert.equal(response.status, 200);
     assert.equal(result.data.headcount.totalEmployees, 24);
-    assert.equal(result.data.headcount.activeEmployees.available, false);
-    assert.equal(result.data.headcount.activeEmployees.value, null);
-    assert.equal(
-        result.data.headcount.activeEmployees.reason,
-        "The Employee model has no status field in the current database schema, so active employee counts cannot be calculated."
-    );
-    assert.equal(result.data.headcount.inactiveEmployees.available, false);
-    assert.equal(result.data.headcount.inactiveEmployees.value, null);
-    assert.equal(
-        result.data.headcount.inactiveEmployees.reason,
-        "The Employee model has no status field in the current database schema, so inactive employee counts cannot be calculated."
-    );
-    assert.equal(result.data.headcount.byDepartment.available, false);
-    assert.equal(result.data.headcount.byDepartment.value, null);
-    assert.equal(
-        result.data.headcount.byDepartment.reason,
-        "The Employee model has no department relation in the current database schema; Department is related to JobVacancy, not Employee."
-    );
+    assert.equal(result.data.headcount.activeEmployees, 20);
+    assert.equal(result.data.headcount.inactiveEmployees, 4);
+    assert.deepEqual(result.data.headcount.byDepartment, [
+        { departmentId: 2, name: "Engineering", totalEmployees: 8 }
+    ]);
+    assert.equal(result.data.attendance.records, 8);
+    assert.equal(result.data.attendance.present, 6);
+    assert.equal(result.data.attendance.absent, 2);
     assert.deepEqual(result.data.leave, {
         total: 14,
         pending: 5,
@@ -266,15 +312,62 @@ test("rejects a user-selected role header without a signed token", async () => {
     assert.equal(state.queries.length, 0);
 });
 
-test("rejects an authenticated employee without querying summary data", async () => {
+test("returns only personal dashboard data to employees", async () => {
+    state.personalEmployee = {
+        employeeId: 12,
+        fullName: "Casey Employee",
+        department: { name: "Engineering" },
+        position: { name: "Engineer" }
+    };
+    state.leaveGroups = [
+        { status: "PENDING", _count: { _all: 2 } },
+        { status: "APPROVED", _count: { _all: 1 } }
+    ];
+    state.attendanceGroups = [
+        { status: "PRESENT", _count: { _all: 17 } },
+        { status: "ABSENT", _count: { _all: 1 } }
+    ];
+    state.goalGroups = [
+        { status: "InProgress", _count: { _all: 2 } },
+        { status: "Completed", _count: { _all: 3 } }
+    ];
+    state.evaluationCount = 1;
+
     const response = await requestAs(
         "/api/v1/dashboard/summary",
         "Employee"
     );
+    const result = await response.json();
 
-    assert.equal(response.status, 403);
+    assert.equal(response.status, 200);
+    assert.equal(result.data.kind, "personal");
+    assert.deepEqual(result.data.employee, {
+        employeeId: 12,
+        fullName: "Casey Employee",
+        department: "Engineering",
+        position: "Engineer"
+    });
+    assert.equal(result.data.leave.pending, 2);
+    assert.equal(result.data.attendance.present, 17);
+    assert.equal(result.data.performance.activeGoals, 2);
+    assert.equal(result.data.performance.completedGoals, 3);
+    assert.equal(result.data.performance.evaluations, 1);
     assert.equal(state.authorizationCalls, 1);
-    assert.equal(state.queries.length, 0);
+});
+
+test("returns only recruitment aggregates to recruiters", async () => {
+    state.employeeCount = 24;
+    state.vacancyGroups = [{ status: "Open", _count: { _all: 3 } }];
+    state.applicationGroups = [{ status: "Submitted", _count: { _all: 8 } }];
+
+    const response = await requestAs("/api/v1/dashboard/summary", "Recruiter");
+    const result = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(result.data.kind, "recruitment");
+    assert.equal(result.data.recruitment.vacancies.open, 3);
+    assert.equal(result.data.recruitment.applicants.total, 8);
+    assert.equal(Object.hasOwn(result.data, "headcount"), false);
 });
 
 test("returns zeroes for available dashboard metrics when result sets are empty", async () => {

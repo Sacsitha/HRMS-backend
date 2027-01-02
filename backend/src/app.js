@@ -7,6 +7,10 @@ const errorHandler = require("./middleware/errorHandler");
 
 // Route imports
 const healthRoutes = require("./routes/health.routes");
+const legacyAuthRoutes = require("./routes/auth.routes");
+const employeeRoutes = require("./routes/employeeRoutes");
+const employeeRecordRoutes = require("./routes/employeeRecordRoutes");
+const organizationRoutes = require("./routes/organizationRoutes");
 const authRoutes = require("./routes/authRoutes");
 const roleRoutes = require("./routes/roleRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
@@ -14,33 +18,34 @@ const reportRoutes = require("./routes/reportRoutes");
 const leaveTypeRoutes = require("./routes/leaveType.routes");
 const leaveRequestRoutes = require("./routes/leaveRequest.routes");
 const attendanceRoutes = require("./routes/attendance.routes");
-const authCheckRoutes = require("./routes/auth.routes"); // NEW
-const performanceGoalRoutes = require("./routes/performanceGoal.routes"); // NEW
-const performanceEvaluationRoutes = require("./routes/performanceEvaluation.routes"); // NEW
-const performanceFeedbackRoutes = require("./routes/performanceFeedback.routes"); // NEW
-const performanceHistoryRoutes = require("./routes/performanceHistory.routes"); // NEW
+const performanceGoalRoutes = require("./routes/performanceGoal.routes");
+const performanceEvaluationRoutes = require("./routes/performanceEvaluation.routes");
+const performanceFeedbackRoutes = require("./routes/performanceFeedback.routes");
+const performanceHistoryRoutes = require("./routes/performanceHistory.routes");
+const authenticate = require("./middleware/authenticate");
+const { resolvePerformancePrincipal } = require("./middleware/performanceAuthorization");
 
 const app = express();
 
-// Global middleware
+// Apply request parsing, CORS, and cookie support before route handlers run.
 app.use(express.json({ limit: "1mb" }));
-
 app.use(cors({
     origin: process.env.CORS_ORIGIN || false,
     credentials: true
 }));
-
 app.use(cookieParser());
-
-// Health routes
 app.use("/", healthRoutes);
-
-app.get("/health", (req, res) => {
-    res.status(200).json({
-        success: true,
-        message: "HRMS backend is healthy"
-    });
-});
+app.use("/api", legacyAuthRoutes);
+app.use("/api/auth", authRoutes);
+app.use("/api/employees", employeeRoutes);
+app.use("/api/employees", employeeRecordRoutes);
+app.use("/api", organizationRoutes);
+app.use("/api/roles", roleRoutes);
+app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/reports", reportRoutes);
+app.use("/api/leave-types", leaveTypeRoutes);
+app.use("/api/leave-requests", leaveRequestRoutes);
+app.use("/api/attendance", attendanceRoutes);
 
 app.get("/", (req, res) => {
     res.json({
@@ -48,29 +53,22 @@ app.get("/", (req, res) => {
     });
 });
 
-// Authentication
-app.use("/api/auth", authRoutes);
-
 // Administration, Dashboard and Reports
 app.use("/api/v1", roleRoutes);
 app.use("/api/v1", dashboardRoutes);
 app.use("/api/v1", reportRoutes);
+// Performance routes require a valid session and a server-resolved employee/role principal.
+app.use("/api/v1/performance-goals", authenticate, resolvePerformancePrincipal, performanceGoalRoutes);
+app.use("/api/v1/performance-evaluations", authenticate, resolvePerformancePrincipal, performanceEvaluationRoutes);
+app.use("/api/v1/performance-feedbacks", authenticate, resolvePerformancePrincipal, performanceFeedbackRoutes);
+app.use("/api/v1/performance-history", authenticate, resolvePerformancePrincipal, performanceHistoryRoutes);
 
 // Leave and Attendance Management
 app.use("/api/v1/leave-types", leaveTypeRoutes);
 app.use("/api/v1/leave", leaveRequestRoutes);
 app.use("/api/v1/attendance", attendanceRoutes);
 
-// Authentication check 
-app.use("/api", authCheckRoutes); 
-
-// Performance Management 
-app.use("/api/v1/performance-goals", performanceGoalRoutes); // NEW
-app.use("/api/v1/performance-evaluations", performanceEvaluationRoutes); // NEW
-app.use("/api/v1/performance-feedbacks", performanceFeedbackRoutes); // NEW
-app.use("/api/v1/performance-history", performanceHistoryRoutes); // NEW
-
-// Handle undefined routes
+// Keep terminal handlers last: unmatched paths become 404s and all propagated errors use one response contract.
 app.use((req, res) => {
     res.status(404).json({ error: "Not found" });
 });
