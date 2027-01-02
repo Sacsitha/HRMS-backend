@@ -3,9 +3,7 @@ const {
   getEmployeePrincipal,
   getManagerPrincipal
 } = require('../utils/leaveAttendancePrincipal');
-const {
-  parsePositiveInteger
-} = require('../utils/leaveAttendanceValidation');
+const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
 
 // Employee and manager principals determine the data scope; request bodies never supply the actor identity.
 const applyLeave = async (req, res, next) => {

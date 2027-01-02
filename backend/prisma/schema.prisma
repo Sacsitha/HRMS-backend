@@ -149,6 +149,8 @@ model Employee {
   @@map("employees")
 }
 
+
+
 model LeaveType {
   leaveTypeId   Int            @id @default(autoincrement()) @map("leave_type_id")
   name          String         @unique @db.VarChar(100)

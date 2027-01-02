@@ -1,4 +1,3 @@
-
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
@@ -55,31 +54,11 @@ app.use("/api/attendance", attendanceRoutes);
 app.use("/api/v1/recruitment", recruitmentRoutes);
 app.use("/api/v1/interviews", interviewRoutes);
 
-app.use(cors({
-    origin: process.env.CORS_ORIGIN || false,
-    credentials: true
-}));
-
-app.use(cookieParser());
-
-// Health routes
-app.use("/", healthRoutes);
-
-app.get("/health", (req, res) => {
-    res.status(200).json({
-        success: true,
-        message: "HRMS backend is healthy"
-    });
-});
-
 app.get("/", (req, res) => {
     res.json({
         message: "HRMS API is running"
     });
 });
-
-// Authentication routes establish and manage the shared signed-in session.
-app.use("/api/auth", authRoutes);
 
 // Administration, Dashboard and Reports
 app.use("/api/v1", roleRoutes);
@@ -125,4 +104,3 @@ app.use((error, req, res, next) => {
 app.use(errorHandler);
 
 module.exports = app;
-
