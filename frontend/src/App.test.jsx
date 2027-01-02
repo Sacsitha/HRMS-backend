@@ -14,6 +14,7 @@ vi.mock("./components/Sidebar.jsx", () => ({
       <button onClick={() => onNavigate("reports")} type="button">Try reports deep link</button>
       <button onClick={() => onNavigate("directory")} type="button">Try employee deep link</button>
       <button onClick={() => onNavigate("recruitment")} type="button">Try recruitment deep link</button>
+      <button onClick={() => onNavigate("attendance")} type="button">Try attendance deep link</button>
     </nav>
   ),
 }));
@@ -42,8 +43,27 @@ function setSessionRole(role) {
 }
 
 describe("App role access", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.history.replaceState(null, "", "/");
+  });
   afterEach(cleanup);
+
+  it.each(["Employee", "HR Officer", "HR Manager", "System Admin"])(
+    "redirects %s away from Attendance without requesting Attendance APIs",
+    async (role) => {
+      setSessionRole(role);
+      window.history.replaceState(null, "", "/attendance?month=1");
+      render(<App />);
+
+      expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeTruthy();
+      expect(window.location.pathname).toBe("/");
+
+      fireEvent.click(screen.getByRole("button", { name: "Try attendance deep link" }));
+      expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
+      expect(apiRequest.mock.calls.some(([path]) => path.startsWith("/api/v1/attendance"))).toBe(false);
+    },
+  );
 
   it("routes Employee attempts to Reports, Employee, and Recruitment back to Dashboard", async () => {
     setSessionRole("Employee");

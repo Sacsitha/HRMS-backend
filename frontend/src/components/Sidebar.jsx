@@ -1,4 +1,5 @@
 import { canManageEmployeeWorkspace, hasRole } from "../roleAccess.js";
+import { ATTENDANCE_ENABLED } from "../featureFlags.js";
 
 const primaryLinks = [
   ["Dashboard", "dashboard"],
@@ -111,7 +112,8 @@ export default function Sidebar({ activeView, onNavigate, profile }) {
         )}
 
         {primaryLinks.slice(2).filter(([, view]) => (
-          !(isEmployee && (view === "reports" || view === "recruitment"))
+          (ATTENDANCE_ENABLED || view !== "attendance")
+          && !(isEmployee && (view === "reports" || view === "recruitment"))
         )).map(([label, view]) => (
           <button
             className={`nav-link ${activeView === view || (view === "training" && activeView.startsWith("training-")) ? "is-current" : ""}`}

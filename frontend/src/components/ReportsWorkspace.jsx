@@ -447,7 +447,7 @@ export default function ReportsWorkspace({ reports, onGenerate }) {
 
       <div className="report-connection-notice report-page-notice">
         <strong>Connected report data</strong>
-        <span>Leave and employee reports use the HRMS API. Attendance and payroll reports are unavailable until matching APIs are provided.</span>
+        <span>Leave and employee reports use the HRMS API. Payroll reports are unavailable until matching APIs are provided.</span>
       </div>
 
       <section aria-labelledby="report-period-heading" className="report-period-panel panel">

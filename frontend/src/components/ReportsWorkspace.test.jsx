@@ -78,6 +78,41 @@ describe("ReportsWorkspace", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Reports API unavailable");
   });
 
+  it("shows and generates the Attendance report through its API", async () => {
+    const onGenerate = vi.fn();
+    const year = new Date().getFullYear();
+    apiRequest.mockResolvedValue({
+      data: [{
+        employeeId: "E-1",
+        date: `${year}-02-03T00:00:00.000Z`,
+        checkIn: "09:00",
+        checkOut: "17:00",
+        hoursWorked: 8,
+        status: "PRESENT",
+      }],
+    });
+    render(<ReportsWorkspace reports={[]} onGenerate={onGenerate} />);
+    selectReportPeriod();
+
+    const attendanceReport = screen.getByRole("heading", { name: "Attendance Report" }).closest("article");
+    fireEvent.click(within(attendanceReport).getByRole("button", { name: "Generate" }));
+
+    await waitFor(() => expect(onGenerate).toHaveBeenCalledOnce());
+    expect(apiRequest).toHaveBeenCalledWith(
+      `/api/v1/attendance/report?month=2&year=${year}`,
+    );
+    expect(onGenerate).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Attendance Report",
+      period: `February ${year}`,
+      summary: [{ label: "Attendance records", value: 1 }],
+      rows: [expect.objectContaining({
+        employeeId: "E-1",
+        date: `${year}-02-03`,
+        hoursWorked: 8,
+      })],
+    }));
+  });
+
   it("opens a generated report preview and closes it with Escape", () => {
     render(<ReportsWorkspace reports={[report]} onGenerate={vi.fn()} />);
 

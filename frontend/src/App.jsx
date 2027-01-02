@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "./api.js";
+import { ATTENDANCE_ENABLED } from "./featureFlags.js";
 import AttendanceWorkspace from "./components/AttendanceWorkspace.jsx";
 import AuthWorkspace from "./components/AuthWorkspace.jsx";
 import EnrollCourseWorkspace from "./components/EnrollCourseWorkspace.jsx";
@@ -299,10 +300,31 @@ export default function App() {
   const [trainingLoading, setTrainingLoading] = useState(false);
   const [trainingError, setTrainingError] = useState("");
   const [trainingReload, setTrainingReload] = useState(0);
-  const safeActiveView = getRoleSafeView(activeView, sessionProfile?.roles);
+  const requestedView = !ATTENDANCE_ENABLED && activeView === "attendance"
+    ? "dashboard"
+    : activeView;
+  const safeActiveView = getRoleSafeView(requestedView, sessionProfile?.roles);
   const navigateToView = (view) => {
+    if (!ATTENDANCE_ENABLED && view === "attendance") {
+      setActiveView("dashboard");
+      return;
+    }
     setActiveView(getRoleSafeView(view, sessionProfile?.roles));
   };
+
+  useEffect(() => {
+    if (
+      !ATTENDANCE_ENABLED
+      && /\/attendance(?:\/.*)?\/?$/i.test(window.location.pathname)
+    ) {
+      const dashboardPath = window.location.pathname.replace(/\/attendance(?:\/.*)?\/?$/i, "/");
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${dashboardPath || "/"}${window.location.search}${window.location.hash}`,
+      );
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -592,7 +614,7 @@ export default function App() {
             <PerformanceWorkspace />
           ) : safeActiveView === "leave" ? (
             <LeaveWorkspace />
-          ) : safeActiveView === "attendance" ? (
+          ) : ATTENDANCE_ENABLED && safeActiveView === "attendance" ? (
             <AttendanceWorkspace />
           ) : safeActiveView === "settings" ? (
             <EmployeeSettings onSignedOut={handleSignedOut} />

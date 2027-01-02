@@ -38,6 +38,21 @@ describe("Sidebar", () => {
     expect(screen.getByRole("button", { name: "Settings" })).toBeTruthy();
   });
 
+  it.each(["Employee", "HR Officer", "HR Manager", "System Admin"])(
+    "hides Attendance navigation from %s",
+    (role) => {
+      render(
+        <Sidebar
+          activeView="dashboard"
+          onNavigate={vi.fn()}
+          profile={{ fullName: "Test User", roles: [role] }}
+        />,
+      );
+
+      expect(screen.queryByRole("button", { name: "Attendance" })).toBeNull();
+    },
+  );
+
   it.each(["HR Manager", "System Admin"])(
     "keeps Reports available to %s",
     (role) => {
