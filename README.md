@@ -29,6 +29,8 @@ Use Node.js 22 and PostgreSQL. From `backend`, copy `.env.example` to `.env`, se
 Set `CORS_ORIGIN` in `backend/.env` to the exact origin of the trusted browser client (for example, `http://localhost:3000`) so cross-origin requests can include the session cookie.
 Set `JWT_SECRET` to a private random value of at least 32 bytes. Keep it secret and do not commit the real value.
 
+For local sign-in testing without external email or SMS, set `NODE_ENV=development` and `OTP_DELIVERY_MODE=console` in the ignored `backend/.env`. The backend binds to localhost and prints masked-recipient OTP codes in its terminal. Console delivery additionally requires `DATABASE_URL` to target the loopback `hrms_dev_payroll2` database; it refuses other databases. This mode is disabled outside development and must never be enabled in production.
+
 Create the `hrms_db` database, then run these commands from `backend`:
 
 ```sh
@@ -45,7 +47,7 @@ The public health check is `GET /health` (and `GET /` for compatibility); it ret
 
 The PostgreSQL schema is in `backend/prisma/schema.prisma`. Checked-in migrations are versioned and additive; `npm run db:deploy` applies them to an empty or already-migrated database. The migrations create foreign keys with explicit delete behavior and indexes for relation lookups. Role names are unique.
 
-`npm run db:seed` inserts or updates the representative HR role records and is safe to run more than once.
+`npm run db:seed` inserts or updates the representative HR role records and is safe to run more than once. For synthetic end-to-end fixture data in the local `hrms_local` database, run `npm run db:seed:scenarios` from `backend`; see [the scenario data guide](backend/DATABASE_TEST_SCENARIOS.md). The scenario command refuses to run against any other database.
 
 Prisma migrations do not provide automatic down migrations. For a development database, `npx prisma migrate reset` destructively recreates the database from all migrations; run `npm run db:seed` afterwards. For production rollback, create and review a new forward migration that reverses the intended change. Never edit a migration that has already been applied.
 

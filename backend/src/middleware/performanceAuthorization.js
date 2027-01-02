@@ -1,5 +1,5 @@
-const AppError = require("../utils/AppError");
-const prisma = require("../config/prisma");
+﻿const AppError = require("../utils/AppError");
+const models = require("../models");
 const { ROLE_PERMISSIONS } = require("../config/rolePermissions");
 
 const isPositiveInteger = (value) =>
@@ -7,13 +7,14 @@ const isPositiveInteger = (value) =>
 
 const globalPerformanceRoles = new Set(["HR Manager", "HR Officer"]);
 
+// Resolve identity and scope from persisted user-role links; never trust client-supplied employee IDs.
 const resolvePerformancePrincipal = async (req, res, next) => {
   if (!req.auth || !isPositiveInteger(req.auth.userId)) {
     return next(new AppError("Authentication required", 401, "UNAUTHENTICATED"));
   }
 
   try {
-    const user = await prisma.user.findUnique({
+    const user = await models.user.findBy({
       where: { userId: req.auth.userId },
       select: {
         employee: { select: { employeeId: true, fullName: true } },
@@ -37,7 +38,7 @@ const resolvePerformancePrincipal = async (req, res, next) => {
     );
     const employeeId = user.employee ? user.employee.employeeId : undefined;
     const directReports = employeeId && roleNames.includes("Department Manager")
-      ? await prisma.employee.findMany({
+      ? await models.employee.list({
         where: { managerId: employeeId, isActive: true },
         select: { employeeId: true },
       })
@@ -153,7 +154,7 @@ const requireEmployeeActor = async (req, database) => {
       "EMPLOYEE_IDENTITY_REQUIRED"
     );
   }
-  const employee = await database.employee.findUnique({
+  const employee = await database.employee.findBy({
     where: { employeeId },
     select: { employeeId: true },
   });

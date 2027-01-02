@@ -1,6 +1,7 @@
 const express = require("express");
 const {
     changePassword,
+    getAuthenticatedUser,
     login,
     logout,
     requestPasswordReset,
@@ -19,6 +20,7 @@ const passwordResetRateLimit = createRateLimiter({ limit: 10, windowMs: 15 * 60 
 
 router.post("/login", loginRateLimit, login);
 router.post("/verify-otp", otpRateLimit, verifyOtp);
+router.get("/me", authenticate, getAuthenticatedUser);
 router.post("/logout", authenticate, logout);
 router.post("/change-password", authenticate, changePassword);
 router.post("/password-reset/request", passwordResetRequestRateLimit, requestPasswordReset);

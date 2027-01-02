@@ -1,14 +1,14 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const AppError = require("../utils/AppError");
 const { assertEmployeeAccess } = require("../middleware/performanceAuthorization");
 const { parsePositiveInteger, getPagination } = require("../utils/requestValidation");
 
-// READ: all feedbacks linked to one evaluation, with a count per type
+// Compute type counts over the full evaluation feedback set rather than only the returned page.
 const getEvaluationFeedbacks = async (req, res, next) => {
   try {
     const evaluationId = parsePositiveInteger(req.params.id, "evaluation id");
 
-    const evaluation = await prisma.performanceEvaluation.findUnique({
+    const evaluation = await models.performanceEvaluation.findBy({
       where: { evaluationId },
       select: {
         evaluationId: true,
@@ -26,14 +26,14 @@ const getEvaluationFeedbacks = async (req, res, next) => {
     const { page, limit } = getPagination(req.query);
     const where = { evaluationId };
     const [items, total, grouped] = await Promise.all([
-      prisma.performanceFeedback.findMany({
+      models.performanceFeedback.list({
         where,
         skip: (page - 1) * limit,
         take: limit,
         orderBy: [{ createdAt: "desc" }, { feedbackId: "desc" }],
       }),
-      prisma.performanceFeedback.count({ where }),
-      prisma.performanceFeedback.groupBy({
+      models.performanceFeedback.count({ where }),
+      models.performanceFeedback.group({
         by: ["type"],
         where,
         _count: { _all: true },

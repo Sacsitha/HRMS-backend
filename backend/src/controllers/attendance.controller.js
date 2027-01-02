@@ -9,6 +9,7 @@ const {
   parsePositiveInteger
 } = require('../utils/leaveAttendanceValidation');
 
+// Identity and manager scope are resolved from the trusted principal before service calls.
 const checkIn = async (req, res, next) => {
   try {
     const principal = getManagerPrincipal(req);

@@ -31,7 +31,7 @@ const { resolvePerformancePrincipal } = require("./middleware/performanceAuthori
 
 const app = express();
 
-// Global middleware
+// Apply request parsing, CORS, and cookie support before route handlers run.
 app.use(express.json({ limit: "1mb" }));
 app.use(cors({
     origin: process.env.CORS_ORIGIN || false,
@@ -74,13 +74,14 @@ app.get("/", (req, res) => {
     });
 });
 
-// Authentication
+// Authentication routes establish and manage the shared signed-in session.
 app.use("/api/auth", authRoutes);
 
 // Administration, Dashboard and Reports
 app.use("/api/v1", roleRoutes);
 app.use("/api/v1", dashboardRoutes);
 app.use("/api/v1", reportRoutes);
+// Performance routes require a valid session and a server-resolved employee/role principal.
 app.use("/api/v1/performance-goals", authenticate, resolvePerformancePrincipal, performanceGoalRoutes);
 app.use("/api/v1/performance-evaluations", authenticate, resolvePerformancePrincipal, performanceEvaluationRoutes);
 app.use("/api/v1/performance-feedbacks", authenticate, resolvePerformancePrincipal, performanceFeedbackRoutes);
@@ -94,7 +95,7 @@ app.use("/api/v1/leave-types", leaveTypeRoutes);
 app.use("/api/v1/leave", leaveRequestRoutes);
 app.use("/api/v1/attendance", attendanceRoutes);
 
-// Handle undefined routes
+// Keep terminal handlers last: unmatched paths become 404s and all propagated errors use one response contract.
 app.use((req, res) => {
     res.status(404).json({ error: "Not found" });
 });

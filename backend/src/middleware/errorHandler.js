@@ -5,6 +5,7 @@ const prismaErrors = {
   P2034: { statusCode: 409, code: "CONCURRENT_MODIFICATION", message: "The record changed concurrently; retry the request" },
 };
 
+// Expose only approved client errors; database and internal details stay in server logs.
 function errorHandler(err, req, res, next) {
   const mapped = prismaErrors[err.code];
   const hasValidStatusCode = Number.isInteger(err.statusCode)

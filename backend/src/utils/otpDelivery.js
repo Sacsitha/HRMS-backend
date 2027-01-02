@@ -1,13 +1,23 @@
 const nodemailer = require("nodemailer");
 const twilio = require("twilio");
 
-function writeDevelopmentOtp(channel, destination, code) {
-    if (process.env.HRMS_DEV_OTP_CONSOLE !== "true") {
+// Console OTPs are limited to local development and never include full recipient details.
+function maskRecipient(recipient, isEmail) {
+    if (isEmail) {
+        const separator = recipient.indexOf("@");
+        return separator > 0 ? `${recipient[0]}***${recipient.slice(separator)}` : "***";
+    }
+
+    return `${recipient.slice(0, 3)}***${recipient.slice(-2)}`;
+}
+
+function logDevelopmentOtp(channel, recipient, code, isEmail) {
+    if (process.env.OTP_DELIVERY_MODE !== "console") {
         return false;
     }
 
     if (process.env.NODE_ENV !== "development") {
-        throw new Error("Console OTP delivery is only available in development.");
+        throw new Error("Console OTP delivery is only allowed in development.");
     }
 
     let databaseUrl;
@@ -25,14 +35,12 @@ function writeDevelopmentOtp(channel, destination, code) {
         throw new Error("Console OTP delivery requires loopback database hrms_dev_payroll2.");
     }
 
-    console.info(`[LOCAL DEV OTP] ${channel} code for ${destination}: ${code}`);
+    console.info(`[LOCAL OTP ONLY] ${channel} for ${maskRecipient(recipient, isEmail)}: ${code}`);
     return true;
 }
 
 async function sendEmailOtp(email, code) {
-    if (writeDevelopmentOtp("Email", email, code)) {
-        return;
-    }
+    if (logDevelopmentOtp("EMAIL", email, code, true)) return;
 
     const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
 
@@ -56,9 +64,7 @@ async function sendEmailOtp(email, code) {
 }
 
 async function sendSmsOtp(phone, code) {
-    if (writeDevelopmentOtp("SMS", phone, code)) {
-        return;
-    }
+    if (logDevelopmentOtp("SMS", phone, code, false)) return;
 
     const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } = process.env;
 
@@ -92,6 +98,7 @@ async function sendPasswordResetEmail(email, token) {
     if (url.protocol !== "http:" && url.protocol !== "https:") {
         throw new Error("Password reset URL must use HTTP or HTTPS.");
     }
+    // Keep the one-time token in the URL fragment so browsers do not send it in the initial HTTP request.
     const fragment = new URLSearchParams(url.hash.slice(1));
     fragment.set("token", token);
     url.hash = fragment.toString();
@@ -110,4 +117,9 @@ async function sendPasswordResetEmail(email, token) {
     });
 }
 
-module.exports = { sendEmailOtp, sendSmsOtp, sendPasswordResetEmail };
+module.exports = {
+    sendEmailOtp,
+    sendSmsOtp,
+    sendPasswordResetEmail,
+    logDevelopmentOtp
+};

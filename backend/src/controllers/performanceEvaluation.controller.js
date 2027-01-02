@@ -1,4 +1,4 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const AppError = require("../utils/AppError");
 const {
   assertEmployeeAccess,
@@ -25,7 +25,6 @@ const hideEvaluatorNotes = (req, evaluation) => {
   return visible;
 };
 
-// Validates the request body for create
 const validateEvaluation = (body) => {
   assertAllowedFields(body, ["employeeId", "periodLabel"], "Evaluation");
   const { employeeId, periodLabel } = body;
@@ -40,7 +39,7 @@ const validateEvaluation = (body) => {
   return null;
 };
 
-// CREATE: start an evaluation for an employee and a period. Ratings are added in the next step.
+// New evaluations start as drafts without ratings; rating updates use a separate endpoint.
 const createEvaluation = async (req, res, next) => {
   try {
     const body = req.body || {};
@@ -50,13 +49,13 @@ const createEvaluation = async (req, res, next) => {
     const { employeeId } = body;
     assertEmployeeAccess(req, employeeId, "performance:evaluations:write", true);
     assertNotSelfReview(req, employeeId);
-    const actorEmployeeId = await requireEmployeeActor(req, prisma);
+    const actorEmployeeId = await requireEmployeeActor(req, models);
     const periodLabel = body.periodLabel.trim();
 
-    const employee = await prisma.employee.findUnique({ where: { employeeId } });
+    const employee = await models.employee.findBy({ where: { employeeId } });
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
 
-    const existing = await prisma.performanceEvaluation.findUnique({
+    const existing = await models.performanceEvaluation.findBy({
       where: { employeeId_periodLabel: { employeeId, periodLabel } },
     });
     if (existing) {
@@ -68,7 +67,7 @@ const createEvaluation = async (req, res, next) => {
     }
 
     // Ratings start at 0, which means "not rated yet". Real ratings are 1 to 5.
-    const evaluation = await prisma.performanceEvaluation.create({
+    const evaluation = await models.performanceEvaluation.create({
       data: {
         employeeId,
         periodLabel,
@@ -101,7 +100,7 @@ const getEvaluations = async (req, res, next) => {
     }
     const employeeId = parsePositiveInteger(req.query.employeeId, "employeeId");
     assertEmployeeAccess(req, employeeId, "performance:evaluations:read");
-    const employee = await prisma.employee.findUnique({ where: { employeeId }, select: { employeeId: true } });
+    const employee = await models.employee.findBy({ where: { employeeId }, select: { employeeId: true } });
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
     const where = { employeeId };
     if (req.query.periodLabel !== undefined) {
@@ -130,13 +129,13 @@ const getEvaluations = async (req, res, next) => {
     }
 
     const [items, total] = await Promise.all([
-      prisma.performanceEvaluation.findMany({
+      models.performanceEvaluation.list({
         where,
         skip: (page - 1) * limit,
         take: limit,
         orderBy: { createdAt: "desc" },
       }),
-      prisma.performanceEvaluation.count({ where }),
+      models.performanceEvaluation.count({ where }),
     ]);
 
     res.json({
@@ -149,11 +148,10 @@ const getEvaluations = async (req, res, next) => {
   }
 };
 
-// READ one
 const getEvaluationById = async (req, res, next) => {
   try {
     const id = parsePositiveInteger(req.params.id, "evaluation id");
-    const evaluation = await prisma.performanceEvaluation.findUnique({
+    const evaluation = await models.performanceEvaluation.findBy({
       where: { evaluationId: id },
     });
     if (!evaluation) {

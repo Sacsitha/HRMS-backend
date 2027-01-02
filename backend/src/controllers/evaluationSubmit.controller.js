@@ -1,4 +1,4 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const AppError = require("../utils/AppError");
 const { CRITERIA } = require("../utils/evaluationCriteria");
 const {
@@ -9,14 +9,14 @@ const {
 } = require("../middleware/performanceAuthorization");
 const { assertAllowedFields, parsePositiveInteger } = require("../utils/requestValidation");
 
-// SUBMIT: lock a Draft evaluation. After this it can no longer be changed.
+// Submission is a one-way transition; the evaluation is retained as a historical record.
 const submitEvaluation = async (req, res, next) => {
   try {
     const id = parsePositiveInteger(req.params.id, "evaluation id");
     assertAllowedFields(req.body || {}, [], "Submission");
 
-    const submitted = await prisma.$transaction(async (tx) => {
-      const existing = await tx.performanceEvaluation.findUnique({
+    const submitted = await models.withTransaction(async (tx) => {
+      const existing = await tx.performanceEvaluation.findBy({
         where: { evaluationId: id },
       });
       if (!existing) {
@@ -57,7 +57,7 @@ const submitEvaluation = async (req, res, next) => {
           "EVALUATION_ALREADY_SUBMITTED"
         );
       }
-      return tx.performanceEvaluation.findUnique({ where: { evaluationId: id } });
+      return tx.performanceEvaluation.findBy({ where: { evaluationId: id } });
     }, { isolationLevel: "Serializable" });
 
     res.json({
@@ -70,14 +70,14 @@ const submitEvaluation = async (req, res, next) => {
   }
 };
 
-// DELETE: only a Draft evaluation can be deleted. A submitted evaluation is kept as a record.
+// Submitted evaluations are retained as an auditable performance record.
 const deleteEvaluation = async (req, res, next) => {
   try {
     const id = parsePositiveInteger(req.params.id, "evaluation id");
     assertAllowedFields(req.body || {}, [], "Evaluation deletion");
 
-    await prisma.$transaction(async (tx) => {
-      const existing = await tx.performanceEvaluation.findUnique({
+    await models.withTransaction(async (tx) => {
+      const existing = await tx.performanceEvaluation.findBy({
         where: { evaluationId: id },
       });
       if (!existing) {

@@ -2,20 +2,27 @@
 const ROLE_PERMISSIONS = Object.freeze({
     "System Admin": [
         "employees:read",
+        "employees:create",
         "employees:update",
+        "employees:delete",
         "departments:read",
         "positions:read",
         "positions:manage",
+        "positions:delete",
         "employees:employment:manage",
         "employees:offboard"
     ],
     "HR Manager": [
         "employees:read",
+        "employees:create",
         "employees:update",
+        "employees:delete",
         "departments:read",
         "departments:manage",
+        "departments:delete",
         "positions:read",
         "positions:manage",
+        "positions:delete",
         "employees:employment:manage",
         "employees:offboard",
         "performance:goals:read",
@@ -39,6 +46,7 @@ const ROLE_PERMISSIONS = Object.freeze({
     ],
     "HR Officer": [
         "employees:read",
+        "employees:create",
         "employees:update",
         "departments:read",
         "positions:read",
@@ -64,7 +72,11 @@ const ROLE_PERMISSIONS = Object.freeze({
         "performance:evaluations:notes:read",
         "performance:feedback:read",
         "performance:feedback:write",
-        "performance:history:read"
+        "performance:history:read",
+        "employees:read",
+        "employees:update",
+        "departments:read",
+        "positions:read"
     ],
     Recruiter: [],
     Employee: [

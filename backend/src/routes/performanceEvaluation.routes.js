@@ -18,6 +18,7 @@ const {
 
 const router = express.Router();
 
+// Apply request authentication globally, then enforce separate read/write permissions on each endpoint.
 router.use(requirePerformanceAuthentication);
 router.get("/team", requirePerformancePermission("performance:evaluations:team:read"), getTeamEvaluations);
 router.post("/", requirePerformancePermission("performance:evaluations:write"), createEvaluation);

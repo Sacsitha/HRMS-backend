@@ -1,4 +1,4 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 
 function authorizeRole(...roleNames) {
     if (roleNames.length === 0 || roleNames.some((roleName) => typeof roleName !== "string" || !roleName)) {
@@ -8,7 +8,7 @@ function authorizeRole(...roleNames) {
     return async function roleAuthorization(req, res, next) {
         try {
             // Read assignments for each request so role changes take effect without waiting for token expiry.
-            const assignment = await prisma.userRole.findFirst({
+            const assignment = await models.userRole.findFirst({
                 where: {
                     userId: req.auth.userId,
                     role: { roleName: { in: roleNames } }

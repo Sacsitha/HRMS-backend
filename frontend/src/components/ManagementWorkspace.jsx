@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import DeleteConfirmationDialog from "./DeleteConfirmationDialog.jsx";
 
 function SearchIcon() {
   return (
@@ -33,6 +34,7 @@ function EntityForm({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    // Reset the form when a different record is selected without discarding in-progress edits on rerenders.
     setValues({
       name: initialValues.name,
       description: initialValues.description,
@@ -56,8 +58,8 @@ function EntityForm({
       if (!result && mode === "add") {
         setValues(initialValues);
       }
-    } catch (requestError) {
-      setError(requestError.message);
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Unable to save this record.");
     } finally {
       setSubmitting(false);
     }
@@ -70,7 +72,7 @@ function EntityForm({
           <h3>{mode === "add" ? `Add ${entityLabel}` : `Edit ${entityLabel}`}</h3>
           <p>{mode === "add" ? "Create a new record" : selectedName || "Select a row to edit"}</p>
         </div>
-        {mode === "edit" && <span className="form-state">Changes save instantly</span>}
+        {mode === "edit" && <span className="form-state">Changes save to the HRMS database</span>}
       </div>
 
       <label className="field">
@@ -108,7 +110,7 @@ function EntityForm({
       <label className="field">
         <span>Description <b>*</b></span>
         <textarea
-          maxLength={240}
+          maxLength={5000}
           disabled={submitting}
           name="description"
           onChange={updateField}
@@ -128,7 +130,7 @@ function EntityForm({
           </button>
         )}
         <button className="button button-primary" disabled={submitting || (mode === "edit" && !selectedName)} type="submit">
-          {submitting ? "Saving…" : actionLabel}
+          {submitting ? "Saving..." : actionLabel}
         </button>
       </div>
     </form>
@@ -136,10 +138,12 @@ function EntityForm({
 }
 
 export default function ManagementWorkspace({
+  activeRole,
   departments,
   entityLabel,
   items,
   onCreate,
+  onDelete,
   onUpdate,
   loading = false,
   loadError = "",
@@ -149,7 +153,13 @@ export default function ManagementWorkspace({
   const [query, setQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [selectedId, setSelectedId] = useState(items[0]?.id ?? null);
+  const [itemToDelete, setItemToDelete] = useState(null);
   const entityKey = type === "position" ? "positions" : "departments";
+  const canManage = activeRole === "HR Manager"
+    || (type === "position" && ["System Administrator", "HR Officer"].includes(activeRole));
+  const canDelete = type === "department"
+    ? activeRole === "HR Manager"
+    : ["System Administrator", "HR Manager"].includes(activeRole);
 
   useEffect(() => {
     setSelectedId(items[0]?.id ?? null);
@@ -200,7 +210,7 @@ export default function ManagementWorkspace({
       return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
     }
 
-    await onCreate({
+    return onCreate({
       name: values.name.trim(),
       description: values.description.trim(),
       ...(type === "position" ? { departmentId: Number(values.departmentId) } : {}),
@@ -221,7 +231,7 @@ export default function ManagementWorkspace({
       return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
     }
 
-    await onUpdate(selectedItem.id, {
+    return onUpdate(selectedItem.id, {
       name: values.name.trim(),
       description: values.description.trim(),
     });
@@ -261,13 +271,15 @@ export default function ManagementWorkspace({
               : "Organize departments and maintain a clear company structure."}
           </p>
         </div>
-        <button
-          className="button button-primary heading-action"
-          onClick={() => document.getElementById("add-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}
-          type="button"
-        >
-          <span aria-hidden="true">+</span> Add {entityLabel}
-        </button>
+        {canManage && (
+          <button
+            className="button button-primary heading-action"
+            onClick={() => document.getElementById("add-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+            type="button"
+          >
+            <span aria-hidden="true">+</span> Add {entityLabel}
+          </button>
+        )}
       </div>
 
       <Notice>
@@ -339,14 +351,27 @@ export default function ManagementWorkspace({
                     <td className="description-cell">{item.description}</td>
                     {type === "department" && <td className="number-cell">{item.employees}</td>}
                     <td className="action-cell">
-                      <button
-                        aria-label={`Edit ${item.name}`}
-                        className="text-button"
-                        onClick={() => setSelectedId(item.id)}
-                        type="button"
-                      >
-                        Edit
-                      </button>
+                      <div className="management-row-actions">
+                        <button
+                          aria-label={`Edit ${item.name}`}
+                          className="text-button"
+                          onClick={() => setSelectedId(item.id)}
+                          type="button"
+                          hidden={!canManage}
+                        >
+                          Edit
+                        </button>
+                        {canDelete && (
+                          <button
+                            aria-label={`Delete ${item.name}`}
+                            className="text-button delete-row-button"
+                            onClick={() => setItemToDelete(item)}
+                            type="button"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -381,44 +406,53 @@ export default function ManagementWorkspace({
         </div>
       </section>
 
-      <div className="forms-grid">
-        <div id="add-form">
+      {canManage && (
+        <div className="forms-grid">
+          <div id="add-form">
+            <EntityForm
+              actionLabel={`Add ${entityLabel}`}
+              departments={type === "position" ? departments : undefined}
+              entityLabel={type === "position" ? "Position" : "Department"}
+              initialValues={emptyValues}
+              mode="add"
+              onSubmit={addItem}
+              resetKey={entityKey}
+            />
+          </div>
           <EntityForm
-            actionLabel={`Add ${entityLabel}`}
-            departments={type === "position" ? departments : undefined}
+            actionLabel="Save changes"
             entityLabel={type === "position" ? "Position" : "Department"}
-            initialValues={emptyValues}
-            mode="add"
-            onSubmit={addItem}
-            resetKey={entityKey}
+            initialValues={selectedValues}
+            mode="edit"
+            onSubmit={editItem}
+            resetKey={selectedId}
+            selectedName={selectedItem?.name}
           />
         </div>
-        <EntityForm
-          actionLabel="Save changes"
-          entityLabel={type === "position" ? "Position" : "Department"}
-          initialValues={selectedValues}
-          mode="edit"
-          onSubmit={editItem}
-          resetKey={selectedId}
-          selectedName={selectedItem?.name}
-        />
-      </div>
-
-      {type === "department" ? (
-        <Notice variant="success">
-          <strong>Department records are managed in HRMS</strong>
-          <span>Changes are saved to the HRMS database.</span>
-        </Notice>
-      ) : (
-        <Notice variant="success">
-          <strong>Changes are saved in this preview</strong>
-          <span>Connect these forms to the HRMS API to persist changes for your team.</span>
-        </Notice>
       )}
+
+      <Notice variant="success">
+        <strong>Changes are saved to the HRMS database</strong>
+        <span>Department and job-position descriptions, names, and department assignments are persisted.</span>
+      </Notice>
       <p className="page-footnote">
-        Required fields are marked <b>*</b>.
-        {type === "position" && " Connect the management screen to your authenticated HRMS API before using real employee data."}
+        Required fields are marked <b>*</b>. Changes require an authenticated account with organization-management permission.
       </p>
+      {itemToDelete && (
+        <DeleteConfirmationDialog
+          entityName={itemToDelete.name}
+          entityType={entityLabel.toLowerCase()}
+          onCancel={() => setItemToDelete(null)}
+          onConfirm={async (reason) => {
+            const result = await onDelete(itemToDelete.id, reason);
+            if (!result?.error) {
+              setItemToDelete(null);
+              setSelectedId(null);
+            }
+            return result;
+          }}
+        />
+      )}
     </>
   );
 }

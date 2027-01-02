@@ -61,8 +61,13 @@ test("department description updates do not require a name change", async () => 
     name: "People",
     description: null,
   });
-  prisma.department.findFirst = async () => {
-    throw new Error("Description-only edits must not run a duplicate-name check.");
+  prisma.department.findFirst = async ({ where }) => {
+    assert.deepEqual(where, { departmentId: 12, deletedAt: null });
+    return {
+      departmentId: 12,
+      name: "People",
+      description: null,
+    };
   };
   prisma.$transaction = async (callback) => callback({
     department: {

@@ -1,1 +1,2 @@
--- Authentication sessions and OTP tables are created by later migrations.
+-- Authentication columns, sessions, and OTP challenges are created by
+-- 0002_employee_registration, 0006_secure_sessions, and 0007_otp_challenges.

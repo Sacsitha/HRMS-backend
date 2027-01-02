@@ -1,4 +1,4 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const AppError = require("../utils/AppError");
 const {
   CRITERIA,
@@ -40,8 +40,8 @@ const updateEvaluation = async (req, res, next) => {
       );
     }
 
-    const updated = await prisma.$transaction(async (tx) => {
-      const existing = await tx.performanceEvaluation.findUnique({
+    const updated = await models.withTransaction(async (tx) => {
+      const existing = await tx.performanceEvaluation.findBy({
         where: { evaluationId: id },
       });
       if (!existing) {
@@ -85,7 +85,7 @@ const updateEvaluation = async (req, res, next) => {
           "EVALUATION_ALREADY_SUBMITTED"
         );
       }
-      return tx.performanceEvaluation.findUnique({ where: { evaluationId: id } });
+      return tx.performanceEvaluation.findBy({ where: { evaluationId: id } });
     }, { isolationLevel: "Serializable" });
 
     res.json({

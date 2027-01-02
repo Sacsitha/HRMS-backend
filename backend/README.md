@@ -1,18 +1,38 @@
 # Leave and Attendance Management
 
-This document describes the Leave Management and Attendance Management API under `/api/v1`. These endpoints are **not ready for production**: this branch does not contain a verified authentication middleware or a User-to-Employee identity relationship. The module therefore fails closed with `503 AUTHENTICATION_NOT_CONFIGURED` rather than accepting caller-supplied identity headers.
+This document describes the Leave Management and Attendance Management API under `/api/v1`. These endpoints are **not ready for production**: although shared JWT authentication and a User-to-Employee relationship are available, this module still fails closed with `503 AUTHENTICATION_NOT_CONFIGURED` rather than accepting caller-supplied identity headers.
 
 ## Architecture
 
 The module follows the existing Express/Prisma layout:
 
 - `src/routes/` declares versioned HTTP endpoints.
-- `src/controllers/` validates request context and translates requests into service calls.
-- `src/services/` applies leave, attendance, and leave-type rules through Prisma.
+- `src/controllers/` validates request context and translates requests into service/model calls.
+- `src/services/` applies leave, attendance, and leave-type rules using the model repositories.
+- `src/models/` owns persistence access through explicit, entity-scoped repositories. Repository methods provide the allowed read, write, aggregate, and grouping operations; controllers, services, and middleware do not import Prisma or access Prisma delegates directly.
+- The model collection's `withTransaction` method creates transaction-scoped repositories for each callback. Use those repositories for every read and write participating in the transaction so the existing atomicity and isolation guarantees are preserved.
+- `src/config/prisma.js` is the sole Prisma client construction point; `prisma/schema.prisma` remains the database schema.
 - `src/utils/` contains strict input validation, error creation, and the expected trusted employee/manager context contract.
 - `src/middleware/authenticationUnavailable.js` rejects module requests until verified authentication is integrated.
 
 The app mounts the routes from `src/app.js`. Errors pass through `src/middleware/errorHandler.js`; client errors include a safe message and code, while server errors return a generic `500` response.
+
+## Employee frontend integration
+
+The React frontend uses the shared API client and Vite's `/api` proxy to `http://localhost:5000` by default. Set `VITE_API_BASE_URL` in the frontend environment only when the API is hosted at a different origin.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/api/auth/me` | Restore the authenticated user and assigned roles |
+| `GET` | `/api/employees` | Load the paginated employee directory |
+| `POST` | `/api/employees` | Create an employee account, profile, employment record, and one-time setup link |
+| `GET`, `PATCH` | `/api/employees/:employeeId/profile-details` | Read or update the employee profile |
+| `GET`, `POST` | `/api/employees/:employeeId/documents` | List or upload employee documents |
+| `GET`, `DELETE` | `/api/employees/:employeeId/documents/:documentId` | Download or delete a document |
+| `GET`, `POST`, `PATCH` | `/api/departments`, `/api/positions` | Read and manage organization data |
+| `GET` | `/api/v1/dashboard/summary` | Role-scoped workforce, recruitment, or personal metrics |
+
+New employee creation requires the full profile and emergency-contact fields accepted by the profile controller. The API generates the employee ID and assigns the `Employee` role; it sends a one-time password-setup link after account creation. Configure `PASSWORD_RESET_URL` to the frontend origin, and configure SMTP before inviting employees. Apply the profile migration with `npm run db:deploy` before using the new profile fields. The dashboard returns organization-wide metrics only to authorized HR and executive roles, recruitment aggregates to recruiters, and self-scoped leave, attendance, and performance counts to employees and department managers. Payroll and training dashboards remain unavailable because their data modules are not modeled in this backend.
 
 ## Features and API endpoints
 
@@ -61,19 +81,19 @@ Check-in and check-out bodies require a positive integer `employeeId`; controlle
 
 ## Authentication and authorization
 
-**Production deployment is blocked.** The previous `tempAuth` implementation trusted `x-user-id` and `x-user-role`. It has been removed. The current module middleware returns `503 AUTHENTICATION_NOT_CONFIGURED` for every Leave and Attendance route; sending those headers or a bearer token does not change the result.
+**Production deployment is blocked for Leave and Attendance routes.** Shared JWT authentication is available through `/api/auth`, and newly provisioned employees have a persisted User-to-Employee link. However, the Leave and Attendance module still uses its own fail-closed middleware, which returns `503 AUTHENTICATION_NOT_CONFIGURED` on every module route. Sending identity headers or a bearer token does not change that result.
 
-No verified session/JWT middleware is present in this branch to integrate. The current shared Prisma schema also has no relation from `User` to `Employee`, and `Employee` has no manager/department ownership relation. Consequently, this branch cannot securely map an authenticated principal to an employee or prove manager scope. The expected module principal shape (`leaveAttendancePrincipal`) is only a downstream contract; it is not populated by any middleware here and is not an authentication mechanism.
+The module principal shape (`leaveAttendancePrincipal`) is only a downstream contract; it is not populated by any middleware here and is not an authentication mechanism. Existing user and employee rows may also need a reviewed identity-link backfill before the module can rely on the relation.
 
-Before enabling the routes, integrate a verified shared authentication middleware and provide:
+Before enabling the routes, integrate the shared authentication middleware with this module and provide:
 
-1. A persisted, unique User-to-Employee relationship populated by account provisioning, plus a migration and data backfill plan for existing accounts.
-2. A trusted module principal containing the mapped `employeeId`, verified role, and server-derived `managedEmployeeIds`.
-3. An explicit manager-to-employee scope relationship and role policy for leave type administration, approvals, and attendance reports.
+1. A trusted module principal containing the mapped `employeeId` and verified role.
+2. A persisted manager-to-employee scope relationship and server-derived `managedEmployeeIds`.
+3. A role policy for leave type administration, approvals, and attendance reports.
 4. Deployment of the module migration and a verified employee-identity policy for `reviewedBy`.
 5. Route integration tests proving missing/invalid credentials, header spoofing, cross-employee access, and out-of-scope manager requests are rejected.
 
-No shared authentication code or database identity mapping was changed because no safe existing integration point or mapping exists in this branch. Do not remove the fail-closed middleware until those prerequisites are implemented and reviewed.
+Do not remove the fail-closed middleware until those module-specific prerequisites are implemented and reviewed.
 
 ## Database relationships
 
@@ -83,7 +103,7 @@ Prisma models in `prisma/schema.prisma`:
 - `LeaveRequest.employeeId` and `Attendance.employeeId` have foreign-key relations to `Employee`.
 - `LeaveRequest.reviewedBy` refers to an `Employee` reviewer; deletion of a reviewer clears the optional review identity.
 - `Attendance` has a unique constraint on `(employeeId, date)` to prevent duplicate daily records.
-- `User` and `Employee` currently have no relation in this schema; their numeric IDs must not be assumed equal.
+- `User` and `Employee` are linked by the optional, unique `Employee.userId` foreign key; their numeric IDs must not be assumed equal.
 
 The `0002_leave_attendance` migration creates these tables, relations, unique indexes, and database checks for positive day counts, ordered leave dates, and non-negative attendance hours.
 

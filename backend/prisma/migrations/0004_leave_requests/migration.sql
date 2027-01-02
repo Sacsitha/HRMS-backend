@@ -1,1 +1,1 @@
--- Leave types and requests are created by migration 0002_leave_attendance.
+-- Leave types and requests are created by 0002_leave_attendance.

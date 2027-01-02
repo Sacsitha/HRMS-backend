@@ -57,6 +57,7 @@ function jsonResponse(payload, status = 200) {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: { get: () => "application/json" },
     json: async () => payload,
   };
 }
@@ -599,29 +600,41 @@ test("Sign out clears the open profile menu after success and reports failure wi
   });
 });
 
-test("Successful app sign out clears the session and returns to sign in", async () => {
-  let contextRequests = 0;
+test("A signed-in app session can sign out and return to sign in", async () => {
+  let currentUserRequests = 0;
   mockFetch(({ url, options }) => {
-    if (url === "/api/departments") return jsonResponse({ departments: [] });
-    if (url === "/api/v1/performance-context") {
-      contextRequests += 1;
-      return contextRequests === 1
-        ? jsonResponse({ success: true, data: employeeContext })
-        : jsonResponse({ error: { message: "Not authenticated" } }, 401);
+    if (url === "/api/auth/me") {
+      currentUserRequests += 1;
+      return currentUserRequests === 1
+        ? jsonResponse({ error: { message: "Not authenticated" } }, 401)
+        : jsonResponse({
+          userId: 7,
+          email: "employee@example.invalid",
+          roles: ["Employee"],
+          employee: { employeeId: 25, fullName: "Fictional Employee" },
+        });
     }
+    if (url === "/api/auth/login") return jsonResponse({ challengeId: "challenge-1", expiresIn: 300 });
+    if (url === "/api/auth/verify-otp") return jsonResponse({ token: "session-token" });
+    if (url === "/api/v1/dashboard/summary") return jsonResponse({ success: true, data: {} });
     if (url === "/api/auth/logout" && options.method === "POST") {
       return jsonResponse({ message: "Logged out successfully." });
     }
     throw new Error(`Unexpected mocked request: ${options.method ?? "GET"} ${url}`);
   });
   render(h(App));
+  fireEvent.change(screen.getByLabelText("Email Address"), { target: { value: "employee@example.invalid" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "valid-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+  await screen.findByRole("button", { name: "Verify & Continue" });
+  fireEvent.change(screen.getByLabelText("Email verification code, digit 1"), { target: { value: "123456" } });
+  fireEvent.change(screen.getByLabelText("SMS verification code, digit 1"), { target: { value: "654321" } });
+  fireEvent.click(screen.getByRole("button", { name: "Verify & Continue" }));
   await waitFor(() => assert.ok(document.querySelector(".sidebar")?.textContent.includes("Fictional Employee")));
   const sidebar = within(document.querySelector(".sidebar"));
-  fireEvent.click(sidebar.getByRole("button", { name: "Performance" }));
-  assert.ok(await screen.findByText("Your role does not have permission to access this workspace."));
   fireEvent.click(sidebar.getByRole("button", { name: "Open profile menu" }));
   fireEvent.click(sidebar.getByRole("button", { name: "Sign out" }));
-  assert.ok(await screen.findByRole("heading", { name: "Sign in to Performance" }));
-  assert.ok(await screen.findByText("Not signed in"));
+  assert.ok(await screen.findByRole("heading", { name: "Sign in to your account" }));
+  assert.equal(document.querySelector(".sidebar"), null);
   assert.ok(requests.some(({ url, options }) => url === "/api/auth/logout" && options.method === "POST"));
 });
