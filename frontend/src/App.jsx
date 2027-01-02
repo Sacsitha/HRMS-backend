@@ -1,8 +1,14 @@
+
+import { useMemo, useState } from "react";
+import AttendanceWorkspace from "./components/AttendanceWorkspace.jsx";
+import LeaveWorkspace from "./components/LeaveWorkspace.jsx";
+
 import { useEffect, useState } from "react";
 import { apiRequest, downloadEmployeeDocument, uploadEmployeeDocument } from "./api/client.js";
 import AuthExperience from "./components/AuthExperience.jsx";
 import Dashboard from "./components/Dashboard.jsx";
 import EmployeeWorkspace from "./components/EmployeeWorkspace.jsx";
+
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
 import PerformanceAccess from "./components/PerformanceAccess.jsx";
 import ProfileMenu from "./components/ProfileMenu.jsx";
@@ -642,6 +648,12 @@ export default function App() {
                 : async () => ({ error: "You do not have permission to change this organization data." })}
               type={activeView === "departments" ? "department" : "position"}
             />
+
+          ) : activeView === "leave" ? (
+            <LeaveWorkspace />
+          ) : activeView === "attendance" ? (
+            <AttendanceWorkspace />
+
           ) : ["performance", "my-performance", "payroll", "my-payslip"].includes(activeView) ? (
             <PerformanceAccess
               activeView={activeView}
@@ -649,6 +661,7 @@ export default function App() {
               onContextChange={setPerformanceContext}
               onNavigate={navigateToView}
             />
+
           ) : (
             <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
           )}
