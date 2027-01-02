@@ -31,4 +31,29 @@ describe("TrainingEnrollmentConfirmation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to My Trainings" }));
     expect(onNavigateToTrainings).toHaveBeenCalledOnce();
   });
+
+  it("uses fallback schedule values and defaults missing progress to zero", () => {
+    const onNavigateToTrainings = vi.fn();
+    render(
+      <TrainingEnrollmentConfirmation
+        course={{
+          title: "Workplace Basics",
+          trainer: "Alex Morgan",
+          startDate: "Not scheduled",
+          endDate: "Not scheduled",
+          mode: "In person",
+          status: "completed",
+          durationDays: 1,
+        }}
+        onNavigateToTrainings={onNavigateToTrainings}
+      />,
+    );
+
+    expect(screen.getAllByText("Not scheduled")).toHaveLength(2);
+    expect(screen.getByText("1 day")).toBeTruthy();
+    expect(screen.getByRole("progressbar", { name: "Training progress" }).getAttribute("aria-valuenow")).toBe("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "View My Trainings" }));
+    expect(onNavigateToTrainings).toHaveBeenCalledOnce();
+  });
 });

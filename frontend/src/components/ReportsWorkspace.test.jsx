@@ -113,6 +113,26 @@ describe("ReportsWorkspace", () => {
     }));
   });
 
+  it("shows the report API message when Attendance reporting returns 503", async () => {
+    const serviceUnavailable = Object.assign(
+      new Error("Verified authentication is not configured for Leave and Attendance"),
+      { status: 503 },
+    );
+    apiRequest.mockRejectedValue(serviceUnavailable);
+    render(<ReportsWorkspace reports={[]} onGenerate={vi.fn()} />);
+    selectReportPeriod();
+
+    const attendanceReport = screen.getByRole("heading", { name: "Attendance Report" }).closest("article");
+    fireEvent.click(within(attendanceReport).getByRole("button", { name: "Generate" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Verified authentication is not configured");
+    expect(alert.textContent).toContain("Leave and Attendance");
+    expect(apiRequest).toHaveBeenCalledWith(
+      `/api/v1/attendance/report?month=2&year=${new Date().getFullYear()}`,
+    );
+  });
+
   it("opens a generated report preview and closes it with Escape", () => {
     render(<ReportsWorkspace reports={[report]} onGenerate={vi.fn()} />);
 

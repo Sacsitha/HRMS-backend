@@ -68,6 +68,19 @@ describe("Sidebar", () => {
     },
   );
 
+  it("shows Reports and Recruitment navigation to HR Officers", () => {
+    render(
+      <Sidebar
+        activeView="dashboard"
+        onNavigate={vi.fn()}
+        profile={{ fullName: "HR User", roles: ["HR Officer"] }}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Reports" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Recruitment" })).toBeTruthy();
+  });
+
   it("shows Employee navigation to HR Officer, matching its backend permission", () => {
     render(
       <Sidebar

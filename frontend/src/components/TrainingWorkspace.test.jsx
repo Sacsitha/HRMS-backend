@@ -53,4 +53,33 @@ describe("TrainingWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: /Completed/ }));
     expect(screen.getByRole("cell", { name: "Workplace Basics" })).toBeTruthy();
   });
+
+  it("shows zero counts and empty states for each training status", () => {
+    render(<TrainingWorkspace courses={[]} onEnroll={vi.fn()} />);
+
+    for (const status of ["Enrolled", "Completed", "Available"]) {
+      const filter = screen.getByRole("button", { name: new RegExp(`${status} 0`) });
+      fireEvent.click(filter);
+      expect(filter.getAttribute("aria-pressed")).toBe("true");
+
+      if (status === "Available") {
+        expect(screen.getByText("There are no available courses right now.")).toBeTruthy();
+      } else {
+        expect(screen.getByText(`No ${status.toLowerCase()} courses to show.`)).toBeTruthy();
+      }
+    }
+  });
+
+  it("formats scheduled dates and preserves invalid date text in course rows", () => {
+    const enrolledCourse = {
+      ...courses[1],
+      startDate: "Not scheduled",
+      endDate: "not-a-date",
+    };
+    render(<TrainingWorkspace courses={[enrolledCourse]} onEnroll={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Enrolled/ }));
+
+    expect(screen.getByRole("cell", { name: "Not scheduled" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "not-a-date" })).toBeTruthy();
+  });
 });

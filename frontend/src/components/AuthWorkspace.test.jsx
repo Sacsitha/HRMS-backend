@@ -94,6 +94,63 @@ describe("AuthWorkspace", () => {
     expect(screen.getByRole("heading", { name: "Sign in to HRMS" })).toBeTruthy();
   });
 
+  it("blocks empty and malformed credentials with native form validation", async () => {
+    render(<AuthWorkspace onAuthenticated={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.getByLabelText("Email address").checkValidity()).toBe(false);
+    expect(apiRequest).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Email address"), {
+      target: { value: "not-an-email" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "password" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(screen.getByLabelText("Email address").checkValidity()).toBe(false);
+    expect(apiRequest).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed OTPs and allows switching back to the account form", async () => {
+    apiRequest.mockResolvedValue({ challengeId: "challenge-validation", resendIn: 0 });
+    render(<AuthWorkspace onAuthenticated={vi.fn()} />);
+    enterCredentials();
+    await submitCredentials();
+
+    fireEvent.change(screen.getByLabelText("Email verification code"), {
+      target: { value: "123" },
+    });
+    fireEvent.change(screen.getByLabelText("Mobile verification code"), {
+      target: { value: "654321" },
+    });
+    expect(screen.getByLabelText("Email verification code").checkValidity()).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Verify and sign in" }));
+    expect(apiRequest).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use a different account" }));
+    expect(screen.getByRole("heading", { name: "Sign in to HRMS" })).toBeTruthy();
+    expect(screen.getByLabelText("Email address").value).toBe("employee@example.com");
+    expect(screen.queryByLabelText("Email verification code")).toBeNull();
+  });
+
+  it("shows resend failures and honors the server retry-after value", async () => {
+    apiRequest
+      .mockResolvedValueOnce({ challengeId: "challenge-resend-error", resendIn: 0 })
+      .mockRejectedValueOnce(Object.assign(new Error("Resend unavailable"), {
+        body: { retryAfter: 5 },
+      }));
+    render(<AuthWorkspace onAuthenticated={vi.fn()} />);
+    enterCredentials();
+    await submitCredentials();
+
+    fireEvent.click(screen.getByRole("button", { name: "Resend codes" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Resend unavailable");
+    expect(screen.getByRole("button", { name: "Resend codes in 5s" }).disabled).toBe(true);
+  });
+
   it("waits for the resend cooldown, then resends codes and clears old inputs", async () => {
     vi.useFakeTimers();
     apiRequest
