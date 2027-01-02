@@ -8,7 +8,15 @@ const authorizeRole = require("../middleware/authorizeRole");
 router.get(
     "/dashboard/summary",
     authenticate,
-    authorizeRole("HR Manager", "System Admin"),
+    authorizeRole(
+        "System Admin",
+        "HR Manager",
+        "HR Officer",
+        "CEO",
+        "Recruiter",
+        "Department Manager",
+        "Employee"
+    ),
     getDashboardSummary
 );
 

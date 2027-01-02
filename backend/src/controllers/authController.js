@@ -69,6 +69,41 @@ async function createAuthenticatedSession(userId, database = prisma) {
     };
 }
 
+async function getAuthenticatedUser(req, res) {
+    try {
+        const user = await prisma.user.findUnique({
+            where: { userId: req.auth.userId },
+            select: {
+                userId: true,
+                email: true,
+                employee: {
+                    select: {
+                        employeeId: true,
+                        fullName: true,
+                        email: true,
+                        phone: true,
+                        isActive: true
+                    }
+                },
+                roles: { select: { role: { select: { roleName: true } } } }
+            }
+        });
+        if (!user) return res.status(404).json({ error: "Authenticated user was not found." });
+        return res.status(200).json({
+            userId: user.userId,
+            email: user.email,
+            roles: user.roles.map(({ role }) => role.roleName),
+            employee: user.employee
+        });
+    } catch (error) {
+        console.error(
+            "Unable to retrieve authenticated user:",
+            error && (error.code || error.name) ? error.code || error.name : "Unknown error"
+        );
+        return res.status(500).json({ error: "Unable to retrieve authenticated user." });
+    }
+}
+
 async function login(req, res) {
     const email = req.body && typeof req.body.email === "string"
         ? req.body.email.trim().toLowerCase()
@@ -555,6 +590,7 @@ async function resetPassword(req, res) {
 
 
 module.exports = {
+    getAuthenticatedUser,
     login,
     logout,
     verifyOtp,

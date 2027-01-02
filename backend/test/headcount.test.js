@@ -29,12 +29,32 @@ const prisma = {
             return where.role.roleName.in.includes(roleName)
                 ? { userId: where.userId }
                 : null;
+        },
+        async findMany({ where }) {
+            const roleName = state.roles.get(where.userId);
+            return roleName ? [{ role: { roleName } }] : [];
         }
     },
     employee: {
         async count() {
             state.countCalls++;
             return state.employeeCount;
+        },
+        async groupBy() {
+            return [];
+        },
+        async findUnique() {
+            return null;
+        }
+    },
+    department: {
+        async findMany() {
+            return [];
+        }
+    },
+    attendance: {
+        async groupBy() {
+            return [];
         }
     },
     jobVacancy: {
@@ -50,6 +70,16 @@ const prisma = {
     leaveRequest: {
         async groupBy() {
             return [];
+        }
+    },
+    performanceGoal: {
+        async groupBy() {
+            return [];
+        }
+    },
+    performanceEvaluation: {
+        async count() {
+            return 0;
         }
     }
 };

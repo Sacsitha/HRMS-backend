@@ -10,9 +10,12 @@ const originalPrisma = require(prismaModulePath);
 
 const state = {
     employeeCount: 0,
+    employeeStatusGroups: [],
+    departments: [],
     leaveGroups: [],
     vacancyGroups: [],
     applicationGroups: [],
+    attendanceGroups: [],
     sessions: new Map(),
     roles: new Map(),
     queries: []
@@ -30,12 +33,32 @@ const prismaMock = {
             return where.role.roleName.in.includes(roleName)
                 ? { userId: where.userId }
                 : null;
+        },
+        async findMany({ where }) {
+            const roleName = state.roles.get(where.userId);
+            return roleName ? [{ role: { roleName } }] : [];
         }
     },
     employee: {
         async count(query) {
             state.queries.push({ model: "employee", query });
             return state.employeeCount;
+        },
+        async groupBy() {
+            return state.employeeStatusGroups;
+        },
+        async findUnique() {
+            return null;
+        }
+    },
+    department: {
+        async findMany() {
+            return state.departments;
+        }
+    },
+    attendance: {
+        async groupBy() {
+            return state.attendanceGroups;
         }
     },
     leaveRequest: {
@@ -54,6 +77,16 @@ const prismaMock = {
         async groupBy(query) {
             state.queries.push({ model: "jobApplication", query });
             return state.applicationGroups;
+        }
+    },
+    performanceGoal: {
+        async groupBy() {
+            return [];
+        }
+    },
+    performanceEvaluation: {
+        async count() {
+            return 0;
         }
     }
 };
@@ -94,9 +127,12 @@ after(async () => {
 
 beforeEach(() => {
     state.employeeCount = 0;
+    state.employeeStatusGroups = [];
+    state.departments = [];
     state.leaveGroups = [];
     state.vacancyGroups = [];
     state.applicationGroups = [];
+    state.attendanceGroups = [];
     state.sessions = new Map();
     state.roles = new Map();
     state.queries = [];
@@ -198,10 +234,11 @@ test("applies supported date and department filters to dashboard aggregates", as
     });
     assert.deepEqual(queriesByModel.leaveRequest.where, {
         startDate: { lte: new Date("2026-01-31T23:59:59.999Z") },
-        endDate: { gte: new Date("2026-01-01T00:00:00.000Z") }
+        endDate: { gte: new Date("2026-01-01T00:00:00.000Z") },
+        employee: { is: { departmentId: 2 } }
     });
     assert.ok(state.queries.some(
-        ({ model, query }) => model === "employee" && query === undefined
+        ({ model, query }) => model === "employee" && query.where.departmentId === 2
     ));
 });
 

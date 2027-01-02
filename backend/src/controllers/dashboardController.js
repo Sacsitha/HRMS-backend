@@ -1,14 +1,22 @@
 const prisma = require("../config/prisma");
 const { endOfDay, parseDateRange } = require("../utils/dateFilters");
 
-const unavailableMetric = (reason) => ({
-    available: false,
-    value: null,
-    reason
-});
+const ORGANIZATION_ROLES = new Set(["System Admin", "HR Manager", "HR Officer", "CEO"]);
+const ROLE_PRIORITY = [
+    "System Admin",
+    "HR Manager",
+    "HR Officer",
+    "CEO",
+    "Recruiter",
+    "Department Manager",
+    "Employee"
+];
 
 const countGroupedRows = (groups) =>
     groups.reduce((total, group) => total + group._count._all, 0);
+
+const groupedCounts = (groups) =>
+    Object.fromEntries(groups.map((group) => [group.status, group._count._all]));
 
 const parseDashboardFilters = (query) => {
     const unknownFilter = Object.keys(query).find(
@@ -43,24 +51,54 @@ const parseDashboardFilters = (query) => {
     };
 };
 
-const getDashboardSummary = async (req, res) => {
-    const parsed = parseDashboardFilters(req.query);
-    if (parsed.error) {
-        return res.status(400).json({
-            success: false,
-            message: "Invalid dashboard filters",
-            error: {
-                code: "INVALID_FILTERS",
-                details: parsed.error
-            }
-        });
-    }
+function mapLeaveSummary(groups) {
+    const byStatus = groupedCounts(groups);
+    return {
+        total: countGroupedRows(groups),
+        pending: byStatus.PENDING || 0,
+        approved: byStatus.APPROVED || 0,
+        rejected: byStatus.REJECTED || 0
+    };
+}
 
-    const { from, to, departmentId } = parsed.filters;
+function mapRecruitmentSummary(vacancyGroups, applicationGroups) {
+    const vacanciesByStatus = groupedCounts(vacancyGroups);
+    const applicantsByStatus = groupedCounts(applicationGroups);
+    return {
+        vacancies: {
+            total: countGroupedRows(vacancyGroups),
+            open: vacanciesByStatus.Open || 0,
+            closed: vacanciesByStatus.Closed || 0,
+            draft: vacanciesByStatus.Draft || 0,
+            byStatus: vacanciesByStatus
+        },
+        applicants: {
+            total: countGroupedRows(applicationGroups),
+            countingMethod: "JobApplication records",
+            byStatus: applicantsByStatus
+        }
+    };
+}
+
+async function getDashboardRole(userId) {
+    const assignments = await prisma.userRole.findMany({
+        where: { userId },
+        select: { role: { select: { roleName: true } } }
+    });
+    const assignedRoles = new Set(assignments.map(({ role }) => role.roleName));
+    return ROLE_PRIORITY.find((roleName) => assignedRoles.has(roleName)) ?? null;
+}
+
+async function getOrganizationSummary(filters) {
+    const { from, to, departmentId } = filters;
+    const employeeWhere = departmentId === undefined ? {} : { departmentId };
     const leaveWhere = {
         ...((from || to) && {
             ...(to && { startDate: { lte: endOfDay(to) } }),
             ...(from && { endDate: { gte: from } })
+        }),
+        ...(departmentId !== undefined && {
+            employee: { is: { departmentId } }
         })
     };
     const vacancyWhere = {
@@ -83,93 +121,276 @@ const getDashboardSummary = async (req, res) => {
             }
         })
     };
+    const today = new Date();
+    const todayStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    const todayEnd = endOfDay(todayStart);
+    const attendanceWhere = {
+        date: { gte: todayStart, lte: todayEnd },
+        ...(departmentId !== undefined && {
+            employee: { is: { departmentId } }
+        })
+    };
+
+    const [
+        totalEmployees,
+        employeeStatusGroups,
+        departments,
+        vacancyGroups,
+        applicationGroups,
+        leaveGroups,
+        attendanceGroups
+    ] = await Promise.all([
+        prisma.employee.count({ where: employeeWhere }),
+        prisma.employee.groupBy({
+            by: ["isActive"],
+            where: employeeWhere,
+            _count: { _all: true }
+        }),
+        prisma.department.findMany({
+            where: departmentId === undefined ? {} : { departmentId },
+            orderBy: { name: "asc" },
+            select: {
+                departmentId: true,
+                name: true,
+                _count: { select: { employees: true } }
+            }
+        }),
+        prisma.jobVacancy.groupBy({
+            by: ["status"],
+            where: vacancyWhere,
+            _count: { _all: true }
+        }),
+        prisma.jobApplication.groupBy({
+            by: ["status"],
+            where: applicationWhere,
+            _count: { _all: true }
+        }),
+        prisma.leaveRequest.groupBy({
+            by: ["status"],
+            where: leaveWhere,
+            _count: { _all: true }
+        }),
+        prisma.attendance.groupBy({
+            by: ["status"],
+            where: attendanceWhere,
+            _count: { _all: true }
+        })
+    ]);
+
+    const employeesByStatus = Object.fromEntries(
+        employeeStatusGroups.map((group) => [String(group.isActive), group._count._all])
+    );
+    const attendanceByStatus = groupedCounts(attendanceGroups);
+
+    return {
+        kind: "organization",
+        filters: {
+            ...(from && { from: from.toISOString().slice(0, 10) }),
+            ...(to && { to: to.toISOString().slice(0, 10) }),
+            ...(departmentId !== undefined && { departmentId }),
+            limitations: [
+                "Headcount is not filtered by date because employee hire dates are stored in employment records."
+            ]
+        },
+        headcount: {
+            totalEmployees,
+            activeEmployees: employeesByStatus.true || 0,
+            inactiveEmployees: employeesByStatus.false || 0,
+            byDepartment: departments.map((department) => ({
+                departmentId: department.departmentId,
+                name: department.name,
+                totalEmployees: department._count.employees
+            }))
+        },
+        leave: mapLeaveSummary(leaveGroups),
+        recruitment: mapRecruitmentSummary(vacancyGroups, applicationGroups),
+        attendance: {
+            date: todayStart.toISOString().slice(0, 10),
+            records: countGroupedRows(attendanceGroups),
+            present: attendanceByStatus.PRESENT || 0,
+            absent: attendanceByStatus.ABSENT || 0
+        }
+    };
+}
+
+async function getRecruitmentSummary(filters) {
+    const { from, to } = filters;
+    const vacancyWhere = {
+        ...((from || to) && {
+            publishedAt: {
+                ...(from && { gte: from }),
+                ...(to && { lte: endOfDay(to) })
+            }
+        })
+    };
+    const applicationWhere = {
+        ...((from || to) && {
+            applicationDate: {
+                ...(from && { gte: from }),
+                ...(to && { lte: endOfDay(to) })
+            }
+        })
+    };
+    const [vacancyGroups, applicationGroups] = await Promise.all([
+        prisma.jobVacancy.groupBy({
+            by: ["status"],
+            where: vacancyWhere,
+            _count: { _all: true }
+        }),
+        prisma.jobApplication.groupBy({
+            by: ["status"],
+            where: applicationWhere,
+            _count: { _all: true }
+        })
+    ]);
+    return {
+        kind: "recruitment",
+        recruitment: mapRecruitmentSummary(vacancyGroups, applicationGroups)
+    };
+}
+
+async function getPersonalSummary(userId, filters) {
+    const employee = await prisma.employee.findUnique({
+        where: { userId },
+        select: {
+            employeeId: true,
+            fullName: true,
+            department: { select: { name: true } },
+            position: { select: { name: true } }
+        }
+    });
+    if (!employee) {
+        return {
+            kind: "personal",
+            employee: null,
+            unavailableReason: "No employee profile is linked to this account."
+        };
+    }
+
+    const now = new Date();
+    const rangeStart = filters.from
+        ?? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const rangeEnd = endOfDay(filters.to ?? now);
+    const leaveWhere = {
+        employeeId: employee.employeeId,
+        startDate: { lte: rangeEnd },
+        endDate: { gte: rangeStart }
+    };
+    const attendanceWhere = {
+        employeeId: employee.employeeId,
+        date: { gte: rangeStart, lte: rangeEnd }
+    };
+    const [leaveGroups, attendanceGroups, goalGroups, evaluationCount] = await Promise.all([
+        prisma.leaveRequest.groupBy({
+            by: ["status"],
+            where: leaveWhere,
+            _count: { _all: true }
+        }),
+        prisma.attendance.groupBy({
+            by: ["status"],
+            where: attendanceWhere,
+            _count: { _all: true }
+        }),
+        prisma.performanceGoal.groupBy({
+            by: ["status"],
+            where: { employeeId: employee.employeeId },
+            _count: { _all: true }
+        }),
+        prisma.performanceEvaluation.count({
+            where: { employeeId: employee.employeeId }
+        })
+    ]);
+    const attendanceByStatus = groupedCounts(attendanceGroups);
+    const goalsByStatus = groupedCounts(goalGroups);
+
+    return {
+        kind: "personal",
+        employee: {
+            employeeId: employee.employeeId,
+            fullName: employee.fullName,
+            department: employee.department?.name ?? null,
+            position: employee.position?.name ?? null
+        },
+        leave: mapLeaveSummary(leaveGroups),
+        attendance: {
+            from: rangeStart.toISOString().slice(0, 10),
+            to: rangeEnd.toISOString().slice(0, 10),
+            records: countGroupedRows(attendanceGroups),
+            present: attendanceByStatus.PRESENT || 0,
+            absent: attendanceByStatus.ABSENT || 0
+        },
+        performance: {
+            totalGoals: countGroupedRows(goalGroups),
+            activeGoals: (goalsByStatus.NotStarted || 0) + (goalsByStatus.InProgress || 0),
+            completedGoals: goalsByStatus.Completed || 0,
+            evaluations: evaluationCount
+        }
+    };
+}
+
+const getDashboardSummary = async (req, res) => {
+    const parsed = parseDashboardFilters(req.query);
+    if (parsed.error) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid dashboard filters",
+            error: {
+                code: "INVALID_FILTERS",
+                details: parsed.error
+            }
+        });
+    }
 
     try {
-        const [totalEmployees, vacancyGroups, applicationGroups, leaveGroups] =
-            await Promise.all([
-                prisma.employee.count(),
-                prisma.jobVacancy.groupBy({
-                    by: ["status"],
-                    where: vacancyWhere,
-                    _count: {
-                        _all: true
+        const roleName = await getDashboardRole(req.auth.userId);
+        if (!roleName) {
+            return res.status(403).json({ error: "You are not authorized to view dashboard data." });
+        }
+        if (ORGANIZATION_ROLES.has(roleName)) {
+            const data = await getOrganizationSummary(parsed.filters);
+            return res.status(200).json({
+                success: true,
+                message: "Dashboard summary retrieved successfully",
+                data
+            });
+        }
+        if (roleName === "Recruiter") {
+            if (parsed.filters.departmentId !== undefined) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid dashboard filters",
+                    error: {
+                        code: "INVALID_FILTERS",
+                        details: "departmentId is not available for the recruiter dashboard."
                     }
-                }),
-                prisma.jobApplication.groupBy({
-                    by: ["status"],
-                    where: applicationWhere,
-                    _count: {
-                        _all: true
-                    }
-                }),
-                prisma.leaveRequest.groupBy({
-                    by: ["status"],
-                    where: leaveWhere,
-                    _count: {
-                        _all: true
-                    }
-                })
-            ]);
+                });
+            }
+            const data = await getRecruitmentSummary(parsed.filters);
+            return res.status(200).json({
+                success: true,
+                message: "Dashboard summary retrieved successfully",
+                data
+            });
+        }
 
-        const vacanciesByStatus = Object.fromEntries(
-            vacancyGroups.map((group) => [group.status, group._count._all])
-        );
-        const applicantsByStatus = Object.fromEntries(
-            applicationGroups.map((group) => [group.status, group._count._all])
-        );
-        const leaveRequestsByStatus = Object.fromEntries(
-            leaveGroups.map((group) => [group.status, group._count._all])
-        );
-
+        if (parsed.filters.departmentId !== undefined) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid dashboard filters",
+                error: {
+                    code: "INVALID_FILTERS",
+                    details: "departmentId is not available for personal dashboard data."
+                }
+            });
+        }
+        const data = await getPersonalSummary(req.auth.userId, parsed.filters);
         return res.status(200).json({
             success: true,
             message: "Dashboard summary retrieved successfully",
-            data: {
-                filters: {
-                    ...(from && { from: from.toISOString().slice(0, 10) }),
-                    ...(to && { to: to.toISOString().slice(0, 10) }),
-                    ...(departmentId !== undefined && { departmentId }),
-                    limitations: [
-                        "Employee headcount is unfiltered because Employee has no hire date or department relation.",
-                        "Leave statistics are not department-filtered because LeaveRequest has no Employee relation."
-                    ]
-                },
-                headcount: {
-                    totalEmployees,
-                    activeEmployees: unavailableMetric(
-                        "The Employee model has no status field in the current database schema, so active employee counts cannot be calculated."
-                    ),
-                    inactiveEmployees: unavailableMetric(
-                        "The Employee model has no status field in the current database schema, so inactive employee counts cannot be calculated."
-                    ),
-                    byDepartment: unavailableMetric(
-                        "The Employee model has no department relation in the current database schema; Department is related to JobVacancy, not Employee."
-                    )
-                },
-                leave: {
-                    total: countGroupedRows(leaveGroups),
-                    pending: leaveRequestsByStatus.PENDING || 0,
-                    approved: leaveRequestsByStatus.APPROVED || 0,
-                    rejected: leaveRequestsByStatus.REJECTED || 0
-                },
-                recruitment: {
-                    vacancies: {
-                        total: countGroupedRows(vacancyGroups),
-                        open: vacanciesByStatus.Open || 0,
-                        closed: vacanciesByStatus.Closed || 0,
-                        draft: vacanciesByStatus.Draft || 0,
-                        byStatus: vacanciesByStatus
-                    },
-                    applicants: {
-                        total: countGroupedRows(applicationGroups),
-                        countingMethod: "JobApplication records",
-                        byStatus: applicantsByStatus
-                    }
-                }
-            }
+            data
         });
     } catch (error) {
-        console.error("Get dashboard summary error:", error);
+        console.error("Get dashboard summary error:", error && (error.code || error.name) || "Unknown error");
         return res.status(500).json({
             success: false,
             message: "Failed to retrieve dashboard summary",
@@ -181,5 +402,6 @@ const getDashboardSummary = async (req, res) => {
 };
 
 module.exports = {
-    getDashboardSummary
+    getDashboardSummary,
+    parseDashboardFilters
 };
