@@ -1,10 +1,10 @@
 # Performance Management API
 
-## Status and integration warning
+## Status and integration
 
-This document describes the code currently in `backend/src`. All Performance Management routes now fail closed unless a trusted authentication layer has populated `req.auth`. The repository does not currently contain such a layer, nor does it provide a User-to-Employee relationship or an approved role/department permission matrix. Consequently, requests to these routes currently receive `401 UNAUTHENTICATED`; do not expose this module as operational until shared authentication and authorization have been integrated and verified.
+Performance routes use the HRMS session authentication middleware and resolve the employee identity, roles, permissions, and direct-report scope from database records. The frontend signs in through the existing email/password plus email/SMS OTP flow; session cookies are sent with API requests. Requests without a valid session fail with `401`. Client-provided role, employee, or manager IDs never establish authorization.
 
-No shared authentication code, User/Employee/Role models, Prisma schema, or migration was changed. The `req.auth` contract below is an integration boundary, not an authentication implementation. It must only be populated by trusted server middleware after credential/session verification. Client headers, query parameters, and JSON fields must never populate it.
+Deployments must apply the employee manager-assignment migration before using Department Manager team reviews. The migration is included in `backend/prisma/migrations/20261230000000_employee_manager_assignment`; it has not been applied to a developer database as part of this work.
 
 ## Architecture
 
@@ -23,6 +23,9 @@ backend/
       performanceFeedback.controller.js
       performanceGoal.controller.js
       performanceHistory.controller.js
+      performanceContext.controller.js
+      performanceManager.controller.js
+      teamEvaluation.controller.js
     middleware/
       errorHandler.js
       performanceAuthorization.js
@@ -31,6 +34,8 @@ backend/
       performanceFeedback.routes.js
       performanceGoal.routes.js
       performanceHistory.routes.js
+      performanceContext.routes.js
+      performanceManager.routes.js
     utils/
       AppError.js
       evaluationCriteria.js
@@ -43,16 +48,16 @@ backend/
 
 Routes apply the fail-closed authentication gate and endpoint capability checks. Controllers validate inputs, enforce employee scope, derive actor identities from the verified principal, and access PostgreSQL through the existing Prisma client. There is no separate service layer in this repository; controllers follow the existing direct-Prisma pattern.
 
-## Authentication and authorization integration
+## Authentication and authorization
 
-The existing trusted auth middleware must populate an object equivalent to:
+The existing authentication middleware validates the HRMS session cookie or a signed bearer token against the session table, then loads the user's Employee association and role names from the database. The performance authorization middleware derives capabilities from `backend/src/config/rolePermissions.js` and direct reports from `employees.manager_id`.
 
 ```js
 req.auth = {
   verified: true,
   userId: 21,                 // User.userId; never treated as Employee.employeeId
-  employeeId: 8,              // Only when the auth system has verified this mapping
-  employeeIds: [8, 14],       // Resource scope granted by the approved access policy
+  employeeId: 8,              // Resolved from the authenticated User record
+  employeeIds: [8, 14],       // Self plus database-resolved direct reports
   permissions: [
     "performance:goals:read",
     "performance:goals:write"
@@ -60,7 +65,19 @@ req.auth = {
 };
 ```
 
-`employeeIds` and `permissions` are server-trusted authorization results, not client claims. The performance middleware does not map role names to permissions. The shared auth team must implement and verify that mapping from an approved role and department policy. Reads and writes require an explicit capability and the requested employee ID must be in the trusted scope. Writes that record an actor also require a verified employee ID that resolves to an Employee record.
+`employeeIds` and `permissions` are server-trusted authorization results, not client claims. Reads and writes require an explicit capability and the requested employee ID must be in the trusted scope. Writes that record an actor also require a verified employee ID that resolves to an Employee record.
+
+Role policy:
+
+| Role | Performance access |
+|---|---|
+| HR Manager | Read and submit reviews for other employees; administer manager assignments |
+| Department Manager | Read and submit reviews for active direct reports only |
+| HR Officer | Read team reviews; cannot create, edit, or submit reviews |
+| Employee | Read own performance history only |
+| System Admin | No Performance Management access |
+
+No role may submit a review for themselves. Changing an employee's manager is HR-Manager-only; the API rejects inactive or ineligible managers, self-assignment, and reporting cycles.
 
 Additional capabilities used by the module:
 
@@ -71,20 +88,20 @@ Additional capabilities used by the module:
 | `performance:evaluations:drafts:read` | Read draft evaluations |
 | `performance:evaluations:notes:read` | Read evaluator notes (`strengths`, `improvementAreas`) |
 | `performance:evaluations:admin` | Edit/submit/delete another evaluator's draft |
+| `performance:evaluations:team:read` | List employees in the caller's authorized team scope |
 | `performance:feedback:read` / `performance:feedback:write` | Read or record feedback within the employee scope |
 | `performance:feedback:admin` | Edit/delete another author's feedback |
 | `performance:history:read` | Read submitted history within the employee scope |
+| `performance:manager:assign` | Assign or clear an employee's manager |
 
 These are capability names only; the repository contains no approved role-to-capability mapping. Until that is supplied by the shared authentication/authorization implementation, every route remains inaccessible. Evaluations are editable only by their recorded evaluator unless the explicit admin capability is present. Feedback edits/deletes are limited to the recorded author unless its explicit admin capability is present.
 
 ## Database relationships and policy limits
 
-The existing Prisma models relate `PerformanceGoal`, `PerformanceEvaluation`, and `PerformanceFeedback` to `Employee`. Evaluations are unique by `(employeeId, periodLabel)`, and feedback can optionally relate to an evaluation. `User` and `Role` are minimal models and are not related to Employee or to each other in this schema. The existing scalar `assignedBy`, `evaluatedBy`, and `givenBy` fields have no Employee foreign keys.
+The existing Prisma models relate `PerformanceGoal`, `PerformanceEvaluation`, and `PerformanceFeedback` to `Employee`. Evaluations are unique by `(employeeId, periodLabel)`, and feedback can optionally relate to an evaluation. `Employee.managerId` is a nullable self-reference to `Employee.employeeId`, with a `SET NULL` delete rule and index. The existing scalar `assignedBy`, `evaluatedBy`, and `givenBy` fields have no Employee foreign keys.
 
-No schema edits or migrations were made. This leaves important integration dependencies:
+Remaining policy/schema limits:
 
-- A verified User-to-Employee mapping and its lifecycle.
-- The approved role/department/manager access matrix and employee-scope calculation.
 - Whether employees may see their own evaluation ratings, feedback, and evaluator notes.
 - Audit/history requirements beyond the current `createdAt`/`updatedAt` fields.
 - Evaluation-period dates and rules: only a `periodLabel` exists, so chronological period overlap cannot be validated.
@@ -124,6 +141,7 @@ Dates must be real `YYYY-MM-DD` dates; the due date cannot precede the start dat
 | Method and path | Capability | Behavior |
 |---|---|---|
 | `POST /performance-evaluations` | `performance:evaluations:write` | Create one draft for an in-scope employee and period label |
+| `GET /performance-evaluations/team?periodLabel=&page=&limit=` | `performance:evaluations:team:read` | List in-scope employees and their review status for a period |
 | `GET /performance-evaluations?employeeId=&periodLabel=&status=&page=&limit=` | `performance:evaluations:read` | Paged evaluations; defaults to submitted only |
 | `GET /performance-evaluations/:id` | `performance:evaluations:read` | Retrieve an in-scope evaluation; drafts require `performance:evaluations:drafts:read` |
 | `GET /performance-evaluations/:id/feedbacks?page=&limit=` | `performance:feedback:read` | Paged feedback for an in-scope evaluation |
@@ -183,16 +201,20 @@ Allowed types are `Strength`, `Improvement`, and `General`. Comments must be non
 |---|---|---|
 | `GET /performance-history/employee/:employeeId?page=&limit=&from=&to=&periodLabel=&evaluationId=` | `performance:history:read` | Paged submitted evaluations, goal counts, and optionally authorized feedback summary |
 | `GET /performance-history/employee/:employeeId/evaluations/:evaluationId` | `performance:history:read` | One submitted evaluation for that employee |
+| `GET /performance-history/me` | `performance:history:read` | The authenticated employee's own submitted history |
+
+### Performance access and manager assignments
+
+| Method and path | Capability | Behavior |
+|---|---|---|
+| `GET /performance-context` | Authenticated session | Return the caller's employee ID, roles, and performance capabilities for frontend gating |
+| `PATCH /performance-management/employees/:employeeId/manager` | `performance:manager:assign` | Set `managerId` to an eligible active manager ID or clear it with `null` |
 
 History is ordered newest first, filters `from`/`to` by evaluation `createdAt`, and excludes drafts. Draft history cannot be enabled through a query parameter. Feedback records/counts are omitted unless `performance:feedback:read` is present; evaluator notes require their separate capability. Page defaults to 1, limit defaults to 20 and is capped at 100. Empty history returns an empty list and zero count.
 
 ## Response and error behavior
 
 Successful responses use `{ "success": true, "message": "...", "data": ... }`. Failures use `{ "success": false, "message": "...", "error": { "code": "..." } }`. Authentication is `401`; missing endpoint capability or employee scope on a requested employee is `403`; inaccessible object IDs and missing records are both `404`; validation is `422`; malformed query/IDs are `400`; duplicate/state conflicts are `409`. Known Prisma duplicate, foreign-key, not-found, and serialization errors are mapped without returning database details. Unhandled 5xx logs include only error name/code, not request payloads.
-
-## BE-29: User account management
-
-There are no user-account routes, controllers, validators, or account services in this repository. The Prisma `User` model currently contains only an auto-generated ID and chat relation; it has no email, username, password hash, active state, Employee relation, or Role relation. No shared authentication/session policy exists here to reuse. BE-29 therefore cannot be implemented safely without the separately approved shared identity/account design and integration. This change did not create an alternate account or authentication system, and it did not alter shared models.
 
 ## Testing
 
@@ -204,10 +226,8 @@ npm test
 
 The PostgreSQL integration test is opt-in. Set `TEST_DATABASE_URL` only to an isolated database or schema whose name contains `test`, apply the existing migrations there, then run `npm test`. The test checks the unique evaluation constraint and the database conditional-write finalization race. It never uses `DATABASE_URL` from the developer environment as a fallback and is skipped when no explicitly isolated test URL is set.
 
-## Known blockers and readiness
+## Deployment and verification notes
 
-- Shared auth middleware and trusted principal mapping are absent; all performance endpoints fail closed until it is integrated.
-- Role, department, manager, self-access, and confidential-note policies require approval and a verified shared authorization implementation.
-- User Account Management (BE-29) is absent and depends on shared schema/auth work.
+- Apply the new manager-assignment migration before enabling Department Manager team access.
+- Real PostgreSQL behavior is not verified unless the opt-in integration test runs against an explicitly isolated test database.
 - Evaluation date windows/overlap policy and audit-history retention are not represented in the existing schema.
-- Real PostgreSQL verification is not claimed unless the opt-in integration test actually runs against an isolated test database.

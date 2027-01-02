@@ -10,6 +10,7 @@ const {
   deleteEvaluation,
 } = require("../controllers/evaluationSubmit.controller");
 const { getEvaluationFeedbacks } = require("../controllers/evaluationFeedback.controller");
+const { getTeamEvaluations } = require("../controllers/teamEvaluation.controller");
 const {
   requirePerformanceAuthentication,
   requirePerformancePermission,
@@ -19,6 +20,7 @@ const router = express.Router();
 
 // Apply request authentication globally, then enforce separate read/write permissions on each endpoint.
 router.use(requirePerformanceAuthentication);
+router.get("/team", requirePerformancePermission("performance:evaluations:team:read"), getTeamEvaluations);
 router.post("/", requirePerformancePermission("performance:evaluations:write"), createEvaluation);
 router.get("/", requirePerformancePermission("performance:evaluations:read"), getEvaluations);
 router.get("/:id", requirePerformancePermission("performance:evaluations:read"), getEvaluationById);

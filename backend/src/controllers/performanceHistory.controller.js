@@ -115,6 +115,18 @@ const getEmployeeHistory = async (req, res, next) => {
     const feedbackCounts = canReadFeedback ? { Strength: 0, Improvement: 0, General: 0 } : null;
     for (const row of feedbackGroups) feedbackCounts[row.type] = row._count._all;
 
+    const evaluatorIds = [...new Set(items.map(({ evaluatedBy }) => evaluatedBy).filter(Boolean))];
+    const evaluators = evaluatorIds.length > 0
+      ? await prisma.employee.findMany({
+        where: { employeeId: { in: evaluatorIds } },
+        select: { employeeId: true, fullName: true },
+      })
+      : [];
+    const evaluatorNames = new Map(evaluators.map(({ employeeId: id, fullName }) => [id, fullName]));
+    const evaluations = items.map((item) => ({
+      ...item,
+      reviewerName: evaluatorNames.get(item.evaluatedBy) ?? "Manager",
+    }));
     const average = ratingSummary._avg.overallRating;
     res.json({
       success: true,
@@ -127,7 +139,7 @@ const getEmployeeHistory = async (req, res, next) => {
           goalCounts,
           feedbackCounts,
         },
-        evaluations: items,
+        evaluations,
         page,
         limit,
         total,
@@ -162,4 +174,18 @@ const getEmployeeEvaluation = async (req, res, next) => {
   }
 };
 
-module.exports = { getEmployeeHistory, getEmployeeEvaluation, buildEvaluationFilters };
+const getMyEmployeeHistory = (req, res, next) => {
+  const employeeId = req.performancePrincipal.employeeId;
+  if (!Number.isSafeInteger(employeeId) || employeeId < 1) {
+    return next(new AppError("An employee identity is required", 403, "EMPLOYEE_IDENTITY_REQUIRED"));
+  }
+  req.params.employeeId = String(employeeId);
+  return getEmployeeHistory(req, res, next);
+};
+
+module.exports = {
+  getEmployeeHistory,
+  getEmployeeEvaluation,
+  getMyEmployeeHistory,
+  buildEvaluationFilters,
+};

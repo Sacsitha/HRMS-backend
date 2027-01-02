@@ -4,13 +4,18 @@ import AuthExperience from "./components/AuthExperience.jsx";
 import Dashboard from "./components/Dashboard.jsx";
 import EmployeeWorkspace from "./components/EmployeeWorkspace.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
+import PerformanceAccess from "./components/PerformanceAccess.jsx";
+import ProfileMenu from "./components/ProfileMenu.jsx";
 import Sidebar from "./components/Sidebar.jsx";
+import { payrollViewForRoles } from "./payrollNavigation.js";
 
 const pageLabels = {
   dashboard: "Dashboard",
   directory: "Employee directory",
   leave: "Leave management",
   performance: "Performance",
+  "my-performance": "My Performance",
+  "my-payslip": "My Payslip",
   attendance: "Attendance",
   recruitment: "Recruitment",
   payroll: "Payroll",
@@ -142,6 +147,7 @@ export default function App() {
   const [authSession, setAuthSession] = useState(null);
   const [authUser, setAuthUser] = useState(null);
   const [activeView, setActiveView] = useState("dashboard");
+  const [performanceContext, setPerformanceContext] = useState(null);
   const [activeRole, setActiveRole] = useState("Employee");
   const [departments, setDepartments] = useState([]);
   const [employees, setEmployees] = useState([]);
@@ -154,6 +160,9 @@ export default function App() {
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState("");
   const [reloadWorkspace, setReloadWorkspace] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState("");
+  const payrollNavigationTarget = payrollViewForRoles(performanceContext?.roles ?? authUser?.roles);
 
   useEffect(() => {
     // Restore cookie-backed sessions on first render; the API client sends the session cookie automatically.
@@ -501,27 +510,38 @@ export default function App() {
     }
   }
 
+  function clearSessionState() {
+    setAuthSession(null);
+    setAuthUser(null);
+    setPerformanceContext(null);
+    setActiveRole("Employee");
+    setActiveView("dashboard");
+    setDepartments([]);
+    setEmployees([]);
+    setPositions([]);
+    setDashboardSummary(null);
+    setWorkspaceError("");
+    setEmployeeNotice("");
+    setEmployeeNoticeIsError(false);
+    setSignOutError("");
+  }
+
   async function signOut() {
+    setSigningOut(true);
+    setSignOutError("");
     try {
-      await apiRequest("/api/auth/logout", { method: "POST", token: authSession.token });
-      setAuthSession(null);
-      setAuthUser(null);
-      setActiveRole("Employee");
-      setActiveView("dashboard");
-      setDepartments([]);
-      setEmployees([]);
-      setPositions([]);
-      setDashboardSummary(null);
-      setWorkspaceError("");
-      setEmployeeNotice("");
-      setEmployeeNoticeIsError(false);
+      await apiRequest("/api/auth/logout", { method: "POST", token: authSession.token, body: {} });
+      clearSessionState();
+      return true;
     } catch (error) {
       if (error.status === 401) {
-        setAuthSession(null);
-        setAuthUser(null);
-      } else {
-        setWorkspaceError(error.message);
+        clearSessionState();
+        return true;
       }
+      setSignOutError(error.message || "Unable to sign out.");
+      return false;
+    } finally {
+      setSigningOut(false);
     }
   }
 
@@ -558,13 +578,33 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar activeRole={activeRole} activeView={activeView} onNavigate={navigateToView} onSignOut={signOut} profileName={authUser?.employee?.fullName ?? authUser?.email} />
+      <Sidebar
+        activeRole={activeRole}
+        activeView={activeView}
+        onNavigate={navigateToView}
+        onSignOut={signOut}
+        payrollTarget={payrollNavigationTarget}
+        profileName={authUser?.employee?.fullName ?? authUser?.email ?? "Account"}
+        profileRole={authUser?.roles?.join(" · ") || activeRole}
+        signOutError={signOutError}
+        signingOut={signingOut}
+        userContext={authUser}
+      />
       <main className="main-content">
         <header className="mobile-header">
           <a className="brand" href="#" onClick={() => navigateToView("dashboard")}>HRMS<span>.</span></a>
           <span className="mobile-role">{activeRole}</span>
+          <ProfileMenu
+            compact
+            onSignOut={signOut}
+            profileName={authUser?.employee?.fullName ?? authUser?.email ?? "Account"}
+            profileRole={authUser?.roles?.join(" · ") || activeRole}
+            signOutError={signOutError}
+            signingOut={signingOut}
+            userContext={authUser}
+          />
         </header>
-        <div className="workspace">
+        <div className={`workspace ${activeView === "payroll" || activeView === "my-payslip" ? "workspace-payroll" : ""}`}>
           {activeView === "dashboard" ? (
             <Dashboard activeRole={activeRole} dashboardSummary={dashboardSummary} onNavigate={navigateToView} user={authUser} />
           ) : employeePage && employeeWorkspaceAllowed && (activeView !== "addEmployee" || managementAllowed) ? (
@@ -596,6 +636,13 @@ export default function App() {
               onDelete={activeView === "departments" ? deleteDepartment : deletePosition}
               onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
               type={activeView === "departments" ? "department" : "position"}
+            />
+          ) : ["performance", "my-performance", "payroll", "my-payslip"].includes(activeView) ? (
+            <PerformanceAccess
+              activeView={activeView}
+              initialContext={performanceContext}
+              onContextChange={setPerformanceContext}
+              onNavigate={navigateToView}
             />
           ) : (
             <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />

@@ -46,6 +46,10 @@ test("performance routes reject unauthenticated requests and client identity spo
     ["DELETE", "/api/v1/performance-feedbacks/1"],
     ["GET", "/api/v1/performance-history/employee/1"],
     ["GET", "/api/v1/performance-history/employee/1/evaluations/1"],
+    ["GET", "/api/v1/performance-history/me"],
+    ["GET", "/api/v1/performance-context"],
+    ["GET", "/api/v1/performance-evaluations/team"],
+    ["PATCH", "/api/v1/performance-management/employees/1/manager"],
   ];
 
   for (const [method, path] of requests) {
@@ -86,10 +90,11 @@ test("authentication rejects unverified principals and permission checks default
 
 test("performance roles map to the selected read and write permissions", async () => {
   const originalUserLookup = prisma.user.findUnique;
+  const originalEmployeeList = prisma.employee.findMany;
   try {
     for (const roleName of ["System Admin", "HR Manager", "HR Officer"]) {
       prisma.user.findUnique = async () => ({
-        employee: { employeeId: 7 },
+        employee: { employeeId: 7, fullName: "Jordan Lee" },
         roles: [{ role: { roleName } }],
       });
       const req = { auth: { userId: 12, sessionHash: "session-hash" } };
@@ -97,11 +102,25 @@ test("performance roles map to the selected read and write permissions", async (
 
       assert.equal(error, null);
       assert.equal(req.auth.verified, true);
-      assert.equal(req.auth.allEmployees, true);
+      assert.equal(req.auth.allEmployees, roleName !== "System Admin");
       assert.equal(req.auth.employeeId, 7);
+      assert.equal(req.auth.employeeName, "Jordan Lee");
       assert.deepEqual(req.auth.permissions, ROLE_PERMISSIONS[roleName]);
       assert.equal(await requestMiddleware(requirePerformanceAuthentication, req), null);
     }
+
+    prisma.user.findUnique = async () => ({
+      employee: { employeeId: 7 },
+      roles: [{ role: { roleName: "Department Manager" } }],
+    });
+    prisma.employee.findMany = async ({ where }) => (
+      where.managerId === 7 ? [{ employeeId: 8 }] : []
+    );
+    const managerRequest = { auth: { userId: 12, managerId: 99 } };
+    const managerError = await requestMiddleware(resolvePerformancePrincipal, managerRequest);
+    assert.equal(managerError, null);
+    assert.equal(managerRequest.auth.allEmployees, false);
+    assert.deepEqual(managerRequest.auth.employeeIds, [7, 8]);
 
     const officerPermissions = ROLE_PERMISSIONS["HR Officer"];
     assert.ok(officerPermissions.includes("performance:goals:read"));
@@ -110,8 +129,38 @@ test("performance roles map to the selected read and write permissions", async (
     assert.ok(officerPermissions.includes("performance:history:read"));
     assert.equal(officerPermissions.some((permission) => permission.endsWith(":write")), false);
     assert.equal(officerPermissions.some((permission) => permission.endsWith(":admin")), false);
+    assert.equal(ROLE_PERMISSIONS["System Admin"].some((permission) => permission.startsWith("performance:")), false);
   } finally {
     prisma.user.findUnique = originalUserLookup;
+    prisma.employee.findMany = originalEmployeeList;
+  }
+});
+
+test("Department Manager scope contains database direct reports, not client-supplied relationships", async () => {
+  const originalUserLookup = prisma.user.findUnique;
+  const originalEmployeeList = prisma.employee.findMany;
+  try {
+    prisma.user.findUnique = async () => ({
+      employee: { employeeId: 7 },
+      roles: [{ role: { roleName: "Department Manager" } }],
+    });
+    prisma.employee.findMany = async ({ where }) => (
+      where.managerId === 7 ? [{ employeeId: 8 }] : []
+    );
+    const req = {
+      auth: { userId: 12 },
+      body: { employeeId: 9, managerId: 9, directReports: [9] },
+    };
+    assert.equal(await requestMiddleware(resolvePerformancePrincipal, req), null);
+    await requestMiddleware(requirePerformanceAuthentication, req);
+    assert.doesNotThrow(() => assertEmployeeAccess(req, 8, "performance:evaluations:read"));
+    assert.throws(
+      () => assertEmployeeAccess(req, 9, "performance:evaluations:read"),
+      { statusCode: 403 }
+    );
+  } finally {
+    prisma.user.findUnique = originalUserLookup;
+    prisma.employee.findMany = originalEmployeeList;
   }
 });
 

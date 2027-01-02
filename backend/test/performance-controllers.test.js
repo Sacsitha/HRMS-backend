@@ -114,8 +114,29 @@ test("goal creation uses verified actor identity and rejects mass-assigned field
     }));
     assert.equal(spoofed.error.statusCode, 422);
   });
+
 });
 
+test("review creation rejects a manager attempting to submit for themselves", async () => {
+  let employeeLookupCalled = false;
+  await withPrisma({
+    employee: {
+      findUnique: async () => {
+        employeeLookupCalled = true;
+        return { employeeId: 2 };
+      },
+    },
+  }, async () => {
+    const req = makeRequest({
+      body: { employeeId: 2, periodLabel: "2026-Q4" },
+      employeeIds: [2],
+    });
+    const result = await invoke(createEvaluation, req);
+    assert.equal(result.error.statusCode, 403);
+    assert.equal(result.error.code, "SELF_REVIEW_FORBIDDEN");
+    assert.equal(employeeLookupCalled, false);
+  });
+});
 test("goal collection is employee-scoped and requires an employee filter", async () => {
   let query;
   await withPrisma({

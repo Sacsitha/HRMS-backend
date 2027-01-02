@@ -29,7 +29,7 @@ Use Node.js 22 and PostgreSQL. From `backend`, copy `.env.example` to `.env`, se
 Set `CORS_ORIGIN` in `backend/.env` to the exact origin of the trusted browser client (for example, `http://localhost:3000`) so cross-origin requests can include the session cookie.
 Set `JWT_SECRET` to a private random value of at least 32 bytes. Keep it secret and do not commit the real value.
 
-For local sign-in testing without external email or SMS, set `NODE_ENV=development` and `OTP_DELIVERY_MODE=console` in the ignored `backend/.env`. The backend binds to localhost and prints masked-recipient OTP codes in its terminal. This mode is disabled outside development and must never be enabled in production.
+For local sign-in testing without external email or SMS, set `NODE_ENV=development` and `OTP_DELIVERY_MODE=console` in the ignored `backend/.env`. The backend binds to localhost and prints masked-recipient OTP codes in its terminal. Console delivery additionally requires `DATABASE_URL` to target the loopback `hrms_dev_payroll2` database; it refuses other databases. This mode is disabled outside development and must never be enabled in production.
 
 Create the `hrms_db` database, then run these commands from `backend`:
 

@@ -952,6 +952,10 @@ test("logout deletes the server-side session and prevents subsequent access", as
         assert.equal(logout.status, 200);
         assert.deepEqual(await logout.json(), { message: "Logged out successfully." });
         assert.match(clearedCookie, new RegExp(`${SESSION_COOKIE_NAME}=`));
+        assert.match(clearedCookie, /Path=\//i);
+        assert.match(clearedCookie, /HttpOnly/i);
+        assert.match(clearedCookie, /Secure/i);
+        assert.match(clearedCookie, /SameSite=Lax/i);
         assert.equal(protectedRequest.status, 401);
         assert.equal(revokedBearerRequest.status, 401);
         assert.equal(repeatedLogout.status, 401);

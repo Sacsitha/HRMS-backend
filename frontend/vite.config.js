@@ -8,11 +8,12 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.js"],
     clearMocks: true,
     restoreMocks: true,
+    include: ["src/**/*.test.jsx", "src/api/client.test.js"],
   },
   server: {
     proxy: {
       "/api": {
-        target: "http://localhost:5000",
+        target: process.env.VITE_API_PROXY_TARGET || "http://localhost:5000",
         changeOrigin: true,
       },
     },
