@@ -132,9 +132,25 @@ async function sendPasswordResetEmail(email, token) {
     });
 }
 
+function printEmailCode(email, code) {
+    if (process.env.NODE_ENV !== "development") {
+        throw new Error("Email code delivery is not configured");
+    }
+    console.log(`[DEV] Email code for ${email}: ${code}`);
+}
+
+function printSmsCode(phone, code) {
+    if (process.env.NODE_ENV !== "development") {
+        throw new Error("SMS code delivery is not configured");
+    }
+    console.log(`[DEV] SMS code for ${phone}: ${code}`);
+}
+
 module.exports = {
     sendEmailOtp,
     sendSmsOtp,
     sendPasswordResetEmail,
-    logDevelopmentOtp
+    logDevelopmentOtp,
+    printEmailCode,
+    printSmsCode
 };
