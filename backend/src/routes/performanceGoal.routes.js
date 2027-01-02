@@ -17,6 +17,7 @@ const {
 
 const router = express.Router();
 
+// Authenticate the request once, then apply the least-privilege permission required by each operation.
 router.use(requirePerformanceAuthentication);
 router.post("/", requirePerformancePermission("performance:goals:write"), createGoal);
 router.get("/", requirePerformancePermission("performance:goals:read"), getGoals);

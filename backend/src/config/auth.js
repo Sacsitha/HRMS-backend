@@ -1,3 +1,4 @@
+// Fail closed when signing material is missing or too short; never fall back to a development secret.
 function getJwtSecret() {
     const secret = process.env.JWT_SECRET;
 

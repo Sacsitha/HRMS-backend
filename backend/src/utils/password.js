@@ -3,6 +3,7 @@ const { randomBytes, scrypt, timingSafeEqual } = require("node:crypto");
 
 const scryptAsync = promisify(scrypt);
 
+// Persist the algorithm and salt with each hash so verification remains self-describing.
 async function hashPassword(password) {
     const salt = randomBytes(16).toString("hex");
     const hash = await scryptAsync(password, salt, 64);
@@ -29,6 +30,7 @@ async function verifyPassword(password, storedHash) {
     const expectedHash = Buffer.from(hashHex, "hex");
     const actualHash = await scryptAsync(password, salt, expectedHash.length);
 
+    // Compare fixed-length derived keys in constant time to avoid leaking hash matches.
     return timingSafeEqual(actualHash, expectedHash);
 }
 

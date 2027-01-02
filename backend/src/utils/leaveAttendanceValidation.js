@@ -17,6 +17,7 @@ const parsePositiveInteger = (value, fieldName) => {
 };
 
 const parseIsoDate = (value, fieldName) => {
+  // Round-trip validation rejects impossible dates such as February 30 instead of normalizing them.
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw createError(`${fieldName} must be a valid YYYY-MM-DD date`, 400, 'INVALID_DATE');
   }

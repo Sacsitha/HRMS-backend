@@ -90,38 +90,43 @@ test("department creation normalizes names, rejects duplicates, and audits chang
     }
 });
 
-test("department deletion is rejected while any employees, positions, or vacancies are linked", async () => {
-    const restoreDepartment = saveMethods(prisma.department, ["findUnique", "delete"]);
-    const restoreEmployee = saveMethods(prisma.employee, ["count"]);
-    const restorePosition = saveMethods(prisma.jobPosition, ["count"]);
-    const restoreVacancy = saveMethods(prisma.jobVacancy, ["count"]);
+test("department deletion soft deletes the row and audits the actor and reason", async () => {
+    const restoreDepartment = saveMethods(prisma.department, ["findFirst", "update"]);
+    const restoreAudit = saveMethods(prisma.securityAudit, ["create"]);
     const originalTransaction = prisma.$transaction;
-    let deleteCalled = false;
-    prisma.department.findUnique = async () => ({ departmentId: 3, name: "People" });
-    prisma.employee.count = async () => 1;
-    prisma.jobPosition.count = async () => 0;
-    prisma.jobVacancy.count = async () => 0;
-    prisma.department.delete = async () => { deleteCalled = true; };
+    const calls = [];
+    prisma.department.findFirst = async () => ({ name: "People" });
+    prisma.department.update = async ({ data }) => calls.push({ kind: "department", data });
+    prisma.securityAudit.create = async ({ data }) => calls.push({ kind: "audit", data });
     prisma.$transaction = async (callback) => callback(prisma);
 
     try {
         const response = createResponse();
-        await deleteDepartment({ params: { departmentId: "3" }, auth: { userId: 8 } }, response);
-        assert.equal(response.statusCode, 409);
-        assert.equal(deleteCalled, false);
+        await deleteDepartment({
+            params: { departmentId: "3" },
+            auth: { userId: 8 },
+            body: { reason: "Department closed" }
+        }, response);
+        assert.equal(response.statusCode, 204);
+        assert.ok(calls.find((call) => call.kind === "department").data.deletedAt instanceof Date);
+        const audit = calls.find((call) => call.kind === "audit").data;
+        assert.equal(audit.userId, 8);
+        assert.equal(audit.action, "department_deleted");
+        assert.equal(audit.entityId, 3);
+        assert.equal(audit.details.name, "People");
+        assert.equal(audit.details.reason, "Department closed");
+        assert.equal(typeof audit.details.deletedAt, "string");
     } finally {
         restoreDepartment();
-        restoreEmployee();
-        restorePosition();
-        restoreVacancy();
+        restoreAudit();
         prisma.$transaction = originalTransaction;
     }
 });
 
 test("position creation rejects a missing department before writing", async () => {
-    const restoreDepartment = saveMethods(prisma.department, ["findUnique"]);
+    const restoreDepartment = saveMethods(prisma.department, ["findFirst"]);
     const restorePosition = saveMethods(prisma.jobPosition, ["create"]);
-    prisma.department.findUnique = async () => null;
+    prisma.department.findFirst = async () => null;
     prisma.jobPosition.create = async () => {
         assert.fail("Position must not be written for a missing department.");
     };
@@ -445,7 +450,7 @@ test("pending login OTP cannot establish a session after employee deactivation",
     prisma.otpChallenge.findUnique = async () => ({
         challengeHash,
         userId: 7,
-        emailOtpHash: hashOtp(challengeHash, "email", "123456"),
+        emailOtpHash: null,
         smsOtpHash: hashOtp(challengeHash, "sms", "654321"),
         attempts: 0,
         expiresAt: new Date(Date.now() + 60_000),
@@ -463,7 +468,7 @@ test("pending login OTP cannot establish a session after employee deactivation",
     try {
         const response = createResponse();
         await verifyOtp({
-            body: { challengeId, emailOtp: "123456", smsOtp: "654321" }
+            body: { challengeId, code: "654321" }
         }, response);
         assert.equal(response.statusCode, 401);
     } finally {

@@ -1,31 +1,55 @@
-const { Prisma } = require("@prisma/client");
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 
 const maxPrismaInt = 2147483647;
 const maxDurationMinutes = 24 * 60;
 const defaultDurationMinutes = 60;
+// Conflict detection is shared by create and update so both paths enforce the same scheduling invariant.
 const interviewResponse = {
     application: {
-        include: {
-            candidate: true,
-            vacancy: true
+        select: {
+            applicationId: true,
+            applicationDate: true,
+            status: true,
+            candidate: {
+                select: {
+                    candidateId: true,
+                    fullName: true,
+                    email: true
+                }
+            },
+            vacancy: {
+                select: {
+                    vacancyId: true,
+                    jobTitle: true
+                }
+            }
         }
     },
-    interviewer: true
+    interviewer: {
+        select: {
+            employeeId: true,
+            fullName: true,
+            email: true
+        }
+    }
 };
 const scheduleFields = new Set([
     "applicationId",
     "interviewerEmployeeId",
     "interviewDate",
     "interviewType",
-    "durationMinutes"
+    "durationMinutes",
+    "meetingLocation"
 ]);
 const updateFields = new Set([
     "interviewerEmployeeId",
     "interviewDate",
     "interviewType",
-    "durationMinutes"
+    "durationMinutes",
+    "meetingLocation",
+    "interviewStatus"
 ]);
+const interviewStatuses = new Set(["Scheduled", "Completed"]);
 
 function sendError(res, status, code, message) {
     return res.status(status).json({
@@ -77,15 +101,24 @@ function parseInterviewDate(value) {
     if (typeof value !== "string") {
         return null;
     }
-
     const parts = value.match(
-        /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:Z|[+-](\d{2}):(\d{2}))$/
+        /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2}))$/
     );
     if (!parts) {
         return null;
     }
 
-    const [, yearText, monthText, dayText, hourText, minuteText, secondText, offsetHourText, offsetMinuteText] = parts;
+    const [
+        ,
+        yearText,
+        monthText,
+        dayText,
+        hourText,
+        minuteText,
+        secondText,
+        offsetHourText,
+        offsetMinuteText
+    ] = parts;
     const year = Number(yearText);
     const month = Number(monthText);
     const day = Number(dayText);
@@ -157,6 +190,24 @@ function validateInterviewFields(body, allowedFields, isUpdate) {
         return { error: "interviewType is required" };
     }
 
+    if (body.meetingLocation !== undefined) {
+        if (typeof body.meetingLocation !== "string" ||
+            body.meetingLocation.trim().length === 0 ||
+            body.meetingLocation.trim().length > 500) {
+            return { error: "meetingLocation is required and must be at most 500 characters" };
+        }
+        data.meetingLocation = body.meetingLocation.trim();
+    } else if (!isUpdate) {
+        return { error: "meetingLocation is required" };
+    }
+
+    if (body.interviewStatus !== undefined) {
+        if (!interviewStatuses.has(body.interviewStatus)) {
+            return { error: "interviewStatus must be Scheduled or Completed" };
+        }
+        data.interviewStatus = body.interviewStatus;
+    }
+
     if (body.durationMinutes !== undefined) {
         if (!Number.isSafeInteger(body.durationMinutes) ||
             body.durationMinutes < 1 ||
@@ -201,7 +252,7 @@ async function findConflictingInterview(transaction, {
 
     const proposedEnd = new Date(interviewDate.getTime() + durationMinutes * 60 * 1000);
     const earliestStart = new Date(interviewDate.getTime() - maxDurationMinutes * 60 * 1000);
-    const interviews = await transaction.interview.findMany({
+    const interviews = await transaction.interview.list({
         where: {
             interviewerEmployeeId,
             interviewStatus: "Scheduled",
@@ -237,9 +288,13 @@ async function scheduleInterview(req, res) {
         );
     }
 
+    if (validation.data.interviewDate <= new Date()) {
+        return sendError(res, 400, "VALIDATION_ERROR", "interviewDate must be in the future");
+    }
+
     try {
-        const interview = await prisma.$transaction(async (transaction) => {
-            const application = await transaction.jobApplication.findUnique({
+        const interview = await models.withTransaction(async (transaction) => {
+            const application = await transaction.jobApplication.findBy({
                 where: { applicationId: req.body.applicationId },
                 select: { applicationId: true }
             });
@@ -267,7 +322,7 @@ async function scheduleInterview(req, res) {
                 },
                 include: interviewResponse
             });
-        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        }, { isolationLevel: "Serializable" });
 
         if (interview.error === "APPLICATION_NOT_FOUND") {
             return sendError(res, 404, "APPLICATION_NOT_FOUND", "Job application not found");
@@ -305,8 +360,8 @@ async function updateInterview(req, res) {
     }
 
     try {
-        const interview = await prisma.$transaction(async (transaction) => {
-            const existing = await transaction.interview.findUnique({
+        const interview = await models.withTransaction(async (transaction) => {
+            const existing = await transaction.interview.findBy({
                 where: { interviewId }
             });
 
@@ -318,6 +373,7 @@ async function updateInterview(req, res) {
                 return { error: "INTERVIEW_CANCELLED" };
             }
 
+            const nextStatus = validation.data.interviewStatus || existing.interviewStatus;
             const updatedValues = {
                 interviewDate: validation.data.interviewDate || existing.interviewDate,
                 durationMinutes: validation.data.durationMinutes === undefined
@@ -327,10 +383,12 @@ async function updateInterview(req, res) {
                     ? existing.interviewerEmployeeId
                     : validation.data.interviewerEmployeeId
             };
-            const hasConflict = await findConflictingInterview(transaction, {
-                ...updatedValues,
-                excludedInterviewId: interviewId
-            });
+            const hasConflict = nextStatus === "Scheduled"
+                ? await findConflictingInterview(transaction, {
+                    ...updatedValues,
+                    excludedInterviewId: interviewId
+                })
+                : false;
 
             if (hasConflict) {
                 return { error: "INTERVIEW_CONFLICT" };
@@ -341,7 +399,7 @@ async function updateInterview(req, res) {
                 data: validation.data,
                 include: interviewResponse
             });
-        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        }, { isolationLevel: "Serializable" });
 
         if (interview.error === "NOT_FOUND") {
             return sendError(res, 404, "NOT_FOUND", "Interview not found");
@@ -366,6 +424,126 @@ async function updateInterview(req, res) {
     }
 }
 
+function parsePositiveInteger(value) {
+    if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed <= maxPrismaInt ? parsed : null;
+}
+
+async function listInterviews(req, res) {
+    const page = req.query.page === undefined ? 1 : parsePositiveInteger(req.query.page);
+    const limit = req.query.limit === undefined ? 50 : parsePositiveInteger(req.query.limit);
+    const status = req.query.status;
+    const vacancyId = req.query.vacancyId === undefined
+        ? null
+        : parsePositiveInteger(req.query.vacancyId);
+    const from = req.query.from === undefined ? null : parseInterviewDate(req.query.from);
+    const to = req.query.to === undefined ? null : parseInterviewDate(req.query.to);
+    const skip = page && limit ? (page - 1) * limit : 0;
+
+    if (!page || !limit || limit > 100 || !Number.isSafeInteger(skip) || skip > maxPrismaInt) {
+        return sendError(res, 400, "VALIDATION_ERROR", "page and limit must be positive integers with a supported offset; limit cannot exceed 100");
+    }
+    if (status !== undefined && !["Scheduled", "Completed", "Cancelled"].includes(status)) {
+        return sendError(res, 400, "VALIDATION_ERROR", "status must be Scheduled, Completed, or Cancelled");
+    }
+    if (req.query.vacancyId !== undefined && !vacancyId) {
+        return sendError(res, 400, "VALIDATION_ERROR", "vacancyId must be a positive integer");
+    }
+    if ((req.query.from !== undefined && !from) || (req.query.to !== undefined && !to)) {
+        return sendError(res, 400, "VALIDATION_ERROR", "from and to must be ISO date-times with a timezone");
+    }
+    if (from && to && from >= to) {
+        return sendError(res, 400, "VALIDATION_ERROR", "from must be earlier than to");
+    }
+
+    const where = {
+        ...(status ? { interviewStatus: status } : {}),
+        ...(vacancyId ? { application: { vacancyId } } : {}),
+        ...(from || to
+            ? { interviewDate: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } }
+            : {})
+    };
+
+    try {
+        const [interviews, total, scheduled, completed, cancelled] = await Promise.all([
+            models.interview.list({
+                where,
+                include: interviewResponse,
+                orderBy: [{ interviewDate: "asc" }, { interviewId: "asc" }],
+                skip,
+                take: limit
+            }),
+            models.interview.count({ where }),
+            models.interview.count({ where: { interviewStatus: "Scheduled" } }),
+            models.interview.count({ where: { interviewStatus: "Completed" } }),
+            models.interview.count({ where: { interviewStatus: "Cancelled" } })
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            data: interviews,
+            summary: {
+                total: scheduled + completed + cancelled,
+                upcoming: scheduled,
+                completed,
+                cancelled
+            },
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit)
+            }
+        });
+    } catch (error) {
+        return handlePrismaError(res, error);
+    }
+}
+
+async function getInterviewOptions(req, res) {
+    try {
+        const [applications, interviewers] = await Promise.all([
+            models.jobApplication.list({
+                orderBy: [{ applicationDate: "desc" }, { applicationId: "desc" }],
+                select: {
+                    applicationId: true,
+                    applicationDate: true,
+                    status: true,
+                    candidate: {
+                        select: {
+                            fullName: true,
+                            email: true
+                        }
+                    },
+                    vacancy: {
+                        select: {
+                            vacancyId: true,
+                            jobTitle: true
+                        }
+                    }
+                }
+            }),
+            models.employee.list({
+                where: { isActive: true, fullName: { not: null } },
+                orderBy: [{ fullName: "asc" }, { employeeId: "asc" }],
+                select: {
+                    employeeId: true,
+                    fullName: true,
+                    email: true
+                }
+            })
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            data: { applications, interviewers }
+        });
+    } catch (error) {
+        return handlePrismaError(res, error);
+    }
+}
+
 async function cancelInterview(req, res) {
     const interviewId = parseId(req.params.interviewId);
     if (!interviewId) {
@@ -378,7 +556,7 @@ async function cancelInterview(req, res) {
     }
 
     try {
-        const interview = await prisma.$transaction(async (transaction) => {
+        const interview = await models.withTransaction(async (transaction) => {
             const result = await transaction.interview.updateMany({
                 where: {
                     interviewId,
@@ -388,7 +566,7 @@ async function cancelInterview(req, res) {
             });
 
             if (result.count === 0) {
-                const existing = await transaction.interview.findUnique({
+                const existing = await transaction.interview.findBy({
                     where: { interviewId },
                     select: { interviewStatus: true }
                 });
@@ -397,7 +575,7 @@ async function cancelInterview(req, res) {
                 };
             }
 
-            return transaction.interview.findUnique({
+            return transaction.interview.findBy({
                 where: { interviewId },
                 include: interviewResponse
             });
@@ -423,6 +601,8 @@ async function cancelInterview(req, res) {
 }
 
 module.exports = {
+    getInterviewOptions,
+    listInterviews,
     scheduleInterview,
     updateInterview,
     cancelInterview

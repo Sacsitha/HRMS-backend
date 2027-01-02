@@ -1,6 +1,7 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const { endOfDay, parseDateRange } = require("../utils/dateFilters");
 
+// Report filters are validated before query construction and remain constrained by the caller's role.
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
 
@@ -105,16 +106,16 @@ const makeReportHandler = ({
     try {
         const where = buildWhere(parsed.filters);
         const [records, total, statusGroups] = await Promise.all([
-            prisma[model].findMany({
+            models[model].list({
                 where,
                 select,
                 orderBy,
                 skip: parsed.pagination.skip,
                 take: parsed.pagination.pageSize
             }),
-            prisma[model].count({ where }),
+            models[model].count({ where }),
             statusField
-                ? prisma[model].groupBy({
+                ? models[model].group({
                     by: [statusField],
                     where,
                     _count: { _all: true }
@@ -170,7 +171,7 @@ const getEmployeeReport = async (req, res) => {
     try {
         const where = {};
         const [employees, total] = await Promise.all([
-            prisma.employee.findMany({
+            models.employee.list({
                 where,
                 select: {
                     employeeId: true
@@ -181,7 +182,7 @@ const getEmployeeReport = async (req, res) => {
                 skip: parsed.pagination.skip,
                 take: parsed.pagination.pageSize
             }),
-            prisma.employee.count({ where })
+            models.employee.count({ where })
         ]);
 
         return res.status(200).json({

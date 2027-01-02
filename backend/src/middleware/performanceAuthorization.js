@@ -1,22 +1,23 @@
-const AppError = require("../utils/AppError");
-const prisma = require("../config/prisma");
+﻿const AppError = require("../utils/AppError");
+const models = require("../models");
 const { ROLE_PERMISSIONS } = require("../config/rolePermissions");
 
 const isPositiveInteger = (value) =>
   Number.isInteger(value) && value > 0 && value <= 2_147_483_647;
 
-const globalPerformanceRoles = new Set(["System Admin", "HR Manager", "HR Officer"]);
+const globalPerformanceRoles = new Set(["HR Manager", "HR Officer"]);
 
+// Resolve identity and scope from persisted user-role links; never trust client-supplied employee IDs.
 const resolvePerformancePrincipal = async (req, res, next) => {
   if (!req.auth || !isPositiveInteger(req.auth.userId)) {
     return next(new AppError("Authentication required", 401, "UNAUTHENTICATED"));
   }
 
   try {
-    const user = await prisma.user.findUnique({
+    const user = await models.user.findBy({
       where: { userId: req.auth.userId },
       select: {
-        employee: { select: { employeeId: true } },
+        employee: { select: { employeeId: true, fullName: true } },
         roles: { select: { role: { select: { roleName: true } } } },
       },
     });
@@ -36,12 +37,23 @@ const resolvePerformancePrincipal = async (req, res, next) => {
       globalPerformanceRoles.has(roleName),
     );
     const employeeId = user.employee ? user.employee.employeeId : undefined;
+    const directReports = employeeId && roleNames.includes("Department Manager")
+      ? await models.employee.list({
+        where: { managerId: employeeId, isActive: true },
+        select: { employeeId: true },
+      })
+      : [];
 
     req.auth = {
       ...req.auth,
       verified: true,
       employeeId,
-      employeeIds: employeeId ? [employeeId] : [],
+      employeeName: user.employee?.fullName ?? null,
+      roles: roleNames,
+      employeeIds: [
+        ...(employeeId ? [employeeId] : []),
+        ...directReports.map((employee) => employee.employeeId),
+      ],
       allEmployees: hasGlobalPerformanceScope,
       permissions,
     };
@@ -116,6 +128,12 @@ const assertEvaluationEditor = (req, evaluation) => {
   }
 };
 
+const assertNotSelfReview = (req, employeeId) => {
+  if (req.performancePrincipal.employeeId === employeeId) {
+    throw new AppError("Employees cannot submit a review for themselves", 403, "SELF_REVIEW_FORBIDDEN");
+  }
+};
+
 const assertFeedbackAuthor = (req, feedback) => {
   const principal = req.performancePrincipal;
   const permissions = Array.isArray(principal.permissions) ? principal.permissions : [];
@@ -136,7 +154,7 @@ const requireEmployeeActor = async (req, database) => {
       "EMPLOYEE_IDENTITY_REQUIRED"
     );
   }
-  const employee = await database.employee.findUnique({
+  const employee = await database.employee.findBy({
     where: { employeeId },
     select: { employeeId: true },
   });
@@ -156,6 +174,7 @@ module.exports = {
   requirePerformancePermission,
   assertEmployeeAccess,
   assertEvaluationEditor,
+  assertNotSelfReview,
   assertFeedbackAuthor,
   requireEmployeeActor,
 };

@@ -64,9 +64,22 @@ enum LeaveStatus {
   REJECTED
 }
 
+enum PayrollStatus {
+  Pending
+  Approved
+  Rejected
+}
+
+enum PayrollDecisionAction {
+  Approve
+  Reject
+}
+
 model Department {
   departmentId      Int                @id @default(autoincrement()) @map("department_id")
   name              String             @db.VarChar(100)
+  description       String?            @db.VarChar(240)
+  deletedAt         DateTime?           @map("deleted_at") @db.Timestamp(0)
   vacancies         JobVacancy[]
   positions         JobPosition[]
   employees         Employee[]
@@ -79,6 +92,8 @@ model JobPosition {
   positionId        Int                @id @default(autoincrement()) @map("position_id")
   departmentId      Int                @map("department_id")
   name              String             @db.VarChar(100)
+  description       String?            @db.Text
+  deletedAt         DateTime?           @map("deleted_at") @db.Timestamp(0)
   department        Department         @relation(fields: [departmentId], references: [departmentId], onDelete: Restrict)
   vacancies         JobVacancy[]
   employees         Employee[]         @relation("EmployeePosition")
@@ -94,28 +109,47 @@ model Employee {
   fullName          String?                @map("full_name") @db.VarChar(150)
   email             String?                @unique @db.VarChar(150)
   phone             String?                @db.VarChar(20)
+  dateOfBirth       DateTime?              @map("date_of_birth") @db.Date
+  gender            String?                @db.VarChar(50)
+  nationalId        String?                @unique @map("national_id") @db.VarChar(12)
+  nationality       String?                @db.VarChar(100)
+  maritalStatus     String?                @map("marital_status") @db.VarChar(40)
+  personalEmail     String?                @map("personal_email") @db.VarChar(150)
+  residentialAddress String?               @map("residential_address") @db.Text
+  city              String?                @db.VarChar(100)
+  country           String?                @db.VarChar(100)
+  postalCode        String?                @map("postal_code") @db.VarChar(16)
+  alternativePhone  String?                @map("alternative_phone") @db.VarChar(30)
   userId            Int?                   @unique @map("user_id")
   departmentId      Int?                   @map("department_id")
   positionId        Int?                   @map("position_id")
+  managerId         Int?                   @map("manager_id")
   isActive          Boolean                @default(true) @map("is_active")
+  deletedAt         DateTime?              @map("deleted_at") @db.Timestamp(0)
   user              User?                  @relation(fields: [userId], references: [userId], onDelete: SetNull)
   department        Department?            @relation(fields: [departmentId], references: [departmentId], onDelete: Restrict)
   position          JobPosition?           @relation("EmployeePosition", fields: [positionId, departmentId], references: [positionId, departmentId], onDelete: Restrict)
+  manager           Employee?              @relation("EmployeeManager", fields: [managerId], references: [employeeId], onDelete: SetNull)
+  directReports     Employee[]             @relation("EmployeeManager")
   profileAudits     EmployeeProfileAudit[]
   interviews        Interview[]
   screeningReviews  ScreeningReview[]
   employmentRecords EmploymentRecord[]
   emergencyContacts EmergencyContact[]
   documents         EmployeeDocument[]
-  leaveRequests     LeaveRequest[]         @relation("LeaveRequestEmployee")
-  reviewedLeaves    LeaveRequest[]         @relation("LeaveRequestReviewer")
+  leaveRequests     LeaveRequest[]          @relation("LeaveRequestEmployee")
+  reviewedLeaves    LeaveRequest[]          @relation("LeaveRequestReviewer")
   attendance        Attendance[]
   performanceGoals  PerformanceGoal[]
   evaluations       PerformanceEvaluation[]
   feedbacks         PerformanceFeedback[]
+  payrollRecords    PayrollRecord[]
+  payrollDecisions  PayrollDecisionAudit[]  @relation("PayrollDecisionActor")
 
   @@map("employees")
 }
+
+
 
 model LeaveType {
   leaveTypeId   Int            @id @default(autoincrement()) @map("leave_type_id")
@@ -217,8 +251,8 @@ model Session {
 model OtpChallenge {
   challengeHash String    @id @map("challenge_hash") @db.Char(64)
   userId        Int       @map("user_id")
-  emailOtpHash  String    @map("email_otp_hash") @db.Char(64)
-  smsOtpHash    String    @map("sms_otp_hash") @db.Char(64)
+  emailOtpHash  String?   @map("email_otp_hash") @db.Char(64)
+  smsOtpHash    String?   @map("sms_otp_hash") @db.Char(64)
   attempts      Int       @default(0)
   expiresAt     DateTime  @map("expires_at") @db.Timestamp(0)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
@@ -275,17 +309,25 @@ model EmployeeProfileAudit {
 }
 
 model JobVacancy {
-  vacancyId      Int              @id @default(autoincrement()) @map("vacancy_id")
-  departmentId   Int              @map("department_id")
-  positionId     Int?             @map("position_id")
-  jobTitle       String           @map("job_title") @db.VarChar(150)
-  jobDescription String?          @map("job_description") @db.Text
-  requirements   String?          @db.Text
-  status         VacancyStatus    @default(Draft)
-  publishedAt    DateTime?        @map("published_at") @db.Timestamp(0)
-  department     Department       @relation(fields: [departmentId], references: [departmentId], onDelete: Restrict)
-  position       JobPosition?     @relation(fields: [positionId], references: [positionId], onDelete: SetNull)
-  applications   JobApplication[]
+  vacancyId         Int              @id @default(autoincrement()) @map("vacancy_id")
+  departmentId      Int              @map("department_id")
+  positionId        Int?             @map("position_id")
+  jobTitle          String           @map("job_title") @db.VarChar(150)
+  jobDescription    String?          @map("job_description") @db.Text
+  requirements      String?          @db.Text
+  numberOfVacancies Int              @default(1) @map("number_of_vacancies")
+  environmentType   String?          @map("environment_type") @db.VarChar(30)
+  workMode          String?          @map("work_mode") @db.VarChar(30)
+  location          String?          @db.VarChar(150)
+  experience        String?          @db.VarChar(150)
+  salaryRange       String?          @map("salary_range") @db.VarChar(100)
+  applicationDeadline DateTime?      @map("application_deadline") @db.Date
+  hiringManager     String?          @map("hiring_manager") @db.VarChar(150)
+  status            VacancyStatus    @default(Draft)
+  publishedAt       DateTime?        @map("published_at") @db.Timestamp(0)
+  department        Department       @relation(fields: [departmentId], references: [departmentId], onDelete: Restrict)
+  position          JobPosition?     @relation(fields: [positionId], references: [positionId], onDelete: SetNull)
+  applications      JobApplication[]
 
   @@index([departmentId])
   @@index([positionId])
@@ -300,8 +342,12 @@ model EmploymentRecord {
   positionId         Int?             @map("position_id")
   positionName       String?          @map("position_name") @db.VarChar(100)
   employmentStatus   EmploymentStatus @default(Active) @map("employment_status")
+  employmentType    String?          @map("employment_type") @db.VarChar(50)
   startDate          DateTime         @map("start_date") @db.Date
   endDate            DateTime?        @map("end_date") @db.Date
+  managerName        String?          @map("manager_name") @db.VarChar(150)
+  workLocation       String?          @map("work_location") @db.VarChar(150)
+  companyName        String?          @map("company_name") @db.VarChar(150)
   createdByUserId    Int              @map("created_by_user_id")
   createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamp(0)
   employee           Employee         @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
@@ -320,6 +366,9 @@ model EmergencyContact {
   relationship String   @db.VarChar(80)
   phone        String   @db.VarChar(30)
   email        String?  @db.VarChar(150)
+  address      String?  @db.Text
+  city         String?  @db.VarChar(100)
+  alternativePhone String? @map("alternative_phone") @db.VarChar(30)
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamp(0)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
   employee     Employee @relation(fields: [employeeId], references: [employeeId], onDelete: Cascade)
@@ -381,6 +430,7 @@ model Interview {
   interviewType         String?        @map("interview_type") @db.VarChar(50)
   durationMinutes       Int            @default(60) @map("duration_minutes")
   interviewStatus       String         @default("Scheduled") @map("interview_status") @db.VarChar(50)
+  meetingLocation        String?        @map("meeting_location") @db.VarChar(500)
   feedback              String?        @db.Text
   application           JobApplication @relation(fields: [applicationId], references: [applicationId], onDelete: Restrict)
   interviewer           Employee?      @relation(fields: [interviewerEmployeeId], references: [employeeId], onDelete: SetNull)
@@ -467,7 +517,6 @@ model ChatMessagePolicyRef {
   @@map("chat_message_policy_refs")
 }
 
-
 // Leave and attendance models.
 
 model Attendance {
@@ -485,16 +534,17 @@ model Attendance {
   @@unique([employeeId, date])
   @@map("attendance")
 }
+
 model RoleChangeAudit {
-  auditId      Int      @id @default(autoincrement()) @map("audit_id")
-  actorUserId  Int      @map("actor_user_id")
-  targetUserId Int      @map("target_user_id")
+  auditId      Int              @id @default(autoincrement()) @map("audit_id")
+  actorUserId  Int              @map("actor_user_id")
+  targetUserId Int              @map("target_user_id")
   action       RoleChangeAction
-  oldRoleId    Int?     @map("old_role_id")
-  oldRoleName  String?  @map("old_role_name") @db.VarChar(100)
-  newRoleId    Int?     @map("new_role_id")
-  newRoleName  String?  @map("new_role_name") @db.VarChar(100)
-  changedAt    DateTime @default(now()) @map("changed_at") @db.Timestamp(0)
+  oldRoleId    Int?             @map("old_role_id")
+  oldRoleName  String?          @map("old_role_name") @db.VarChar(100)
+  newRoleId    Int?             @map("new_role_id")
+  newRoleName  String?          @map("new_role_name") @db.VarChar(100)
+  changedAt    DateTime         @default(now()) @map("changed_at") @db.Timestamp(0)
 
   @@index([targetUserId, changedAt])
   @@index([actorUserId, changedAt])
@@ -532,23 +582,23 @@ enum EvaluationStatus {
 }
 
 model PerformanceEvaluation {
-  evaluationId       Int              @id @default(autoincrement()) @map("evaluation_id")
-  employeeId         Int              @map("employee_id")
-  periodLabel        String           @map("period_label") @db.VarChar(50)
-  workQuality        Int              @map("work_quality")
-  productivity       Int
-  teamwork           Int
-  communication      Int
-  overallRating      Decimal          @map("overall_rating") @db.Decimal(3, 2)
-  strengths          String?          @db.Text
-  improvementAreas   String?          @map("improvement_areas") @db.Text
-  status             EvaluationStatus @default(Draft)
-  evaluatedBy        Int?             @map("evaluated_by")
-  submittedAt        DateTime?        @map("submitted_at") @db.Timestamp(0)
-  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamp(0)
-  employee           Employee         @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
-  feedbacks          PerformanceFeedback[]
+  evaluationId     Int                   @id @default(autoincrement()) @map("evaluation_id")
+  employeeId       Int                   @map("employee_id")
+  periodLabel      String                @map("period_label") @db.VarChar(50)
+  workQuality      Int                   @map("work_quality")
+  productivity     Int
+  teamwork         Int
+  communication    Int
+  overallRating    Decimal               @map("overall_rating") @db.Decimal(3, 2)
+  strengths        String?               @db.Text
+  improvementAreas String?               @map("improvement_areas") @db.Text
+  status           EvaluationStatus      @default(Draft)
+  evaluatedBy      Int?                  @map("evaluated_by")
+  submittedAt      DateTime?             @map("submitted_at") @db.Timestamp(0)
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt        DateTime              @updatedAt @map("updated_at") @db.Timestamp(0)
+  employee         Employee              @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  feedbacks        PerformanceFeedback[]
 
   @@unique([employeeId, periodLabel])
   @@map("performance_evaluations")
@@ -573,4 +623,50 @@ model PerformanceFeedback {
   evaluation   PerformanceEvaluation? @relation(fields: [evaluationId], references: [evaluationId], onDelete: Restrict)
 
   @@map("performance_feedbacks")
+}
+
+model PayrollRecord {
+  payrollRecordId            Int                    @id @default(autoincrement()) @map("payroll_record_id")
+  employeeId                 Int                    @map("employee_id")
+  payrollMonth               DateTime               @map("payroll_month") @db.Date
+  basic                      Decimal                @db.Decimal(14, 2)
+  allowances                 Decimal                @default(0) @db.Decimal(14, 2)
+  deductions                 Decimal                @db.Decimal(14, 2)
+  netPay                     Decimal                @map("net_pay") @db.Decimal(14, 2)
+  transportAllowance         Decimal?               @map("transport_allowance") @db.Decimal(14, 2)
+  bonus                      Decimal?               @db.Decimal(14, 2)
+  grossEarnings              Decimal?               @map("gross_earnings") @db.Decimal(14, 2)
+  epfDeduction               Decimal?               @map("epf_deduction") @db.Decimal(14, 2)
+  taxDeduction               Decimal?               @map("tax_deduction") @db.Decimal(14, 2)
+  otherDeductions            Decimal?               @map("other_deductions") @db.Decimal(14, 2)
+  status                     PayrollStatus          @default(Pending)
+  validationFlags            Json                   @default("[]") @map("validation_flags")
+  validatedAt                DateTime?              @map("validated_at") @db.Timestamp(0)
+  validationThresholdPercent Decimal?               @map("validation_threshold_percent") @db.Decimal(10, 4)
+  isSample                   Boolean                @default(false) @map("is_sample")
+  createdAt                  DateTime               @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt                  DateTime               @updatedAt @map("updated_at") @db.Timestamp(0)
+  employee                   Employee               @relation(fields: [employeeId], references: [employeeId], onDelete: Restrict)
+  decisions                  PayrollDecisionAudit[]
+
+  @@index([payrollMonth, employeeId])
+  @@index([payrollMonth, status])
+  @@index([employeeId, status, payrollMonth])
+  @@map("payroll_records")
+}
+
+model PayrollDecisionAudit {
+  payrollDecisionAuditId Int                   @id @default(autoincrement()) @map("payroll_decision_audit_id")
+  payrollRecordId        Int                   @map("payroll_record_id")
+  actorEmployeeId        Int                   @map("actor_employee_id")
+  action                 PayrollDecisionAction
+  reason                 String?               @db.Text
+  note                   String?               @db.Text
+  createdAt              DateTime              @default(now()) @map("created_at") @db.Timestamp(0)
+  payrollRecord          PayrollRecord         @relation(fields: [payrollRecordId], references: [payrollRecordId], onDelete: Restrict)
+  actor                  Employee              @relation("PayrollDecisionActor", fields: [actorEmployeeId], references: [employeeId], onDelete: Restrict)
+
+  @@index([payrollRecordId, createdAt])
+  @@index([actorEmployeeId, createdAt])
+  @@map("payroll_decision_audits")
 }

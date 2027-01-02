@@ -1,8 +1,9 @@
-const { randomUUID } = require("node:crypto");
+﻿const { randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const prisma = require("../config/prisma");
+const models = require("../models");
 
+// Employee documents are stored outside the public web root and changes are audit-recorded.
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/jpeg", "image/png"]);
 
@@ -56,7 +57,7 @@ async function writeAudit(transaction, userId, action, entityType, entityId, det
 async function listEmergencyContacts(req, res) {
     const employeeId = Number(req.params.employeeId);
     try {
-        const contacts = await prisma.emergencyContact.findMany({
+        const contacts = await models.emergencyContact.list({
             where: { employeeId },
             orderBy: { contactId: "asc" }
         });
@@ -72,7 +73,7 @@ async function createEmergencyContact(req, res) {
     const validation = validateContact(req.body);
     if (validation.error) return res.status(400).json({ error: validation.error });
     try {
-        const result = await prisma.$transaction(async (transaction) => {
+        const result = await models.withTransaction(async (transaction) => {
             const contact = await transaction.emergencyContact.create({
                 data: { employeeId, ...validation.value }
             });
@@ -105,11 +106,11 @@ async function updateEmergencyContact(req, res) {
     const validation = validateContact(req.body, true);
     if (validation.error) return res.status(400).json({ error: validation.error });
     try {
-        const existing = await prisma.emergencyContact.findFirst({
+        const existing = await models.emergencyContact.findFirst({
             where: { employeeId, contactId }
         });
         if (!existing) return res.status(404).json({ error: "Emergency contact not found." });
-        const contact = await prisma.$transaction(async (transaction) => {
+        const contact = await models.withTransaction(async (transaction) => {
             const updated = await transaction.emergencyContact.update({
                 where: { contactId },
                 data: validation.value
@@ -138,12 +139,12 @@ async function deleteEmergencyContact(req, res) {
         return res.status(400).json({ error: "A valid contact ID is required." });
     }
     try {
-        const existing = await prisma.emergencyContact.findFirst({
+        const existing = await models.emergencyContact.findFirst({
             where: { employeeId, contactId },
             select: { contactId: true }
         });
         if (!existing) return res.status(404).json({ error: "Emergency contact not found." });
-        await prisma.$transaction(async (transaction) => {
+        await models.withTransaction(async (transaction) => {
             await transaction.emergencyContact.delete({ where: { contactId } });
             await writeAudit(
                 transaction,
@@ -220,7 +221,7 @@ async function readUpload(req) {
 async function listDocuments(req, res) {
     const employeeId = Number(req.params.employeeId);
     try {
-        const documents = await prisma.employeeDocument.findMany({
+        const documents = await models.employeeDocument.list({
             where: { employeeId },
             orderBy: { createdAt: "desc" },
             select: {
@@ -271,7 +272,7 @@ async function uploadDocument(req, res) {
     try {
         await fs.mkdir(directory, { recursive: true, mode: 0o700 });
         await fs.writeFile(filePath, upload.bytes, { flag: "wx", mode: 0o600 });
-        const document = await prisma.$transaction(async (transaction) => {
+        const document = await models.withTransaction(async (transaction) => {
             const created = await transaction.employeeDocument.create({
                 data: {
                     employeeId,
@@ -324,7 +325,7 @@ async function downloadDocument(req, res) {
         return res.status(400).json({ error: "A valid document ID is required." });
     }
     try {
-        const document = await prisma.employeeDocument.findFirst({
+        const document = await models.employeeDocument.findFirst({
             where: { employeeId, documentId }
         });
         if (!document) return res.status(404).json({ error: "Document not found." });
@@ -362,11 +363,11 @@ async function deleteDocument(req, res) {
         return res.status(400).json({ error: "A valid document ID is required." });
     }
     try {
-        const document = await prisma.employeeDocument.findFirst({
+        const document = await models.employeeDocument.findFirst({
             where: { employeeId, documentId }
         });
         if (!document) return res.status(404).json({ error: "Document not found." });
-        await prisma.$transaction(async (transaction) => {
+        await models.withTransaction(async (transaction) => {
             await transaction.employeeDocument.delete({ where: { documentId } });
             await writeAudit(
                 transaction,

@@ -71,6 +71,9 @@ web_modules/
 .env.*
 !.env.example
 
+# Local-only test credentials contain plaintext passwords.
+/backend/LOCAL_TEST_CREDENTIALS.md
+
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache

@@ -1,7 +1,8 @@
-const prisma = require('../config/prisma');
+﻿const models = require("../models");
 const { createError } = require('../utils/leaveAttendanceErrors');
 const { parsePositiveInteger } = require('../utils/leaveAttendanceValidation');
 
+// Validate and normalize leave-type data before it reaches persistence.
 const validateName = (name) => {
   if (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 100) {
     throw createError('name must be a non-empty string of at most 100 characters', 400, 'INVALID_INPUT');
@@ -34,14 +35,9 @@ const handlePrismaError = (error) => {
   throw error;
 };
 
-const getAllLeaveTypes = async () => prisma.leaveType.findMany({
-  where: { isActive: true },
-  orderBy: { leaveTypeId: 'asc' }
-});
+const getAllLeaveTypes = async () => models.leaveType.listActive();
 
-const getLeaveTypeById = async (id) => prisma.leaveType.findUnique({
-  where: { leaveTypeId: parsePositiveInteger(id, 'id') }
-});
+const getLeaveTypeById = async (id) => models.leaveType.findById(parsePositiveInteger(id, 'id'));
 
 const createLeaveType = async (data) => {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -61,7 +57,7 @@ const createLeaveType = async (data) => {
   if (description !== undefined) payload.description = description;
 
   try {
-    return await prisma.leaveType.create({ data: payload });
+    return await models.leaveType.create({ data: payload });
   } catch (error) {
     handlePrismaError(error);
   }
@@ -85,10 +81,7 @@ const updateLeaveType = async (id, data) => {
   if (Object.hasOwn(data, 'description')) payload.description = validateDescription(data.description);
 
   try {
-    return await prisma.leaveType.update({
-      where: { leaveTypeId },
-      data: payload
-    });
+    return await models.leaveType.updateById(leaveTypeId, payload);
   } catch (error) {
     handlePrismaError(error);
   }
@@ -96,10 +89,7 @@ const updateLeaveType = async (id, data) => {
 
 const deleteLeaveType = async (id) => {
   try {
-    return await prisma.leaveType.update({
-      where: { leaveTypeId: parsePositiveInteger(id, 'id') },
-      data: { isActive: false }
-    });
+    return await models.leaveType.deactivateById(parsePositiveInteger(id, 'id'));
   } catch (error) {
     handlePrismaError(error);
   }

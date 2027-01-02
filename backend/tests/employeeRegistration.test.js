@@ -228,7 +228,7 @@ test("updates only the authenticated employee and writes before/after audit valu
         }, response);
 
         assert.equal(response.statusCode, 200);
-        assert.deepEqual(calls[0].args.where, { userId: 7 });
+        assert.deepEqual(calls[0].args.where, { userId: 7, deletedAt: null });
         assert.deepEqual(calls[1].args.where, { employeeId: 23 });
         assert.deepEqual(calls[1].args.data, { fullName: "Alex Updated" });
         assert.deepEqual(calls[2].args.data, {
@@ -357,7 +357,7 @@ test("admin record updates synchronize account email and record audit values", a
         }, response);
 
         assert.equal(response.statusCode, 200);
-        assert.deepEqual(calls[0].args.where, { employeeId: 23 });
+        assert.deepEqual(calls[0].args.where, { employeeId: 23, deletedAt: null });
         assert.deepEqual(calls[1].args, {
             where: { userId: 7 },
             data: { email: "new@example.com" }
@@ -383,6 +383,8 @@ test("database-backed sessions preserve role authorization", async () => {
     const originalRoleLookup = prisma.userRole.findFirst;
     const originalFindMany = prisma.employee.findMany;
     const originalCount = prisma.employee.count;
+    const originalEmployeeLookup = prisma.employee.findUnique;
+    const originalManagerLookup = prisma.employee.findFirst;
     let roleLookupCalls = 0;
     let employeeQueryCalls = 0;
     let activeRole = "Employee";
@@ -399,6 +401,13 @@ test("database-backed sessions preserve role authorization", async () => {
         return [];
     };
     prisma.employee.count = async () => 0;
+    prisma.employee.findUnique = async () => ({
+        userId: 99,
+        employmentRecords: [{ managerName: "Another Manager" }]
+    });
+    prisma.employee.findFirst = async ({ where }) => (
+        where.userId === 7 ? { fullName: "Morgan Manager" } : null
+    );
 
     const server = app.listen(0, "127.0.0.1");
     try {
@@ -439,17 +448,20 @@ test("database-backed sessions preserve role authorization", async () => {
             body: JSON.stringify({ fullName: "Updated" })
         });
         assert.equal(restricted.status, 403);
-        assert.equal(roleLookupCalls, 8);
+        assert.equal(roleLookupCalls, 16);
         assert.equal(employeeQueryCalls, 3);
-        assert.ok(roleQueries.every((roles) => roles.includes("System Admin")));
-        assert.ok(roleQueries.every((roles) => roles.includes("HR Manager")));
-        assert.ok(roleQueries.every((roles) => roles.includes("HR Officer")));
+        const generalRoleQueries = roleQueries.filter((roles) => roles.length > 1);
+        assert.ok(generalRoleQueries.every((roles) => roles.includes("System Admin")));
+        assert.ok(generalRoleQueries.every((roles) => roles.includes("HR Manager")));
+        assert.ok(generalRoleQueries.every((roles) => roles.includes("HR Officer")));
     } finally {
         await new Promise((resolve) => server.close(resolve));
         prisma.session.findUnique = originalSessionLookup;
         prisma.userRole.findFirst = originalRoleLookup;
         prisma.employee.findMany = originalFindMany;
         prisma.employee.count = originalCount;
+        prisma.employee.findUnique = originalEmployeeLookup;
+        prisma.employee.findFirst = originalManagerLookup;
     }
 });
 
@@ -550,14 +562,14 @@ test("rejects expired JWT bearer tokens", async () => {
     }
 });
 
-test("login creates a short-lived hashed OTP challenge and sends codes to both channels", async () => {
+test("login creates a short-lived hashed email-code challenge without returning the code", async () => {
     const originalUserLookup = prisma.user.findUnique;
     const originalUserUpdate = prisma.user.update;
     const originalChallengeCreate = prisma.otpChallenge.create;
     const originalChallengeDeleteMany = prisma.otpChallenge.deleteMany;
     const originalChallengeCount = prisma.otpChallenge.count;
-    const originalSendEmailOtp = otpDelivery.sendEmailOtp;
-    const originalSendSmsOtp = otpDelivery.sendSmsOtp;
+    const originalPrintEmailCode = otpDelivery.printEmailCode;
+    const originalPrintSmsCode = otpDelivery.printSmsCode;
     const passwordHash = await hashPassword("a-long-password");
     let savedChallenge;
     const deliveries = [];
@@ -573,34 +585,38 @@ test("login creates a short-lived hashed OTP challenge and sends codes to both c
     prisma.otpChallenge.create = async ({ data }) => { savedChallenge = data; return data; };
     prisma.otpChallenge.deleteMany = async () => ({ count: 0 });
     prisma.otpChallenge.count = async () => 0;
-    otpDelivery.sendEmailOtp = async (email, otp) => deliveries.push({ channel: "email", email, otp });
-    otpDelivery.sendSmsOtp = async (phone, otp) => deliveries.push({ channel: "sms", phone, otp });
+    otpDelivery.printEmailCode = (email, code) => deliveries.push({ channel: "email", email, code });
+    otpDelivery.printSmsCode = () => assert.fail("SMS code must wait for email verification.");
 
     try {
         const response = createResponse();
         await login({ body: { email: "ALEX@example.com", password: "a-long-password" } }, response);
         assert.equal(response.statusCode, 200);
-        assert.equal(response.body.message, "Verification codes sent to your email and mobile number.");
+        assert.equal(response.body.message, "Email verification code generated.");
+        assert.equal(response.body.nextStep, "email");
         assert.equal(response.body.expiresIn, OTP_TTL_MS / 1000);
         assert.match(response.body.challengeId, /^[a-f0-9]{64}$/);
+        assert.equal("emailOtp" in response.body, false);
+        assert.equal("smsOtp" in response.body, false);
+        assert.equal("code" in response.body, false);
         assert.equal(response.cookieValue, undefined);
         assert.equal(savedChallenge.userId, 7);
         assert.equal(savedChallenge.challengeHash, require("node:crypto")
             .createHash("sha256").update(response.body.challengeId).digest("hex"));
         assert.match(savedChallenge.emailOtpHash, /^[a-f0-9]{64}$/);
-        assert.match(savedChallenge.smsOtpHash, /^[a-f0-9]{64}$/);
+        assert.equal(savedChallenge.smsOtpHash, undefined);
         assert.ok(savedChallenge.expiresAt > new Date());
-        assert.equal(deliveries.length, 2);
-        assert.notEqual(deliveries[0].otp, deliveries[1].otp);
-        assert.deepEqual(deliveries.map(({ channel }) => channel).sort(), ["email", "sms"]);
+        assert.equal(deliveries.length, 1);
+        assert.equal(deliveries[0].email, "alex@example.com");
+        assert.match(deliveries[0].code, /^\d{6}$/);
     } finally {
         prisma.user.findUnique = originalUserLookup;
         prisma.user.update = originalUserUpdate;
         prisma.otpChallenge.create = originalChallengeCreate;
         prisma.otpChallenge.deleteMany = originalChallengeDeleteMany;
         prisma.otpChallenge.count = originalChallengeCount;
-        otpDelivery.sendEmailOtp = originalSendEmailOtp;
-        otpDelivery.sendSmsOtp = originalSendSmsOtp;
+        otpDelivery.printEmailCode = originalPrintEmailCode;
+        otpDelivery.printSmsCode = originalPrintSmsCode;
     }
 });
 
@@ -610,8 +626,7 @@ test("login endpoint sets cookie attributes and rejects invalid credentials", as
     const originalChallengeCreate = prisma.otpChallenge.create;
     const originalChallengeDeleteMany = prisma.otpChallenge.deleteMany;
     const originalChallengeCount = prisma.otpChallenge.count;
-    const originalSendEmailOtp = otpDelivery.sendEmailOtp;
-    const originalSendSmsOtp = otpDelivery.sendSmsOtp;
+    const originalPrintEmailCode = otpDelivery.printEmailCode;
     const passwordHash = await hashPassword("a-long-password");
     prisma.user.findUnique = async ({ where }) => where.email === "alex@example.com"
         ? {
@@ -631,8 +646,7 @@ test("login endpoint sets cookie attributes and rejects invalid credentials", as
     prisma.otpChallenge.create = async ({ data }) => data;
     prisma.otpChallenge.deleteMany = async () => ({ count: 0 });
     prisma.otpChallenge.count = async () => 0;
-    otpDelivery.sendEmailOtp = async () => {};
-    otpDelivery.sendSmsOtp = async () => {};
+    otpDelivery.printEmailCode = () => {};
 
     const server = app.listen(0, "127.0.0.1");
     try {
@@ -661,7 +675,9 @@ test("login endpoint sets cookie attributes and rejects invalid credentials", as
         });
 
         assert.equal(valid.status, 200);
-        assert.equal(body.message, "Verification codes sent to your email and mobile number.");
+        assert.equal(body.message, "Email verification code generated.");
+        assert.equal(body.nextStep, "email");
+        assert.equal("code" in body, false);
         assert.match(body.challengeId, /^[a-f0-9]{64}$/);
         assert.equal(valid.headers.get("set-cookie"), null);
         assert.equal(invalidPassword.status, 401);
@@ -674,8 +690,7 @@ test("login endpoint sets cookie attributes and rejects invalid credentials", as
         prisma.otpChallenge.create = originalChallengeCreate;
         prisma.otpChallenge.deleteMany = originalChallengeDeleteMany;
         prisma.otpChallenge.count = originalChallengeCount;
-        otpDelivery.sendEmailOtp = originalSendEmailOtp;
-        otpDelivery.sendSmsOtp = originalSendSmsOtp;
+        otpDelivery.printEmailCode = originalPrintEmailCode;
     }
 });
 
@@ -712,8 +727,7 @@ test("failed login attempts lock the account and allow recovery after the lockou
     const originalChallengeCreate = prisma.otpChallenge.create;
     const originalChallengeDeleteMany = prisma.otpChallenge.deleteMany;
     const originalChallengeCount = prisma.otpChallenge.count;
-    const originalSendEmailOtp = otpDelivery.sendEmailOtp;
-    const originalSendSmsOtp = otpDelivery.sendSmsOtp;
+    const originalPrintEmailCode = otpDelivery.printEmailCode;
     const passwordHash = await hashPassword("a-long-password");
     const account = {
         userId: 7,
@@ -745,8 +759,7 @@ test("failed login attempts lock the account and allow recovery after the lockou
     };
     prisma.otpChallenge.deleteMany = async () => ({ count: 0 });
     prisma.otpChallenge.count = async () => 0;
-    otpDelivery.sendEmailOtp = async () => {};
-    otpDelivery.sendSmsOtp = async () => {};
+    otpDelivery.printEmailCode = () => {};
 
     try {
         for (let attempt = 1; attempt <= LOGIN_MAX_ATTEMPTS; attempt += 1) {
@@ -778,8 +791,7 @@ test("failed login attempts lock the account and allow recovery after the lockou
         prisma.otpChallenge.create = originalChallengeCreate;
         prisma.otpChallenge.deleteMany = originalChallengeDeleteMany;
         prisma.otpChallenge.count = originalChallengeCount;
-        otpDelivery.sendEmailOtp = originalSendEmailOtp;
-        otpDelivery.sendSmsOtp = originalSendSmsOtp;
+        otpDelivery.printEmailCode = originalPrintEmailCode;
     }
 });
 
@@ -793,7 +805,7 @@ test("OTP verification rejects incorrect and expired codes and locks after five 
         challengeHash,
         userId: 7,
         emailOtpHash: hashOtp(challengeHash, "email", "123456"),
-        smsOtpHash: hashOtp(challengeHash, "sms", "654321"),
+        smsOtpHash: null,
         attempts: 0,
         expiresAt: new Date(Date.now() + OTP_TTL_MS),
         consumedAt: null
@@ -808,7 +820,7 @@ test("OTP verification rejects incorrect and expired codes and locks after five 
         for (let attempt = 1; attempt <= OTP_MAX_ATTEMPTS; attempt += 1) {
             const response = createResponse();
             await verifyOtp({
-                body: { challengeId, emailOtp: "000000", smsOtp: "654321" }
+                body: { challengeId, code: "000000" }
             }, response);
             assert.equal(response.statusCode, 401);
             assert.equal(challenge.attempts, attempt);
@@ -816,21 +828,99 @@ test("OTP verification rejects incorrect and expired codes and locks after five 
 
         const lockedResponse = createResponse();
         await verifyOtp({
-            body: { challengeId, emailOtp: "123456", smsOtp: "654321" }
+            body: { challengeId, code: "123456" }
         }, lockedResponse);
         assert.equal(lockedResponse.statusCode, 401);
         assert.equal(lockedResponse.cookieValue, undefined);
 
+        challenge.emailOtpHash = null;
+        challenge.smsOtpHash = hashOtp(challengeHash, "sms", "654321");
         challenge.attempts = 0;
+        for (let attempt = 1; attempt <= OTP_MAX_ATTEMPTS; attempt += 1) {
+            const response = createResponse();
+            await verifyOtp({ body: { challengeId, code: "000000" } }, response);
+            assert.equal(response.statusCode, 401);
+            assert.equal(challenge.attempts, attempt);
+        }
+        const exhaustedSmsResponse = createResponse();
+        await verifyOtp({ body: { challengeId, code: "654321" } }, exhaustedSmsResponse);
+        assert.equal(exhaustedSmsResponse.statusCode, 401);
+
         challenge.expiresAt = new Date(Date.now() - 1);
         const expiredResponse = createResponse();
         await verifyOtp({
-            body: { challengeId, emailOtp: "123456", smsOtp: "654321" }
+            body: { challengeId, code: "654321" }
         }, expiredResponse);
         assert.equal(expiredResponse.statusCode, 401);
     } finally {
         prisma.otpChallenge.findUnique = originalChallengeLookup;
         prisma.otpChallenge.updateMany = originalChallengeUpdate;
+    }
+});
+
+test("valid email code consumes its hash and prints a fresh hashed SMS code", async () => {
+    const originalTransaction = prisma.$transaction;
+    const originalChallengeLookup = prisma.otpChallenge.findUnique;
+    const originalChallengeUpdate = prisma.otpChallenge.updateMany;
+    const originalEmployeeLookup = prisma.employee.findUnique;
+    const originalExecuteRaw = prisma.$executeRaw;
+    const originalPrintSmsCode = otpDelivery.printSmsCode;
+    const challengeId = "d".repeat(64);
+    const challengeHash = require("node:crypto")
+        .createHash("sha256").update(challengeId).digest("hex");
+    const challenge = {
+        challengeHash,
+        userId: 7,
+        emailOtpHash: hashOtp(challengeHash, "email", "123456"),
+        smsOtpHash: null,
+        attempts: 2,
+        expiresAt: new Date(Date.now() + OTP_TTL_MS),
+        consumedAt: null
+    };
+    let printedSmsCode;
+    prisma.otpChallenge.findUnique = async () => challenge;
+    prisma.otpChallenge.updateMany = async ({ where, data }) => {
+        assert.equal(where.emailOtpHash, challenge.emailOtpHash);
+        assert.equal(where.smsOtpHash, null);
+        challenge.emailOtpHash = data.emailOtpHash;
+        challenge.smsOtpHash = data.smsOtpHash;
+        challenge.attempts = data.attempts;
+        challenge.expiresAt = data.expiresAt;
+        return { count: 1 };
+    };
+    prisma.employee.findUnique = async () => ({
+        employeeId: 23,
+        isActive: true,
+        user: { email: "alex@example.com" }
+    });
+    prisma.$executeRaw = async () => 1;
+    prisma.$transaction = async (callback) => callback(prisma);
+    otpDelivery.printSmsCode = (email, code) => {
+        assert.equal(email, "alex@example.com");
+        printedSmsCode = code;
+    };
+
+    try {
+        const response = createResponse();
+        await verifyOtp({ body: { challengeId, code: "123456" } }, response);
+
+        assert.equal(response.statusCode, 200);
+        assert.equal(response.body.nextStep, "sms");
+        assert.equal(response.body.token, undefined);
+        assert.equal(response.cookieValue, undefined);
+        assert.equal(challenge.emailOtpHash, null);
+        assert.match(challenge.smsOtpHash, /^[a-f0-9]{64}$/);
+        assert.equal(challenge.smsOtpHash, hashOtp(challengeHash, "sms", printedSmsCode));
+        assert.match(printedSmsCode, /^\d{6}$/);
+        assert.equal(challenge.attempts, 0);
+        assert.ok(challenge.expiresAt > new Date());
+    } finally {
+        prisma.$transaction = originalTransaction;
+        prisma.otpChallenge.findUnique = originalChallengeLookup;
+        prisma.otpChallenge.updateMany = originalChallengeUpdate;
+        prisma.employee.findUnique = originalEmployeeLookup;
+        prisma.$executeRaw = originalExecuteRaw;
+        otpDelivery.printSmsCode = originalPrintSmsCode;
     }
 });
 
@@ -848,7 +938,7 @@ test("correct OTP is consumed once and establishes the existing secure session",
     const challenge = {
         challengeHash,
         userId: 7,
-        emailOtpHash: hashOtp(challengeHash, "email", "654321"),
+        emailOtpHash: null,
         smsOtpHash: hashOtp(challengeHash, "sms", "234567"),
         attempts: 0,
         expiresAt: new Date(Date.now() + OTP_TTL_MS),
@@ -868,7 +958,7 @@ test("correct OTP is consumed once and establishes the existing secure session",
     try {
         const response = createResponse();
         await verifyOtp({
-            body: { challengeId, emailOtp: "654321", smsOtp: "234567" }
+            body: { challengeId, code: "234567" }
         }, response);
 
         assert.equal(response.statusCode, 200);
@@ -940,6 +1030,10 @@ test("logout deletes the server-side session and prevents subsequent access", as
         assert.equal(logout.status, 200);
         assert.deepEqual(await logout.json(), { message: "Logged out successfully." });
         assert.match(clearedCookie, new RegExp(`${SESSION_COOKIE_NAME}=`));
+        assert.match(clearedCookie, /Path=\//i);
+        assert.match(clearedCookie, /HttpOnly/i);
+        assert.match(clearedCookie, /Secure/i);
+        assert.match(clearedCookie, /SameSite=Lax/i);
         assert.equal(protectedRequest.status, 401);
         assert.equal(revokedBearerRequest.status, 401);
         assert.equal(repeatedLogout.status, 401);
@@ -971,7 +1065,7 @@ test("profile access is scoped to the user in the active session", async () => {
         const body = await authenticated.json();
         assert.equal(anonymous.status, 401);
         assert.equal(authenticated.status, 200);
-        assert.deepEqual(employeeQuery.where, { userId: 7 });
+        assert.deepEqual(employeeQuery.where, { userId: 7, deletedAt: null });
         assert.equal(body.employee.employeeId, 23);
     } finally {
         await new Promise((resolve) => server.close(resolve));

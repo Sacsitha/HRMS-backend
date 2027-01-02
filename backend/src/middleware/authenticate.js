@@ -1,9 +1,13 @@
-const jwt = require("jsonwebtoken");
+﻿const jwt = require("jsonwebtoken");
 const { SESSION_COOKIE_NAME } = require("../config/session");
 const { getJwtSecret } = require("../config/auth");
-const prisma = require("../config/prisma");
+const models = require("../models");
 const { hashSessionId } = require("../utils/session");
 
+/**
+ * Verifies a bearer token or session cookie against the persisted, unexpired session.
+ * The request identity is populated only after both token and session state agree.
+ */
 async function authenticate(req, res, next) {
     const authorization = req.get("authorization");
     const bearerMatch = typeof authorization === "string"
@@ -41,7 +45,7 @@ async function authenticate(req, res, next) {
             sessionHash = hashSessionId(sessionId);
         }
 
-        const session = await prisma.session.findUnique({
+        const session = await models.session.findBy({
             where: { sessionHash },
             select: { userId: true, expiresAt: true }
         });

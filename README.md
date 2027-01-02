@@ -29,6 +29,8 @@ Use Node.js 22 and PostgreSQL. From `backend`, copy `.env.example` to `.env`, se
 Set `CORS_ORIGIN` in `backend/.env` to the exact origin of the trusted browser client (for example, `http://localhost:3000`) so cross-origin requests can include the session cookie.
 Set `JWT_SECRET` to a private random value of at least 32 bytes. Keep it secret and do not commit the real value.
 
+For local sign-in testing without external email or SMS, set `NODE_ENV=development` and `OTP_DELIVERY_MODE=console` in the ignored `backend/.env`. The backend binds to localhost and prints masked-recipient OTP codes in its terminal. Console delivery additionally requires `DATABASE_URL` to target the loopback `hrms_dev_payroll2` database; it refuses other databases. This mode is disabled outside development and must never be enabled in production.
+
 Create the `hrms_db` database, then run these commands from `backend`:
 
 ```sh
@@ -45,7 +47,7 @@ The public health check is `GET /health` (and `GET /` for compatibility); it ret
 
 The PostgreSQL schema is in `backend/prisma/schema.prisma`. Checked-in migrations are versioned and additive; `npm run db:deploy` applies them to an empty or already-migrated database. The migrations create foreign keys with explicit delete behavior and indexes for relation lookups. Role names are unique.
 
-`npm run db:seed` inserts or updates the representative HR role records and is safe to run more than once.
+`npm run db:seed` inserts or updates the representative HR role records and is safe to run more than once. For synthetic end-to-end fixture data in the local `hrms_local` database, run `npm run db:seed:scenarios` from `backend`; see [the scenario data guide](backend/DATABASE_TEST_SCENARIOS.md). The scenario command refuses to run against any other database.
 
 Prisma migrations do not provide automatic down migrations. For a development database, `npx prisma migrate reset` destructively recreates the database from all migrations; run `npm run db:seed` afterwards. For production rollback, create and review a new forward migration that reverses the intended change. Never edit a migration that has already been applied.
 
@@ -79,7 +81,7 @@ The role management migration adds the `user_roles` table and role change audit 
 
 The API uses the session-backed JWT authentication middleware for protected routes. Configure `JWT_SECRET` with at least 32 bytes. Login (`POST /api/auth/login`) and OTP verification (`POST /api/auth/verify-otp`) are public; logout requires authentication. Dashboard, reporting, and role-changing routes authenticate requests and read role assignments from `user_roles` on each request. Role changes are audited using the authenticated `req.auth.userId`.
 
-Apply the additive `0003_authentication_sessions_otp` migration before using auth endpoints. Login OTP delivery requires SMTP variables (`SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, optionally paired `SMTP_USER` and `SMTP_PASSWORD`) and Twilio variables (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`). Configure `CORS_ORIGIN` for the frontend origin when using credentialed browser requests. The session cookie is HTTP-only and secure.
+Apply the authentication migrations before using auth endpoints. During development, sign-in codes are printed only in the backend terminal; email and SMS delivery are not configured. Configure `CORS_ORIGIN` for the frontend origin when using credentialed browser requests. The session cookie is HTTP-only and secure.
 
 The repository does not include account provisioning; login requires an existing User with an email/password hash and a linked Employee record with a valid international phone number.
 
@@ -230,7 +232,7 @@ Content-Type: application/json
 
 ### Login and profile retrieval
 
-Apply the secure session, OTP challenge, and authentication protection migrations from `backend` with `npm run db:deploy`. Configure an SMTP sender (`SMTP_HOST`, `SMTP_PORT`, and `SMTP_FROM`, plus optional `SMTP_USER`/`SMTP_PASSWORD` and `SMTP_SECURE`) and Twilio SMS credentials (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER`) in `backend/.env`. Employee phone numbers must use E.164 format, such as `+15550100100`.
+Apply the secure session, OTP challenge, authentication protection, and sequential OTP migrations from `backend` with `npm run db:deploy`. Sign-in email and SMS codes are printed only to the backend terminal in development; real email and SMS delivery are not enabled. Employee phone numbers must use E.164 format, such as `+15550100100`.
 
 Start authentication with the employee account:
 
@@ -246,9 +248,9 @@ Content-Type: application/json
 }
 ```
 
-The API sends separate six-digit, five-minute verification codes to the account email and employee mobile number, then returns a `challengeId`. Both codes are required to complete sign-in. Login and OTP verification are each limited to 10 requests per IP address in 15 minutes; login also permits three code requests per account in that period. Five failed password attempts lock the account for 15 minutes. The lock expires automatically, and successful password verification clears the failure count. Credential and account-state failures return the same generic response. Challenges store only keyed hashes of the codes, allow at most five incorrect attempts, and can be consumed only once. If either delivery channel is unavailable, the challenge is invalidated and no login session is issued. IP rate-limit counters are in process memory, so multi-instance deployments should use a shared rate-limit store.
+After the password is verified, the API generates a six-digit email code and returns a `challengeId` and `nextStep: "email"` without returning the code. In development, the code is printed in the backend terminal. After the email code is verified, a separate six-digit SMS code is generated and printed in the backend terminal, and the API returns `nextStep: "sms"`. Both codes expire five minutes after generation, allow at most five attempts each, and are single-use. Challenges store only keyed hashes, and no session or login token is issued until both codes are verified. Login and OTP verification are each limited to 10 requests per IP address in 15 minutes; login also permits three code requests per account in that period. Five failed password attempts lock the account for 15 minutes. The lock expires automatically, and successful password verification clears the failure count. Credential and account-state failures return the same generic response. IP rate-limit counters are in process memory, so multi-instance deployments should use a shared rate-limit store.
 
-Complete sign-in with both pieces of the verification step:
+Submit the email code first, then submit the SMS code using the same endpoint:
 
 ```http
 POST /api/auth/verify-otp
@@ -258,10 +260,11 @@ Content-Type: application/json
 ```json
 {
   "challengeId": "<challengeId returned by login>",
-  "emailOtp": "123456",
-  "smsOtp": "654321"
+  "code": "123456"
 }
 ```
+
+After verifying the email code, the API responds with `nextStep: "sms"`. Submit the SMS code in the same `code` field to complete sign-in.
 
 A successful verification sets an opaque, one-hour `hrms_session` cookie and returns a one-hour JWT bearer token. The cookie is `HttpOnly`, `Secure`, and `SameSite=Lax`; only a SHA-256 hash of its random identifier is stored in the `sessions` table. The JWT is signed with `JWT_SECRET` and references that same server-side session, so both credentials expire together and logout invalidates both. Configure `CORS_ORIGIN` to the exact browser-client origin and send credentialed requests (for example, `fetch(url, { credentials: "include" })`) when using the cookie cross-origin.
 

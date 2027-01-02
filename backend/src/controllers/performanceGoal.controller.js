@@ -1,4 +1,4 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const AppError = require("../utils/AppError");
 const {
   assertEmployeeAccess,
@@ -16,7 +16,6 @@ const GOAL_STATUSES = ["NotStarted", "InProgress", "Completed", "Cancelled"];
 // Only goals in these statuses can still be edited
 const OPEN_STATUSES = ["NotStarted", "InProgress"];
 
-// Validates the request body for create (isUpdate = false) and update (isUpdate = true)
 const validateGoal = (body, isUpdate = false) => {
   assertAllowedFields(
     body,
@@ -52,17 +51,17 @@ const createGoal = async (req, res, next) => {
 
     const { employeeId, title, description, startDate, dueDate } = body;
     assertEmployeeAccess(req, employeeId, "performance:goals:write", true);
-    const actorEmployeeId = await requireEmployeeActor(req, prisma);
+    const actorEmployeeId = await requireEmployeeActor(req, models);
     const start = parseDateOnly(startDate, "startDate");
     const due = parseDateOnly(dueDate, "dueDate");
     if (due < start) {
       throw new AppError("dueDate cannot be before startDate", 422, "VALIDATION_ERROR");
     }
 
-    const employee = await prisma.employee.findUnique({ where: { employeeId } });
+    const employee = await models.employee.findBy({ where: { employeeId } });
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
 
-    const goal = await prisma.performanceGoal.create({
+    const goal = await models.performanceGoal.create({
       data: {
         employeeId,
         title: title.trim(),
@@ -93,7 +92,7 @@ const getGoals = async (req, res, next) => {
     }
     const employeeId = parsePositiveInteger(req.query.employeeId, "employeeId");
     assertEmployeeAccess(req, employeeId, "performance:goals:read");
-    const employee = await prisma.employee.findUnique({ where: { employeeId }, select: { employeeId: true } });
+    const employee = await models.employee.findBy({ where: { employeeId }, select: { employeeId: true } });
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
     const where = { employeeId };
     if (req.query.status !== undefined) {
@@ -104,13 +103,13 @@ const getGoals = async (req, res, next) => {
     }
 
     const [items, total] = await Promise.all([
-      prisma.performanceGoal.findMany({
+      models.performanceGoal.list({
         where,
         skip: (page - 1) * limit,
         take: limit,
         orderBy: { dueDate: "asc" },
       }),
-      prisma.performanceGoal.count({ where }),
+      models.performanceGoal.count({ where }),
     ]);
 
     res.json({
@@ -123,11 +122,10 @@ const getGoals = async (req, res, next) => {
   }
 };
 
-// READ one
 const getGoalById = async (req, res, next) => {
   try {
     const id = parsePositiveInteger(req.params.id, "goal id");
-    const goal = await prisma.performanceGoal.findUnique({ where: { goalId: id } });
+    const goal = await models.performanceGoal.findBy({ where: { goalId: id } });
     if (!goal) throw new AppError("Performance goal not found", 404, "GOAL_NOT_FOUND");
     assertEmployeeAccess(req, goal.employeeId, "performance:goals:read", { hideResource: true });
 
@@ -159,13 +157,13 @@ const updateGoal = async (req, res, next) => {
       );
     }
 
-    const existing = await prisma.performanceGoal.findUnique({ where: { goalId: id } });
+    const existing = await models.performanceGoal.findBy({ where: { goalId: id } });
     if (!existing) throw new AppError("Performance goal not found", 404, "GOAL_NOT_FOUND");
     assertEmployeeAccess(req, existing.employeeId, "performance:goals:write", {
       requireActor: true,
       hideResource: true,
     });
-    await requireEmployeeActor(req, prisma);
+    await requireEmployeeActor(req, models);
     if (!OPEN_STATUSES.includes(existing.status)) {
       throw new AppError("Completed or cancelled goals cannot be edited", 409, "GOAL_NOT_EDITABLE");
     }
@@ -177,7 +175,7 @@ const updateGoal = async (req, res, next) => {
       throw new AppError("dueDate cannot be before startDate", 422, "VALIDATION_ERROR");
     }
 
-    const result = await prisma.performanceGoal.updateMany({
+    const result = await models.performanceGoal.updateMany({
       where: { goalId: id, status: existing.status },
       data: {
         title: title !== undefined ? title.trim() : undefined,
@@ -189,7 +187,7 @@ const updateGoal = async (req, res, next) => {
     if (result.count === 0) {
       throw new AppError("Goal status changed; reload and retry", 409, "GOAL_STATE_CHANGED");
     }
-    const updated = await prisma.performanceGoal.findUnique({ where: { goalId: id } });
+    const updated = await models.performanceGoal.findBy({ where: { goalId: id } });
 
     res.json({
       success: true,

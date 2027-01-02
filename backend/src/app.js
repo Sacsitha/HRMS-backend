@@ -1,4 +1,3 @@
-
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
@@ -19,16 +18,21 @@ const reportRoutes = require("./routes/reportRoutes");
 const leaveTypeRoutes = require("./routes/leaveType.routes");
 const leaveRequestRoutes = require("./routes/leaveRequest.routes");
 const attendanceRoutes = require("./routes/attendance.routes");
+const recruitmentRoutes = require("./routes/recruitmentRoutes");
+const interviewRoutes = require("./routes/interviewRoutes");
 const performanceGoalRoutes = require("./routes/performanceGoal.routes");
 const performanceEvaluationRoutes = require("./routes/performanceEvaluation.routes");
 const performanceFeedbackRoutes = require("./routes/performanceFeedback.routes");
 const performanceHistoryRoutes = require("./routes/performanceHistory.routes");
+const performanceManagerRoutes = require("./routes/performanceManager.routes");
+const performanceContextRoutes = require("./routes/performanceContext.routes");
+const payrollRoutes = require("./routes/payroll.routes");
 const authenticate = require("./middleware/authenticate");
 const { resolvePerformancePrincipal } = require("./middleware/performanceAuthorization");
 
 const app = express();
 
-// Global middleware
+// Apply request parsing, CORS, and cookie support before route handlers run.
 app.use(express.json({ limit: "1mb" }));
 app.use(cors({
     origin: process.env.CORS_ORIGIN || false,
@@ -47,23 +51,8 @@ app.use("/api/reports", reportRoutes);
 app.use("/api/leave-types", leaveTypeRoutes);
 app.use("/api/leave-requests", leaveRequestRoutes);
 app.use("/api/attendance", attendanceRoutes);
-
-app.use(cors({
-    origin: process.env.CORS_ORIGIN || false,
-    credentials: true
-}));
-
-app.use(cookieParser());
-
-// Health routes
-app.use("/", healthRoutes);
-
-app.get("/health", (req, res) => {
-    res.status(200).json({
-        success: true,
-        message: "HRMS backend is healthy"
-    });
-});
+app.use("/api/v1/recruitment", recruitmentRoutes);
+app.use("/api/v1/interviews", interviewRoutes);
 
 app.get("/", (req, res) => {
     res.json({
@@ -71,24 +60,25 @@ app.get("/", (req, res) => {
     });
 });
 
-// Authentication
-app.use("/api/auth", authRoutes);
-
 // Administration, Dashboard and Reports
 app.use("/api/v1", roleRoutes);
 app.use("/api/v1", dashboardRoutes);
 app.use("/api/v1", reportRoutes);
+// Performance routes require a valid session and a server-resolved employee/role principal.
 app.use("/api/v1/performance-goals", authenticate, resolvePerformancePrincipal, performanceGoalRoutes);
 app.use("/api/v1/performance-evaluations", authenticate, resolvePerformancePrincipal, performanceEvaluationRoutes);
 app.use("/api/v1/performance-feedbacks", authenticate, resolvePerformancePrincipal, performanceFeedbackRoutes);
 app.use("/api/v1/performance-history", authenticate, resolvePerformancePrincipal, performanceHistoryRoutes);
+app.use("/api/v1/performance-context", authenticate, resolvePerformancePrincipal, performanceContextRoutes);
+app.use("/api/v1/performance-management", authenticate, resolvePerformancePrincipal, performanceManagerRoutes);
+app.use("/api/v1/payroll", payrollRoutes);
 
 // Leave and Attendance Management
 app.use("/api/v1/leave-types", leaveTypeRoutes);
 app.use("/api/v1/leave", leaveRequestRoutes);
 app.use("/api/v1/attendance", attendanceRoutes);
 
-// Handle undefined routes
+// Keep terminal handlers last: unmatched paths become 404s and all propagated errors use one response contract.
 app.use((req, res) => {
     res.status(404).json({ error: "Not found" });
 });
@@ -114,4 +104,3 @@ app.use((error, req, res, next) => {
 app.use(errorHandler);
 
 module.exports = app;
-
