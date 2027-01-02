@@ -1,6 +1,7 @@
 const { createError } = require('./leaveAttendanceErrors');
 const { parsePositiveInteger } = require('./leaveAttendanceValidation');
 
+// This module consumes only a principal supplied by trusted middleware; it never infers identity from request data.
 const getEmployeePrincipal = (req) => {
   const principal = req.leaveAttendancePrincipal;
   if (!principal || principal.employeeId === undefined) {

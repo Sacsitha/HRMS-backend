@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import DeleteConfirmationDialog from "./DeleteConfirmationDialog.jsx";
 
 function SearchIcon() {
   return (
@@ -32,6 +33,7 @@ function EntityForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
+    // A selected row change starts a fresh edit context instead of carrying stale errors or values forward.
     setValues(initialValues);
     setError("");
   }, [initialValues]);
@@ -99,6 +101,18 @@ function EntityForm({
         </label>
       )}
 
+      <label className="field">
+        <span>Description</span>
+        <textarea
+          maxLength={5000}
+          name="description"
+          onChange={updateField}
+          placeholder={`Describe this ${entityLabel.toLowerCase()}`}
+          rows="3"
+          value={values.description}
+        />
+      </label>
+
       {error && <p className="form-error" role="alert">{error}</p>}
 
       <div className="form-actions">
@@ -116,10 +130,12 @@ function EntityForm({
 }
 
 export default function ManagementWorkspace({
+  activeRole,
   departments,
   entityLabel,
   items,
   onCreate,
+  onDelete,
   onUpdate,
   successMessage,
   type,
@@ -127,6 +143,7 @@ export default function ManagementWorkspace({
   const [query, setQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [selectedId, setSelectedId] = useState(items[0]?.id ?? null);
+  const [itemToDelete, setItemToDelete] = useState(null);
   const entityKey = type === "position" ? "positions" : "departments";
 
   useEffect(() => {
@@ -167,8 +184,9 @@ export default function ManagementWorkspace({
       return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
     }
 
-    await onCreate({
+    return onCreate({
       name: values.name.trim(),
+      ...(values.description.trim() ? { description: values.description.trim() } : {}),
       ...(type === "position" ? { departmentId: Number(values.departmentId) } : {}),
     });
   }
@@ -187,17 +205,19 @@ export default function ManagementWorkspace({
       return { error: `A ${entityLabel.toLowerCase()} with this name already exists.` };
     }
 
-    await onUpdate(selectedItem.id, {
+    return onUpdate(selectedItem.id, {
       name: values.name.trim(),
+      ...(values.description.trim() ? { description: values.description.trim() } : {}),
       ...(type === "position" ? { departmentId: Number(values.departmentId) } : {}),
     });
   }
 
-  const emptyValues = useMemo(() => ({ name: "", departmentId: "" }), []);
+  const emptyValues = useMemo(() => ({ name: "", description: "", departmentId: "" }), []);
   const selectedValues = useMemo(
     () => selectedItem
       ? {
           name: selectedItem.name,
+          description: selectedItem.description ?? "",
           departmentId: selectedItem.departmentId ?? "",
         }
       : emptyValues,
@@ -318,14 +338,28 @@ export default function ManagementWorkspace({
                       </>
                     )}
                     <td className="action-cell">
-                      <button
-                        aria-label={`Edit ${item.name}`}
-                        className="text-button"
-                        onClick={() => setSelectedId(item.id)}
-                        type="button"
-                      >
-                        Edit
-                      </button>
+                      <div className="management-row-actions">
+                        <button
+                          aria-label={`Edit ${item.name}`}
+                          className="text-button"
+                          onClick={() => setSelectedId(item.id)}
+                          type="button"
+                        >
+                          Edit
+                        </button>
+                        {(type === "department"
+                          ? activeRole === "HR Manager"
+                          : ["HR Manager", "System Administrator"].includes(activeRole)) && (
+                          <button
+                            aria-label={`Delete ${item.name}`}
+                            className="text-button delete-row-button"
+                            onClick={() => setItemToDelete(item)}
+                            type="button"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -389,6 +423,21 @@ export default function ManagementWorkspace({
       <p className="page-footnote">
         Required fields are marked <b>*</b>. The current API stores department and position names, plus department assignments.
       </p>
+      {itemToDelete && (
+        <DeleteConfirmationDialog
+          entityName={itemToDelete.name}
+          entityType={entityLabel.toLowerCase()}
+          onCancel={() => setItemToDelete(null)}
+          onConfirm={async (reason) => {
+            const result = await onDelete(itemToDelete.id, reason);
+            if (!result?.error) {
+              setItemToDelete(null);
+              setSelectedId(null);
+            }
+            return result;
+          }}
+        />
+      )}
     </>
   );
 }

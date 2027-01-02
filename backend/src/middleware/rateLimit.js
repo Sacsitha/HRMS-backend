@@ -1,5 +1,6 @@
 const RATE_LIMIT_MAX_KEYS = 10_000;
 
+// This in-memory limiter is process-local; use shared storage when running multiple backend instances.
 function createRateLimiter({ limit, windowMs }) {
     if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(windowMs) || windowMs < 1) {
         throw new TypeError("A positive rate limit and window duration are required.");

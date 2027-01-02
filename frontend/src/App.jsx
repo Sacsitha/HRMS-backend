@@ -1,125 +1,10 @@
 import { useEffect, useState } from "react";
-import { apiRequest } from "./api/client.js";
-import AuthenticationWorkspace from "./components/AuthenticationWorkspace.jsx";
-import ApplicantsWorkspace from "./components/ApplicantsWorkspace.jsx";
-import BackendUnavailableWorkspace from "./components/BackendUnavailableWorkspace.jsx";
-import InterviewScheduleFormWorkspace from "./components/InterviewScheduleFormWorkspace.jsx";
-import InterviewSchedulingWorkspace from "./components/InterviewSchedulingWorkspace.jsx";
+import { apiRequest, downloadEmployeeDocument, uploadEmployeeDocument } from "./api/client.js";
+import AuthExperience from "./components/AuthExperience.jsx";
+import Dashboard from "./components/Dashboard.jsx";
+import EmployeeWorkspace from "./components/EmployeeWorkspace.jsx";
 import ManagementWorkspace from "./components/ManagementWorkspace.jsx";
-import RecruitmentWorkspace from "./components/RecruitmentWorkspace.jsx";
 import Sidebar from "./components/Sidebar.jsx";
-import VacancyFormWorkspace from "./components/VacancyFormWorkspace.jsx";
-
-const tokenStorageKey = "hrms_access_token";
-
-function mapDepartment(department) {
-  return {
-    id: department.departmentId,
-    name: department.name,
-    employees: department._count?.employees ?? 0,
-    positionCount: department._count?.positions ?? 0,
-    vacancyCount: department._count?.vacancies ?? 0,
-  };
-}
-
-function mapPosition(position) {
-  return {
-    id: position.positionId,
-    name: position.name,
-    departmentId: position.departmentId,
-    departmentName: position.department?.name ?? "",
-    employees: position._count?.employees ?? 0,
-    vacancies: position._count?.vacancies ?? 0,
-  };
-}
-
-function sortPositions(positions) {
-  return [...positions].sort((left, right) =>
-    left.departmentId - right.departmentId || left.name.localeCompare(right.name),
-  );
-}
-
-function mapVacancy(vacancy) {
-  return {
-    id: vacancy.vacancyId,
-    departmentId: vacancy.departmentId,
-    department: vacancy.department?.name ?? "",
-    positionId: vacancy.positionId,
-    position: vacancy.position?.name ?? "",
-    title: vacancy.jobTitle,
-    description: vacancy.jobDescription ?? "",
-    skills: vacancy.requirements ?? "",
-    numberOfVacancies: vacancy.numberOfVacancies,
-    environmentType: vacancy.environmentType ?? "Full-time",
-    workMode: vacancy.workMode ?? "On-site",
-    location: vacancy.location ?? "",
-    experience: vacancy.experience ?? "",
-    salaryRange: vacancy.salaryRange ?? "",
-    applicationDeadline: vacancy.applicationDeadline?.slice(0, 10) ?? "",
-    hiringManager: vacancy.hiringManager ?? "",
-    postedDate: vacancy.publishedAt?.slice(0, 10) ?? "",
-    applications: vacancy._count?.applications ?? 0,
-    status: vacancy.status,
-  };
-}
-
-function mapApplication(application) {
-  return {
-    id: application.applicationId,
-    candidateId: application.candidate.candidateId,
-    name: application.candidate.fullName,
-    email: application.candidate.email,
-    phone: application.candidate.phone ?? "",
-    appliedDate: application.applicationDate.slice(0, 10),
-    status: application.status,
-  };
-}
-
-function mapInterview(interview) {
-  const interviewDate = new Date(interview.interviewDate);
-  const status = {
-    Scheduled: "Upcoming",
-    Completed: "Completed",
-    Cancelled: "Cancelled",
-  }[interview.interviewStatus] ?? interview.interviewStatus;
-
-  return {
-    id: interview.interviewId,
-    applicationId: interview.application.applicationId,
-    interviewerEmployeeId: interview.interviewerEmployeeId,
-    candidate: interview.application.candidate.fullName,
-    candidateEmail: interview.application.candidate.email,
-    jobRole: interview.application.vacancy.jobTitle,
-    vacancyId: interview.application.vacancy.vacancyId,
-    date: [
-      interviewDate.getFullYear(),
-      String(interviewDate.getMonth() + 1).padStart(2, "0"),
-      String(interviewDate.getDate()).padStart(2, "0"),
-    ].join("-"),
-    time: `${String(interviewDate.getHours()).padStart(2, "0")}:${String(interviewDate.getMinutes()).padStart(2, "0")}`,
-    interviewDate: interview.interviewDate,
-    type: interview.interviewType ?? "",
-    durationMinutes: interview.durationMinutes,
-    location: interview.meetingLocation ?? "",
-    status,
-  };
-}
-
-function ApiLoadingWorkspace({
-  error,
-  loadingMessage = "Connecting to the HRMS API...",
-  onRetry,
-  title = "organization data",
-}) {
-  return (
-    <section aria-live="polite" className="api-state-panel panel">
-      <p className="eyebrow">LIVE HRMS DATA</p>
-      <h1>{error ? `Unable to load ${title}` : `Loading ${title}`}</h1>
-      <p>{error || loadingMessage}</p>
-      {error && <button className="button button-secondary" onClick={onRetry} type="button">Try again</button>}
-    </section>
-  );
-}
 
 const pageLabels = {
   dashboard: "Dashboard",
@@ -146,575 +31,580 @@ function PlaceholderPage({ name }) {
   );
 }
 
+function uiRoleFromUser(user) {
+  const roleNames = Array.isArray(user.roles) ? user.roles : [];
+  if (roleNames.includes("System Admin")) return "System Administrator";
+  return roleNames.find((role) => [
+    "HR Manager",
+    "HR Officer",
+    "Department Manager",
+    "Employee",
+    "Recruiter",
+    "CEO",
+    "Payroll Officer",
+    "Training Coordinator",
+  ].includes(role)) ?? "Employee";
+}
+
+function mapDepartment(department) {
+  return {
+    id: department.departmentId,
+    name: department.name,
+    description: department.description ?? "",
+    employees: department._count?.employees ?? 0,
+    positionCount: department._count?.positions ?? 0,
+    vacancyCount: department._count?.vacancies ?? 0,
+  };
+}
+
+function mapPosition(position) {
+  return {
+    id: position.positionId,
+    name: position.name,
+    description: position.description ?? "",
+    departmentId: position.departmentId,
+    departmentName: position.department?.name ?? "",
+    employees: position._count?.employees ?? 0,
+    vacancies: position._count?.vacancies ?? 0,
+  };
+}
+
+function formatEmployeeId(employeeId) {
+  return `EMP-${String(employeeId).padStart(3, "0")}`;
+}
+
+function mapEmployee(employee) {
+  const currentEmployment = employee.employmentRecords?.[0] ?? null;
+  return {
+    id: formatEmployeeId(employee.employeeId),
+    employeeId: employee.employeeId,
+    fullName: employee.fullName ?? "",
+    email: employee.email ?? "",
+    phone: employee.phone ?? "",
+    departmentId: employee.department?.departmentId ?? employee.departmentId ?? null,
+    departmentName: employee.department?.name ?? "",
+    jobTitle: employee.position?.name ?? employee.positionName ?? "",
+    positionId: employee.position?.positionId ?? employee.positionId ?? null,
+    joined: currentEmployment?.startDate?.slice(0, 10) ?? "",
+    status: employee.isActive ? "Active" : "Inactive",
+    currentEmployment,
+  };
+}
+
+async function loadEmployeeDirectory(token) {
+  const firstPage = await apiRequest("/api/employees?page=1&limit=100", { token });
+  const remainingPages = Array.from(
+    { length: Math.max(0, firstPage.pagination.totalPages - 1) },
+    (_, index) => index + 2,
+  );
+  const otherPages = await Promise.all(remainingPages.map((page) =>
+    apiRequest(`/api/employees?page=${page}&limit=100`, { token }),
+  ));
+  return [firstPage, ...otherPages].flatMap((page) => page.employees.map(mapEmployee));
+}
+
+function employeePayload(values, existingEmployee) {
+  const contact = {
+    fullName: values.emergencyName,
+    relationship: values.relationship ?? values.emergencyRelationship,
+    phone: values.emergencyPhone,
+    email: values.emergencyEmail || null,
+    address: values.emergencyAddress,
+    city: values.emergencyCity,
+    alternativePhone: values.emergencyAlternativePhone || null,
+  };
+  if (existingEmployee?.emergencyContact?.contactId) {
+    contact.contactId = existingEmployee.emergencyContact.contactId;
+  }
+  return {
+    fullName: values.fullName,
+    email: values.email ?? values.workEmail,
+    phone: values.phone ?? values.mobileNumber,
+    dateOfBirth: values.dateOfBirth,
+    gender: values.gender,
+    nationalId: values.nationalId,
+    nationality: values.nationality,
+    maritalStatus: values.maritalStatus,
+    personalEmail: values.personalEmail || null,
+    residentialAddress: values.address ?? values.residentialAddress,
+    city: values.city,
+    country: values.country,
+    postalCode: values.zipCode ?? values.postalCode,
+    alternativePhone: values.employeeAlternativePhone || null,
+    departmentId: Number(values.departmentId),
+    positionId: Number(values.positionId) || null,
+    startDate: values.startDate ?? values.dateJoined,
+    employmentType: values.employeeType ?? values.employmentType,
+    managerName: values.manager ?? values.reportingManager,
+    workLocation: values.workLocation || null,
+    companyName: values.company ?? values.companyName ?? null,
+    emergencyContact: contact,
+  };
+}
+
 export default function App() {
-  const [activeView, setActiveView] = useState("departments");
-  const [accessToken, setAccessToken] = useState(() => sessionStorage.getItem(tokenStorageKey) || "");
-  const [profile, setProfile] = useState(null);
+  const [authSession, setAuthSession] = useState(null);
+  const [authUser, setAuthUser] = useState(null);
+  const [activeView, setActiveView] = useState("dashboard");
+  const [activeRole, setActiveRole] = useState("Employee");
   const [departments, setDepartments] = useState([]);
+  const [employees, setEmployees] = useState([]);
+  const [employeeNotice, setEmployeeNotice] = useState("");
+  const [employeeNoticeIsError, setEmployeeNoticeIsError] = useState(false);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
+  const [editReturnView, setEditReturnView] = useState("directory");
   const [positions, setPositions] = useState([]);
-  const [vacancies, setVacancies] = useState([]);
-  const [recruitmentStatus, setRecruitmentStatus] = useState("idle");
-  const [recruitmentError, setRecruitmentError] = useState("");
-  const [selectedVacancy, setSelectedVacancy] = useState(null);
-  const [applications, setApplications] = useState([]);
-  const [applicationsStatus, setApplicationsStatus] = useState("idle");
-  const [applicationsError, setApplicationsError] = useState("");
-  const [interviews, setInterviews] = useState([]);
-  const [interviewSummary, setInterviewSummary] = useState(null);
-  const [interviewPagination, setInterviewPagination] = useState({ page: 1, limit: 50, total: 0, totalPages: 0 });
-  const [interviewQuery, setInterviewQuery] = useState({ page: 1, status: "Scheduled" });
-  const [interviewStatus, setInterviewStatus] = useState("idle");
-  const [interviewError, setInterviewError] = useState("");
-  const [interviewOptions, setInterviewOptions] = useState({ applications: [], interviewers: [] });
-  const [interviewOptionsStatus, setInterviewOptionsStatus] = useState("idle");
-  const [interviewOptionsError, setInterviewOptionsError] = useState("");
-  const [editingInterview, setEditingInterview] = useState(null);
-  const [isSavingInterview, setIsSavingInterview] = useState(false);
-  const [editingVacancy, setEditingVacancy] = useState(null);
-  const [organizationStatus, setOrganizationStatus] = useState("loading");
-  const [organizationError, setOrganizationError] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
-  const [logoutError, setLogoutError] = useState("");
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const [reloadVersion, setReloadVersion] = useState(0);
-  const [interviewReloadVersion, setInterviewReloadVersion] = useState(0);
+  const [dashboardSummary, setDashboardSummary] = useState(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [reloadWorkspace, setReloadWorkspace] = useState(0);
 
   useEffect(() => {
-    if (!accessToken) {
-      setOrganizationStatus("idle");
-      setProfile(null);
-      setDepartments([]);
-      setPositions([]);
-      return undefined;
+    // Restore cookie-backed sessions on first render; the API client sends the session cookie automatically.
+    let active = true;
+    apiRequest("/api/auth/me")
+      .then((user) => {
+        if (active) setAuthSession({ token: null, user });
+      })
+      .catch((error) => {
+        if (active && error.status !== 401) {
+          setWorkspaceError(error.message);
+        }
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!authSession) return undefined;
+    // Ignore late responses if the user signs out or the workspace effect is replaced.
+    let active = true;
+
+    async function loadWorkspace() {
+      setWorkspaceLoading(true);
+      setWorkspaceError("");
+      try {
+        const user = authSession.user
+          ?? await apiRequest("/api/auth/me", { token: authSession.token });
+        const roles = Array.isArray(user.roles) ? user.roles : [];
+        const role = uiRoleFromUser(user);
+        // These checks control UI visibility only; the backend remains the authorization boundary.
+        const hasDirectoryAccess = roles.some((name) =>
+          ["System Admin", "HR Manager", "HR Officer", "Department Manager"].includes(name),
+        );
+        const canViewDashboard = roles.some((name) =>
+          ["System Admin", "HR Manager", "HR Officer", "CEO", "Recruiter", "Department Manager", "Employee"].includes(name),
+        );
+        const [departmentResponse, positionResponse, employeeRows, summaryResponse] = await Promise.all([
+          hasDirectoryAccess ? apiRequest("/api/departments", { token: authSession.token }) : Promise.resolve({ departments: [] }),
+          hasDirectoryAccess ? apiRequest("/api/positions", { token: authSession.token }) : Promise.resolve({ positions: [] }),
+          hasDirectoryAccess ? loadEmployeeDirectory(authSession.token) : Promise.resolve([]),
+          canViewDashboard ? apiRequest("/api/v1/dashboard/summary", { token: authSession.token }) : Promise.resolve(null),
+        ]);
+        if (!active) return;
+        if (roles.length === 0) {
+          throw new Error("Your account has no assigned HRMS role. Contact an administrator.");
+        }
+        setAuthUser(user);
+        setActiveRole(role);
+        setDepartments(departmentResponse.departments.map(mapDepartment));
+        setPositions(positionResponse.positions.map(mapPosition));
+        setEmployees(employeeRows);
+        setDashboardSummary(summaryResponse?.data ?? null);
+      } catch (error) {
+        if (active) setWorkspaceError(error instanceof Error ? error.message : "Unable to load the HRMS workspace.");
+      } finally {
+        if (active) setWorkspaceLoading(false);
+      }
     }
 
-    const controller = new AbortController();
-    setOrganizationStatus("loading");
-    setOrganizationError("");
+    loadWorkspace();
+    return () => { active = false; };
+  }, [authSession, reloadWorkspace]);
 
-    Promise.all([
-      apiRequest("/employees/me", { token: accessToken, signal: controller.signal }),
-      apiRequest("/departments", { token: accessToken, signal: controller.signal }),
-      apiRequest("/positions", { token: accessToken, signal: controller.signal }),
-    ]).then(([profileResponse, departmentResponse, positionResponse]) => {
-      setProfile(profileResponse.employee);
-      setDepartments(departmentResponse.departments.map(mapDepartment));
-      setPositions(positionResponse.positions.map(mapPosition));
-      setOrganizationStatus("ready");
-    }).catch((error) => {
-      if (error.name === "AbortError") return;
-      if (error.status === 401) {
-        sessionStorage.removeItem(tokenStorageKey);
-        setAccessToken("");
-        return;
-      }
-      setOrganizationError(error.message || "Unable to load live organization data.");
-      setOrganizationStatus("error");
-    });
-
-    return () => controller.abort();
-  }, [accessToken, reloadVersion]);
-
-  useEffect(() => {
-    if (!accessToken || activeView !== "recruitment") return undefined;
-
-    const controller = new AbortController();
-    setRecruitmentStatus("loading");
-    setRecruitmentError("");
-    apiRequest("/v1/recruitment/vacancies", {
-      token: accessToken,
-      signal: controller.signal,
-    }).then((response) => {
-      setVacancies(response.vacancies.map(mapVacancy));
-      setRecruitmentStatus("ready");
-    }).catch((error) => {
-      if (error.name === "AbortError") return;
-      if (error.status === 401) {
-        sessionStorage.removeItem(tokenStorageKey);
-        setAccessToken("");
-        return;
-      }
-      setRecruitmentError(error.message || "Unable to load vacancies.");
-      setRecruitmentStatus("error");
-    });
-
-    return () => controller.abort();
-  }, [accessToken, activeView, reloadVersion]);
-
-  useEffect(() => {
-    if (!accessToken || activeView !== "applicants" || !selectedVacancy) return undefined;
-
-    const controller = new AbortController();
-    setApplicationsStatus("loading");
-    setApplicationsError("");
-    apiRequest(`/v1/recruitment/vacancies/${selectedVacancy.id}/applications`, {
-      token: accessToken,
-      signal: controller.signal,
-    }).then((response) => {
-      setApplications(response.applications.map(mapApplication));
-      setApplicationsStatus("ready");
-    }).catch((error) => {
-      if (error.name === "AbortError") return;
-      if (error.status === 401) {
-        sessionStorage.removeItem(tokenStorageKey);
-        setAccessToken("");
-        return;
-      }
-      setApplicationsError(error.message || "Unable to load applications.");
-      setApplicationsStatus("error");
-    });
-
-    return () => controller.abort();
-  }, [accessToken, activeView, selectedVacancy, reloadVersion]);
-
-  useEffect(() => {
-    if (!accessToken || activeView !== "interviews") return undefined;
-
-    const controller = new AbortController();
-    const search = new URLSearchParams();
-    Object.entries(interviewQuery).forEach(([key, value]) => {
-      if (value !== undefined && value !== null && value !== "") search.set(key, value);
-    });
-
-    setInterviewStatus("loading");
-    setInterviewError("");
-    apiRequest(`/v1/interviews?${search.toString()}`, {
-      token: accessToken,
-      signal: controller.signal,
-    }).then((response) => {
-      setInterviews(response.data.map(mapInterview));
-      setInterviewSummary(response.summary);
-      setInterviewPagination(response.pagination);
-      setInterviewStatus("ready");
-    }).catch((error) => {
-      if (error.name === "AbortError") return;
-      if (error.status === 401) {
-        sessionStorage.removeItem(tokenStorageKey);
-        setAccessToken("");
-        return;
-      }
-      setInterviewError(error.message || "Unable to load interviews.");
-      setInterviewStatus("error");
-    });
-
-    return () => controller.abort();
-  }, [accessToken, activeView, interviewQuery, interviewReloadVersion]);
-
-  useEffect(() => {
-    if (!accessToken || (activeView !== "interviews" && activeView !== "interview-form")) return undefined;
-
-    const controller = new AbortController();
-    setInterviewOptionsStatus("loading");
-    setInterviewOptionsError("");
-    apiRequest("/v1/interviews/options", {
-      token: accessToken,
-      signal: controller.signal,
-    }).then((response) => {
-      setInterviewOptions(response.data);
-      setInterviewOptionsStatus("ready");
-    }).catch((error) => {
-      if (error.name === "AbortError") return;
-      if (error.status === 401) {
-        sessionStorage.removeItem(tokenStorageKey);
-        setAccessToken("");
-        return;
-      }
-      setInterviewOptionsError(error.message || "Unable to load applications and interviewers.");
-      setInterviewOptionsStatus("error");
-    });
-
-    return () => controller.abort();
-  }, [accessToken, activeView, interviewReloadVersion]);
-
-  async function request(path, options = {}) {
-    try {
-      return await apiRequest(path, { ...options, token: accessToken });
-    } catch (error) {
-      if (error.status === 401) {
-        sessionStorage.removeItem(tokenStorageKey);
-        setAccessToken("");
-      }
-      throw error;
-    }
-  }
-
-  function handleAuthenticated(token) {
-    sessionStorage.setItem(tokenStorageKey, token);
-    setAccessToken(token);
-    setLogoutError("");
-  }
-
-  function navigateTo(view) {
+  function navigateToView(view) {
     setActiveView(view);
-    setSuccessMessage("");
-  }
-
-  async function handleLogout() {
-    setIsLoggingOut(true);
-    setLogoutError("");
-    try {
-      await request("/auth/logout", { method: "POST" });
-      sessionStorage.removeItem(tokenStorageKey);
-      setAccessToken("");
-    } catch (error) {
-      if (error.status !== 401) setLogoutError(error.message || "Unable to sign out.");
-    } finally {
-      setIsLoggingOut(false);
-    }
+    window.scrollTo(0, 0);
   }
 
   async function createDepartment(values) {
-    setSuccessMessage("");
-    const response = await request("/departments", {
-      method: "POST",
-      body: { name: values.name },
-    });
-    const department = mapDepartment(response.department);
-    setDepartments((current) => [...current, department].sort((left, right) => left.name.localeCompare(right.name)));
-    setSuccessMessage("Department created successfully");
+    try {
+      const result = await apiRequest("/api/departments", {
+        method: "POST",
+        token: authSession.token,
+        body: values,
+      });
+      setDepartments((current) => [...current, mapDepartment(result.department)]);
+    } catch (error) {
+      return { error: error.message };
+    }
   }
 
   async function updateDepartment(id, values) {
-    setSuccessMessage("");
-    const response = await request(`/departments/${id}`, {
-      method: "PATCH",
-      body: { name: values.name },
-    });
-    setDepartments((current) => current
-      .map((department) => department.id === id
-        ? { ...department, name: response.department.name }
-        : department)
-      .sort((left, right) => left.name.localeCompare(right.name)));
-    setPositions((current) => current.map((position) => position.departmentId === id
-      ? { ...position, departmentName: response.department.name }
-      : position));
-    setSuccessMessage("Department updated successfully");
+    try {
+      const result = await apiRequest(`/api/departments/${id}`, {
+        method: "PATCH",
+        token: authSession.token,
+        body: values,
+      });
+      setDepartments((current) => current.map((department) =>
+        department.id === id ? mapDepartment(result.department) : department,
+      ));
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+
+  async function deleteDepartment(id, reason) {
+    try {
+      await apiRequest(`/api/departments/${id}`, {
+        method: "DELETE",
+        token: authSession.token,
+        body: { reason },
+      });
+      setDepartments((current) => current.filter((department) => department.id !== id));
+      setPositions((current) => current.filter((position) => position.departmentId !== id));
+    } catch (error) {
+      return { error: error.message };
+    }
   }
 
   async function createPosition(values) {
-    setSuccessMessage("");
-    const response = await request("/positions", {
-      method: "POST",
-      body: { name: values.name, departmentId: values.departmentId },
-    });
-    const position = mapPosition(response.position);
-    setPositions((current) => sortPositions([...current, position]));
-    setDepartments((current) => current.map((department) => department.id === position.departmentId
-      ? { ...department, positionCount: department.positionCount + 1 }
-      : department));
-    setSuccessMessage("Job position created successfully");
+    try {
+      const result = await apiRequest("/api/positions", {
+        method: "POST",
+        token: authSession.token,
+        body: values,
+      });
+      setPositions((current) => [...current, mapPosition(result.position)]);
+    } catch (error) {
+      return { error: error.message };
+    }
   }
 
   async function updatePosition(id, values) {
-    setSuccessMessage("");
-    const previousPosition = positions.find((position) => position.id === id);
-    const response = await request(`/positions/${id}`, {
-      method: "PATCH",
-      body: { name: values.name, departmentId: values.departmentId },
-    });
-    const updated = mapPosition(response.position);
-    setPositions((current) => sortPositions(current.map((position) => position.id === id
-      ? {
-          ...position,
-          name: updated.name,
-          departmentId: updated.departmentId,
-          departmentName: updated.departmentName,
-        }
-      : position)));
-    if (previousPosition && previousPosition.departmentId !== updated.departmentId) {
-      setDepartments((current) => current.map((department) => {
-        if (department.id === previousPosition.departmentId) {
-          return { ...department, positionCount: Math.max(0, department.positionCount - 1) };
-        }
-        if (department.id === updated.departmentId) {
-          return { ...department, positionCount: department.positionCount + 1 };
-        }
-        return department;
-      }));
-    }
-    setSuccessMessage("Job position updated successfully");
-  }
-
-  async function saveVacancy(values) {
-    setRecruitmentError("");
-    const editing = Boolean(editingVacancy);
-    const response = await request(
-      editing
-        ? `/v1/recruitment/vacancies/${editingVacancy.id}`
-        : "/v1/recruitment/vacancies",
-      {
-        method: editing ? "PATCH" : "POST",
+    try {
+      const result = await apiRequest(`/api/positions/${id}`, {
+        method: "PATCH",
+        token: authSession.token,
         body: values,
-      },
-    );
-    const savedVacancy = mapVacancy(response.vacancy);
-    if (editing) {
-      setVacancies((current) => current.map((vacancy) =>
-        vacancy.id === savedVacancy.id ? savedVacancy : vacancy));
-    }
-    setEditingVacancy(null);
-    setSuccessMessage(editing ? "Vacancy updated successfully." : "Vacancy created successfully.");
-    setActiveView("recruitment");
-    setReloadVersion((current) => current + 1);
-  }
-
-  async function deleteVacancy(vacancy) {
-    if (!window.confirm(`Delete "${vacancy.title}"? Vacancies with applications cannot be deleted.`)) {
-      return;
-    }
-    setRecruitmentError("");
-    try {
-      await request(`/v1/recruitment/vacancies/${vacancy.id}`, { method: "DELETE" });
-      setVacancies((current) => current.filter((item) => item.id !== vacancy.id));
-      setSuccessMessage("Vacancy deleted successfully.");
+      });
+      setPositions((current) => current.map((position) =>
+        position.id === id ? mapPosition(result.position) : position,
+      ));
     } catch (error) {
-      setRecruitmentError(error.message || "Unable to delete vacancy.");
+      return { error: error.message };
     }
   }
 
-  async function addApplication(values) {
-    const response = await request(
-      `/v1/recruitment/vacancies/${selectedVacancy.id}/applications`,
-      { method: "POST", body: values },
-    );
-    setApplications((current) => [mapApplication(response.application), ...current]);
-    setVacancies((current) => current.map((vacancy) => vacancy.id === selectedVacancy.id
-      ? { ...vacancy, applications: vacancy.applications + 1 }
-      : vacancy));
-  }
-
-  async function updateApplicationStatus(applicationId, status) {
-    const response = await request(
-      `/v1/recruitment/applications/${applicationId}/status`,
-      { method: "PATCH", body: { status } },
-    );
-    const updated = mapApplication(response.application);
-    setApplications((current) => current.map((application) =>
-      application.id === applicationId ? updated : application));
-  }
-
-  async function saveInterview(values) {
-    setIsSavingInterview(true);
-    setInterviewError("");
+  async function deletePosition(id, reason) {
     try {
-      const editing = Boolean(editingInterview);
-      const body = editing
-        ? {
-            interviewerEmployeeId: values.interviewerEmployeeId,
-            interviewDate: values.interviewDate,
-            interviewType: values.interviewType,
-            durationMinutes: values.durationMinutes,
-            meetingLocation: values.meetingLocation,
-          }
-        : values;
-      await request(
-        editing ? `/v1/interviews/${editingInterview.id}` : "/v1/interviews",
-        { method: editing ? "PATCH" : "POST", body },
-      );
-      setEditingInterview(null);
-      setSuccessMessage(editing ? "Interview updated successfully." : "Interview scheduled successfully.");
-      setActiveView("interviews");
-      setInterviewReloadVersion((current) => current + 1);
-    } finally {
-      setIsSavingInterview(false);
-    }
-  }
-
-  async function updateInterviewStatus(interviewId, status) {
-    setInterviewError("");
-    try {
-      await request(
-        status === "Cancelled"
-          ? `/v1/interviews/${interviewId}/cancel`
-          : `/v1/interviews/${interviewId}`,
-        {
-          method: "PATCH",
-          ...(status === "Cancelled" ? {} : { body: { interviewStatus: "Completed" } }),
-        },
-      );
-      setSuccessMessage(status === "Cancelled" ? "Interview cancelled." : "Interview marked completed.");
-      setInterviewReloadVersion((current) => current + 1);
+      await apiRequest(`/api/positions/${id}`, {
+        method: "DELETE",
+        token: authSession.token,
+        body: { reason },
+      });
+      setPositions((current) => current.filter((position) => position.id !== id));
     } catch (error) {
-      setInterviewError(error.message || "Unable to update the interview.");
+      return { error: error.message };
     }
+  }
+
+  async function createEmployee(values) {
+    let newEmployee;
+    try {
+      const result = await apiRequest("/api/employees", {
+        method: "POST",
+        token: authSession.token,
+        body: employeePayload(values),
+      });
+      const employeeId = result.employee.employeeId;
+      const position = positions.find((item) => item.id === Number(values.positionId));
+      newEmployee = {
+        ...result.employee,
+        id: formatEmployeeId(employeeId),
+        employeeId,
+        departmentId: Number(values.departmentId),
+        jobTitle: position?.name ?? "",
+        positionId: position?.id ?? null,
+        joined: values.startDate,
+        status: "Active",
+      };
+      setEmployees((current) => [...current, newEmployee]);
+    } catch (error) {
+      return { error: error.message };
+    }
+
+    const uploadResults = await Promise.allSettled(
+      Object.values(values.documents ?? {})
+        .filter(Boolean)
+        .map((file) => uploadEmployeeDocument(newEmployee.employeeId, file, authSession.token)),
+    );
+    const failedUploads = uploadResults.filter((result) => result.status === "rejected").length;
+    const notice = failedUploads
+      ? `${newEmployee.fullName} was created and a setup link was sent to ${newEmployee.email}, but ${failedUploads} document${failedUploads === 1 ? "" : "s"} could not be uploaded. Open the employee profile to retry.`
+      : `${newEmployee.fullName} was created. A password setup link was sent to ${newEmployee.email}.`;
+    setEmployeeNotice(notice);
+    setEmployeeNoticeIsError(failedUploads > 0);
+  }
+
+  async function updateEmployee(id, values) {
+    const employee = employees.find((item) => item.id === id);
+    if (!employee) return { error: "Employee record not found." };
+    const documentChanges = values.documents ?? [];
+    const payload = employeePayload(values, employee);
+    try {
+      await apiRequest(`/api/employees/${employee.employeeId}/profile-details`, {
+        method: "PATCH",
+        token: authSession.token,
+        body: payload,
+      });
+      for (const document of documentChanges) {
+        if (!document.file) continue;
+        await uploadEmployeeDocument(employee.employeeId, document.file, authSession.token);
+        if (document.documentId) {
+          await apiRequest(`/api/employees/${employee.employeeId}/documents/${document.documentId}`, {
+            method: "DELETE",
+            token: authSession.token,
+          });
+        }
+      }
+      await loadEmployeeDetails(employee.employeeId);
+      setEmployeeNotice("Employee profile changes were saved to the HRMS database.");
+      setEmployeeNoticeIsError(false);
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+
+  async function deleteEmployee(id, reason) {
+    const employee = employees.find((item) => item.id === id);
+    if (!employee) return { error: "Employee record not found." };
+    try {
+      await apiRequest(`/api/employees/${employee.employeeId}`, {
+        method: "DELETE",
+        token: authSession.token,
+        body: { reason },
+      });
+      setEmployees((current) => current.filter((item) => item.employeeId !== employee.employeeId));
+      setEmployeeNotice(`${employee.fullName} was deleted and removed from the active directory.`);
+      setEmployeeNoticeIsError(false);
+    } catch (error) {
+      return { error: error.message };
+    }
+  }
+
+  async function loadEmployeeDetails(employeeId) {
+    const [details, documentResult] = await Promise.all([
+      apiRequest(`/api/employees/${employeeId}/profile-details`, { token: authSession.token }),
+      apiRequest(`/api/employees/${employeeId}/documents`, { token: authSession.token }),
+    ]);
+    const profile = details.profile;
+    const currentEmployment = details.currentEmployment;
+    const contact = details.emergencyContact;
+    const currentEmployee = employees.find((entry) => entry.employeeId === employeeId);
+    const completeEmployee = {
+      ...currentEmployee,
+      fullName: profile.fullName ?? "",
+      email: profile.email ?? "",
+      phone: profile.phone ?? "",
+      departmentId: profile.departmentId ?? profile.department?.departmentId ?? null,
+      positionId: profile.positionId ?? profile.position?.positionId ?? null,
+      jobTitle: profile.position?.name ?? currentEmployment?.positionName ?? "",
+      joined: currentEmployment?.startDate?.slice(0, 10) ?? "",
+      status: profile.isActive ? "Active" : "Inactive",
+      dateOfBirth: profile.dateOfBirth?.slice(0, 10) ?? "",
+      gender: profile.gender ?? "",
+      nationalId: profile.nationalId ?? "",
+      nationality: profile.nationality ?? "",
+      maritalStatus: profile.maritalStatus ?? "",
+      personalEmail: profile.personalEmail ?? "",
+      residentialAddress: profile.residentialAddress ?? "",
+      city: profile.city ?? "",
+      country: profile.country ?? "",
+      postalCode: profile.postalCode ?? "",
+      employeeAlternativePhone: profile.alternativePhone ?? "",
+      currentEmployment,
+      employmentType: currentEmployment?.employmentType ?? "",
+      managerName: currentEmployment?.managerName ?? "",
+      workLocation: currentEmployment?.workLocation ?? "",
+      companyName: currentEmployment?.companyName ?? "",
+      emergencyContact: contact,
+      emergencyName: contact?.fullName ?? "",
+      relationship: contact?.relationship ?? "",
+      emergencyPhone: contact?.phone ?? "",
+      emergencyEmail: contact?.email ?? "",
+      emergencyAddress: contact?.address ?? "",
+      emergencyCity: contact?.city ?? "",
+      emergencyAlternativePhone: contact?.alternativePhone ?? "",
+      documents: documentResult.documents.map((document) => ({
+        ...document,
+        id: document.documentId,
+        name: document.originalName,
+        size: `${Math.max(1, Math.round(document.sizeBytes / 1024))} KB`,
+      })),
+    };
+    setEmployees((current) => current.map((entry) =>
+      entry.employeeId === employeeId ? completeEmployee : entry,
+    ));
+    return completeEmployee;
+  }
+
+  async function beginEditEmployee(id, returnView = "directory") {
+    const employee = employees.find((entry) => entry.id === id);
+    if (!employee) return;
+    try {
+      await loadEmployeeDetails(employee.employeeId);
+      setSelectedEmployeeId(id);
+      setEditReturnView(returnView);
+      setEmployeeNotice("");
+      setEmployeeNoticeIsError(false);
+      navigateToView("editEmployee");
+    } catch (error) {
+      setEmployeeNotice(error.message);
+      setEmployeeNoticeIsError(true);
+    }
+  }
+
+  async function beginViewEmployee(id) {
+    const employee = employees.find((entry) => entry.id === id);
+    if (!employee) return;
+    try {
+      await loadEmployeeDetails(employee.employeeId);
+      setSelectedEmployeeId(id);
+      setEmployeeNotice("");
+      setEmployeeNoticeIsError(false);
+      navigateToView("viewEmployee");
+    } catch (error) {
+      setEmployeeNotice(error.message);
+      setEmployeeNoticeIsError(true);
+    }
+  }
+
+  async function downloadDocument(employee, employeeDocument) {
+    try {
+      const blob = await downloadEmployeeDocument(employee.employeeId, employeeDocument.documentId, authSession.token);
+      const url = URL.createObjectURL(blob);
+      const link = window.document.createElement("a");
+      link.href = url;
+      link.download = employeeDocument.name;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setEmployeeNotice(error.message);
+      setEmployeeNoticeIsError(true);
+    }
+  }
+
+  async function signOut() {
+    try {
+      await apiRequest("/api/auth/logout", { method: "POST", token: authSession.token });
+      setAuthSession(null);
+      setAuthUser(null);
+      setActiveRole("Employee");
+      setActiveView("dashboard");
+      setDepartments([]);
+      setEmployees([]);
+      setPositions([]);
+      setDashboardSummary(null);
+      setWorkspaceError("");
+      setEmployeeNotice("");
+      setEmployeeNoticeIsError(false);
+    } catch (error) {
+      if (error.status === 401) {
+        setAuthSession(null);
+        setAuthUser(null);
+      } else {
+        setWorkspaceError(error.message);
+      }
+    }
+  }
+
+  function retryWorkspaceLoad() {
+    setReloadWorkspace((current) => current + 1);
   }
 
   const managementPage =
     activeView === "departments" || activeView === "positions";
-  const navigationView =
-    activeView === "vacancy-form" || activeView === "applicants" || activeView === "interviews" || activeView === "interview-form"
-      ? "recruitment"
-      : activeView;
+  const employeePage = ["directory", "addEmployee", "editEmployee", "viewEmployee"].includes(activeView);
+  const departmentItems = departments;
+  const positionItems = positions;
 
-  if (!accessToken) {
-    return <AuthenticationWorkspace onAuthenticated={handleAuthenticated} />;
+  if (!authSession) {
+    return <AuthExperience onAuthenticated={setAuthSession} />;
   }
 
-  let pageContent;
-  if (managementPage && organizationStatus !== "ready") {
-    pageContent = (
-      <ApiLoadingWorkspace
-        error={organizationStatus === "error" ? organizationError : ""}
-        onRetry={() => setReloadVersion((current) => current + 1)}
-      />
-    );
-  } else if (managementPage) {
-    pageContent = (
-      <ManagementWorkspace
-        departments={departments}
-        entityLabel={activeView === "departments" ? "Department" : "Job Position"}
-        items={activeView === "departments" ? departments : positions}
-        onCreate={activeView === "departments" ? createDepartment : createPosition}
-        onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
-        successMessage={successMessage}
-        type={activeView === "departments" ? "department" : "position"}
-      />
-    );
-  } else if (activeView === "recruitment") {
-    pageContent = (
-      <RecruitmentWorkspace
-        error={recruitmentError}
-        isLoading={recruitmentStatus === "loading"}
-        onDeleteVacancy={deleteVacancy}
-        onOpenInterviews={() => {
-          setSuccessMessage("");
-          setActiveView("interviews");
-        }}
-        onEditVacancy={(vacancy) => {
-          setEditingVacancy(vacancy);
-          setActiveView("vacancy-form");
-        }}
-        onPostVacancy={() => {
-          setEditingVacancy(null);
-          setActiveView("vacancy-form");
-        }}
-        onRetry={() => setReloadVersion((current) => current + 1)}
-        onViewApplicants={(vacancy) => {
-          setSelectedVacancy(vacancy);
-          setActiveView("applicants");
-        }}
-        successMessage={successMessage}
-        vacancies={vacancies}
-      />
-    );
-  } else if (activeView === "vacancy-form") {
-    pageContent = organizationStatus === "ready" ? (
-      <VacancyFormWorkspace
-        departments={departments}
-        initialValues={editingVacancy}
-        onCancel={() => {
-          setEditingVacancy(null);
-          setActiveView("recruitment");
-        }}
-        onSave={saveVacancy}
-        positions={positions}
-      />
-    ) : (
-      <ApiLoadingWorkspace
-        error={organizationStatus === "error" ? organizationError : ""}
-        onRetry={() => setReloadVersion((current) => current + 1)}
-      />
-    );
-  } else if (activeView === "applicants") {
-    pageContent = selectedVacancy ? (
-      <ApplicantsWorkspace
-        applications={applications}
-        error={applicationsError}
-        isLoading={applicationsStatus === "loading"}
-        onAddApplicant={addApplication}
-        onBack={() => setActiveView("recruitment")}
-        onRetry={() => setReloadVersion((current) => current + 1)}
-        onUpdateStatus={updateApplicationStatus}
-        vacancy={selectedVacancy}
-      />
-    ) : (
-      <BackendUnavailableWorkspace
-        description="Select a vacancy from the Recruitment page to view its applications."
-        title="Applicants"
-      />
-    );
-  } else if (activeView === "interviews") {
-    pageContent = (
-      <InterviewSchedulingWorkspace
-        error={interviewError}
-        interviews={interviews}
-        isLoading={interviewStatus === "loading"}
-        onApplyFilters={(filters) => setInterviewQuery((current) => ({ ...current, ...filters, page: 1 }))}
-        onBack={() => setActiveView("recruitment")}
-        onEditInterview={(interview) => {
-          setEditingInterview(interview);
-          setActiveView("interview-form");
-        }}
-        onOpenSchedule={() => {
-          setEditingInterview(null);
-          setActiveView("interview-form");
-        }}
-        onPageChange={(page) => setInterviewQuery((current) => ({ ...current, page }))}
-        onRetry={() => setInterviewReloadVersion((current) => current + 1)}
-        onUpdateStatus={updateInterviewStatus}
-        pagination={interviewPagination}
-        summary={interviewSummary}
-        successMessage={successMessage}
-        vacancies={vacancies}
-      />
-    );
-  } else if (activeView === "interview-form") {
-    pageContent = interviewOptionsStatus === "ready" ? (
-      <InterviewScheduleFormWorkspace
-        applications={interviewOptions.applications}
-        initialInterview={editingInterview}
-        interviewers={interviewOptions.interviewers}
-        isSaving={isSavingInterview}
-        onCancel={() => {
-          setEditingInterview(null);
-          setActiveView("interviews");
-        }}
-        onSave={saveInterview}
-      />
-    ) : (
-      <ApiLoadingWorkspace
-        error={interviewOptionsStatus === "error" ? interviewOptionsError : ""}
-        loadingMessage="Loading available applications and interviewers..."
-        onRetry={() => setInterviewReloadVersion((current) => current + 1)}
-        title="interview options"
-      />
-    );
-  } else {
-    pageContent = <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />;
+  if (workspaceLoading) {
+    return <main className="auth-page"><section className="auth-card" aria-live="polite">Loading your HRMS workspace…</section></main>;
   }
+  if (workspaceError) {
+    return (
+      <main className="auth-page">
+        <section className="auth-card" role="alert">
+          <h1>Unable to load the HRMS workspace</h1>
+          <p>{workspaceError}</p>
+          <button className="auth-submit" onClick={retryWorkspaceLoad} type="button">Retry</button>
+          <button className="auth-back-button" onClick={signOut} type="button">Sign out</button>
+        </section>
+      </main>
+    );
+  }
+
+  const managementAllowed = ["System Administrator", "HR Manager", "HR Officer"].includes(activeRole);
+  const canManageCurrentOrganization = activeView === "departments"
+    ? activeRole === "HR Manager"
+    : ["System Administrator", "HR Manager", "HR Officer"].includes(activeRole);
+  const employeeWorkspaceAllowed = managementAllowed || activeRole === "Department Manager";
 
   return (
     <div className="app-shell">
-      <Sidebar
-        activeView={navigationView}
-        isLoggingOut={isLoggingOut}
-        onLogout={handleLogout}
-        onNavigate={navigateTo}
-        profile={profile}
-      />
+      <Sidebar activeRole={activeRole} activeView={activeView} onNavigate={navigateToView} onSignOut={signOut} profileName={authUser?.employee?.fullName ?? authUser?.email} />
       <main className="main-content">
         <header className="mobile-header">
-          <a className="brand" href="#" onClick={() => navigateTo("dashboard")}>HRMS<span>.</span></a>
-          <label className="sr-only" htmlFor="mobile-navigation">Navigate to</label>
-          <select
-            className="mobile-nav-select"
-            id="mobile-navigation"
-            onChange={(event) => navigateTo(event.target.value)}
-            value={navigationView}
-          >
-            {Object.entries(pageLabels).map(([view, label]) => (
-              <option key={view} value={view}>{label}</option>
-            ))}
-            <option value="departments">Departments</option>
-            <option value="positions">Job Positions</option>
-          </select>
-          <button className="mobile-logout" disabled={isLoggingOut} onClick={handleLogout} type="button">
-            {isLoggingOut ? "Signing out..." : "Sign out"}
-          </button>
+          <a className="brand" href="#" onClick={() => navigateToView("dashboard")}>HRMS<span>.</span></a>
+          <span className="mobile-role">{activeRole}</span>
         </header>
         <div className="workspace">
-          {logoutError && <p className="api-inline-error" role="alert">{logoutError}</p>}
-          {pageContent}
+          {activeView === "dashboard" ? (
+            <Dashboard activeRole={activeRole} dashboardSummary={dashboardSummary} onNavigate={navigateToView} user={authUser} />
+          ) : employeePage && employeeWorkspaceAllowed && (activeView !== "addEmployee" || managementAllowed) ? (
+            <EmployeeWorkspace
+              activeRole={activeRole}
+              activeView={activeView}
+              departments={departments}
+              editReturnView={editReturnView}
+              employees={employees}
+              notice={employeeNotice}
+              noticeIsError={employeeNoticeIsError}
+              onCreate={createEmployee}
+              onDelete={deleteEmployee}
+              onDownload={downloadDocument}
+              onEdit={beginEditEmployee}
+              onNavigate={navigateToView}
+              onUpdate={updateEmployee}
+              onView={beginViewEmployee}
+              positions={positions}
+              selectedEmployeeId={selectedEmployeeId}
+            />
+          ) : managementPage && (managementAllowed || activeRole === "Department Manager") ? (
+            <ManagementWorkspace
+              activeRole={activeRole}
+              departments={departments}
+              entityLabel={activeView === "departments" ? "Department" : "Job Position"}
+              items={activeView === "departments" ? departmentItems : positionItems}
+              onCreate={canManageCurrentOrganization
+                ? (activeView === "departments" ? createDepartment : createPosition)
+                : async () => ({ error: "You do not have permission to change this organization data." })}
+              onDelete={canManageCurrentOrganization
+                ? (activeView === "departments" ? deleteDepartment : deletePosition)
+                : async () => ({ error: "You do not have permission to delete this organization data." })}
+              onUpdate={canManageCurrentOrganization
+                ? (activeView === "departments" ? updateDepartment : updatePosition)
+                : async () => ({ error: "You do not have permission to change this organization data." })}
+              type={activeView === "departments" ? "department" : "position"}
+            />
+          ) : (
+            <PlaceholderPage name={pageLabels[activeView] ?? "HRMS workspace"} />
+          )}
         </div>
       </main>
     </div>

@@ -1,3 +1,4 @@
+// Expand a validated UTC date to its final millisecond for inclusive database range filters.
 const endOfDay = (date) => {
     const end = new Date(date);
     end.setUTCHours(23, 59, 59, 999);

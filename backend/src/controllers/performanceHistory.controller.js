@@ -1,4 +1,4 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const AppError = require("../utils/AppError");
 const { assertEmployeeAccess } = require("../middleware/performanceAuthorization");
 const {
@@ -8,6 +8,7 @@ const {
   getPagination,
 } = require("../utils/requestValidation");
 
+// History contains submitted evaluations only, and sensitive notes/feedback are projected by permission.
 const buildEvaluationFilters = (employeeId, query) => {
   assertAllowedFields(
     query,
@@ -74,7 +75,7 @@ const getEmployeeHistory = async (req, res, next) => {
     const employeeId = parsePositiveInteger(req.params.employeeId, "employeeId");
     assertEmployeeAccess(req, employeeId, "performance:history:read", { hideResource: true });
 
-    const employee = await prisma.employee.findUnique({ where: { employeeId } });
+    const employee = await models.employee.findBy({ where: { employeeId } });
     if (!employee) throw new AppError("Employee not found", 404, "EMPLOYEE_NOT_FOUND");
 
     const { page, limit } = getPagination(req.query);
@@ -82,25 +83,25 @@ const getEmployeeHistory = async (req, res, next) => {
     const canReadFeedback = req.performancePrincipal.permissions.includes("performance:feedback:read");
 
     const [items, total, ratingSummary, goalGroups, feedbackGroups] = await Promise.all([
-      prisma.performanceEvaluation.findMany({
+      models.performanceEvaluation.list({
         where,
         skip: (page - 1) * limit,
         take: limit,
         orderBy: [{ createdAt: "desc" }, { evaluationId: "desc" }],
         select: evaluationSelect(req.performancePrincipal, true),
       }),
-      prisma.performanceEvaluation.count({ where }),
-      prisma.performanceEvaluation.aggregate({
+      models.performanceEvaluation.count({ where }),
+      models.performanceEvaluation.aggregate({
         where,
         _avg: { overallRating: true },
       }),
-      prisma.performanceGoal.groupBy({
+      models.performanceGoal.group({
         by: ["status"],
         where: { employeeId },
         _count: { _all: true },
       }),
       canReadFeedback
-        ? prisma.performanceFeedback.groupBy({
+        ? models.performanceFeedback.group({
             by: ["type"],
             where: { employeeId },
             _count: { _all: true },
@@ -143,7 +144,7 @@ const getEmployeeEvaluation = async (req, res, next) => {
     const evaluationId = parsePositiveInteger(req.params.evaluationId, "evaluationId");
     assertEmployeeAccess(req, employeeId, "performance:history:read", { hideResource: true });
 
-    const evaluation = await prisma.performanceEvaluation.findFirst({
+    const evaluation = await models.performanceEvaluation.findFirst({
       where: { evaluationId, employeeId, status: "Submitted" },
       select: evaluationSelect(req.performancePrincipal, true),
     });

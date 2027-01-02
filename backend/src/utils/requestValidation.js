@@ -1,6 +1,7 @@
 const AppError = require("./AppError");
 const MAX_DATABASE_INTEGER = 2_147_483_647;
 
+// Reject IDs outside PostgreSQL's signed 32-bit integer range before they reach Prisma.
 const isPositiveDatabaseInteger = (value) =>
   Number.isInteger(value) && value > 0 && value <= MAX_DATABASE_INTEGER;
 

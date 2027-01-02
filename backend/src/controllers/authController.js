@@ -1,8 +1,8 @@
-const { createHmac, randomBytes, randomInt, timingSafeEqual, createHash } = require("node:crypto");
+﻿const { createHmac, randomBytes, randomInt, timingSafeEqual, createHash } = require("node:crypto");
 const jwt = require("jsonwebtoken");
 const { SESSION_COOKIE_NAME, SESSION_TTL_MS, sessionCookieOptions } = require("../config/session");
 const { getJwtSecret } = require("../config/auth");
-const prisma = require("../config/prisma");
+const models = require("../models");
 const { hashPassword, verifyPassword } = require("../utils/password");
 const { createSessionId, hashSessionId } = require("../utils/session");
 const otpDelivery = require("../utils/otpDelivery");
@@ -16,6 +16,7 @@ const PASSWORD_RESET_MAX_SENDS = 3;
 const PASSWORD_RESET_SEND_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+// Keep credential failures indistinguishable so responses do not disclose whether an account exists.
 const INVALID_LOGIN_RESPONSE = { error: "Unable to sign in with the supplied credentials." };
 
 function hashOtp(challengeHash, channel, otp) {
@@ -36,7 +37,7 @@ function isValidMobileNumber(phone) {
     return typeof phone === "string" && /^\+[1-9]\d{7,14}$/.test(phone);
 }
 
-async function createAuthenticatedSession(userId, database = prisma) {
+async function createAuthenticatedSession(userId, database = models) {
     const jwtSecret = getJwtSecret();
     const sessionId = createSessionId();
     const sessionHash = hashSessionId(sessionId);
@@ -69,6 +70,41 @@ async function createAuthenticatedSession(userId, database = prisma) {
     };
 }
 
+async function getAuthenticatedUser(req, res) {
+    try {
+        const user = await models.user.findBy({
+            where: { userId: req.auth.userId },
+            select: {
+                userId: true,
+                email: true,
+                employee: {
+                    select: {
+                        employeeId: true,
+                        fullName: true,
+                        email: true,
+                        phone: true,
+                        isActive: true
+                    }
+                },
+                roles: { select: { role: { select: { roleName: true } } } }
+            }
+        });
+        if (!user) return res.status(404).json({ error: "Authenticated user was not found." });
+        return res.status(200).json({
+            userId: user.userId,
+            email: user.email,
+            roles: user.roles.map(({ role }) => role.roleName),
+            employee: user.employee
+        });
+    } catch (error) {
+        console.error(
+            "Unable to retrieve authenticated user:",
+            error && (error.code || error.name) ? error.code || error.name : "Unknown error"
+        );
+        return res.status(500).json({ error: "Unable to retrieve authenticated user." });
+    }
+}
+
 async function login(req, res) {
     const email = req.body && typeof req.body.email === "string"
         ? req.body.email.trim().toLowerCase()
@@ -86,7 +122,7 @@ async function login(req, res) {
     }
 
     try {
-        const user = await prisma.user.findUnique({
+        const user = await models.user.findBy({
             where: { email },
             select: {
                 userId: true,
@@ -105,14 +141,14 @@ async function login(req, res) {
         });
 
         const requestTime = new Date();
-        // Return the same credential error for locked, missing, and invalid accounts to limit account discovery.
+        // A live lockout exits early but keeps the same response shape as other credential failures.
         if (user && user.loginLockedUntil && user.loginLockedUntil > requestTime) {
             return res.status(401).json(INVALID_LOGIN_RESPONSE);
         }
 
         // Expired lockouts recover on the next login attempt without requiring an administrator action.
         if (user && user.loginLockedUntil && user.loginLockedUntil <= requestTime) {
-            await prisma.user.update({
+            await models.user.update({
                 where: { userId: user.userId },
                 data: { loginFailedAttempts: 0, loginLockedUntil: null }
             });
@@ -125,15 +161,15 @@ async function login(req, res) {
             || !await verifyPassword(password, user.passwordHash)
         ) {
             if (user) {
-                // Increment in the database so concurrent failed attempts are not lost;
-                const updatedUser = await prisma.user.update({
+                // Increment in the database so concurrent failed attempts are not lost.
+                const updatedUser = await models.user.update({
                     where: { userId: user.userId },
                     data: { loginFailedAttempts: { increment: 1 } },
                     select: { loginFailedAttempts: true }
                 });
                 if (updatedUser.loginFailedAttempts >= LOGIN_MAX_ATTEMPTS) {
                     // Set lockout only once the persisted failure count reaches the configured threshold.
-                    await prisma.user.updateMany({
+                    await models.user.updateMany({
                         where: {
                             userId: user.userId,
                             loginFailedAttempts: { gte: LOGIN_MAX_ATTEMPTS }
@@ -145,7 +181,7 @@ async function login(req, res) {
             return res.status(401).json(INVALID_LOGIN_RESPONSE);
         }
 
-        await prisma.user.update({
+        await models.user.update({
             where: { userId: user.userId },
             data: { loginFailedAttempts: 0, loginLockedUntil: null }
         });
@@ -157,10 +193,11 @@ async function login(req, res) {
         const challengeId = randomBytes(32).toString("hex");
         const challengeHash = createHash("sha256").update(challengeId).digest("hex");
         const emailOtp = createOtp();
+        const smsOtp = createOtp(emailOtp);
         const now = new Date();
         const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
 
-        const recentChallenges = await prisma.otpChallenge.count({
+        const recentChallenges = await models.otpChallenge.count({
             where: {
                 userId: user.userId,
                 createdAt: { gte: new Date(now.getTime() - OTP_SEND_WINDOW_MS) }
@@ -172,35 +209,37 @@ async function login(req, res) {
             });
         }
 
-        await prisma.otpChallenge.deleteMany({
+        await models.otpChallenge.deleteMany({
             where: {
                 expiresAt: { lte: now },
                 createdAt: { lt: new Date(now.getTime() - OTP_SEND_WINDOW_MS) }
             }
         });
-        await prisma.otpChallenge.create({
+        await models.otpChallenge.create({
             data: {
                 challengeHash,
                 userId: user.userId,
                 emailOtpHash: hashOtp(challengeHash, "email", emailOtp),
+                smsOtpHash: hashOtp(challengeHash, "sms", smsOtp),
                 expiresAt
             }
         });
 
-        try {
-            otpDelivery.printEmailCode(user.email, emailOtp);
-        } catch (error) {
-            await prisma.otpChallenge.delete({ where: { challengeHash } });
-            console.error("Unable to print sign-in email code:", error.message);
+        const deliveryResults = await Promise.allSettled([
+            otpDelivery.sendEmailOtp(user.email, emailOtp),
+            otpDelivery.sendSmsOtp(user.employee.phone, smsOtp)
+        ]);
+        if (deliveryResults.some((result) => result.status === "rejected")) {
+            await models.otpChallenge.delete({ where: { challengeHash } });
+            console.error("Unable to deliver sign-in OTP through all configured channels.");
             return res.status(503).json({
-                error: "Unable to start login verification."
+                error: "Unable to deliver verification codes. Please try again later."
             });
         }
 
         return res.status(200).json({
-            message: "Email verification code generated.",
+            message: "Verification codes sent to your email and mobile number.",
             challengeId,
-            nextStep: "email",
             expiresIn: OTP_TTL_MS / 1000
         });
     } catch (error) {
@@ -214,21 +253,24 @@ async function login(req, res) {
 
 async function verifyOtp(req, res) {
     const challengeId = req.body && req.body.challengeId;
-    const otp = req.body && req.body.code;
+    const emailOtp = req.body && req.body.emailOtp;
+    const smsOtp = req.body && req.body.smsOtp;
     if (
         typeof challengeId !== "string"
         || !/^[a-f0-9]{64}$/i.test(challengeId)
-        || typeof otp !== "string"
-        || !/^\d{6}$/.test(otp)
+        || typeof emailOtp !== "string"
+        || !/^\d{6}$/.test(emailOtp)
+        || typeof smsOtp !== "string"
+        || !/^\d{6}$/.test(smsOtp)
     ) {
         return res.status(400).json({
-            error: "A valid challengeId and six-digit code are required."
+            error: "A valid challengeId, six-digit emailOtp, and six-digit smsOtp are required."
         });
     }
 
     try {
         const challengeHash = createHash("sha256").update(challengeId).digest("hex");
-        const challenge = await prisma.otpChallenge.findUnique({
+        const challenge = await models.otpChallenge.findBy({
             where: { challengeHash }
         });
         const now = new Date();
@@ -241,26 +283,21 @@ async function verifyOtp(req, res) {
             return res.status(401).json({ error: "Invalid or expired verification code." });
         }
 
-        const isEmailStep = Boolean(challenge.emailOtpHash);
-        const channel = isEmailStep ? "email" : "sms";
-        const storedOtpHash = isEmailStep ? challenge.emailOtpHash : challenge.smsOtpHash;
-        if (!storedOtpHash) {
-            return res.status(401).json({ error: "Invalid or expired verification code." });
-        }
-        const submittedOtpHash = hashOtp(challengeHash, channel, otp);
-        const otpMatches = timingSafeEqual(
-            Buffer.from(storedOtpHash, "hex"),
-            Buffer.from(submittedOtpHash, "hex")
+        const submittedEmailOtpHash = hashOtp(challengeHash, "email", emailOtp);
+        const submittedSmsOtpHash = hashOtp(challengeHash, "sms", smsOtp);
+        const emailOtpMatches = timingSafeEqual(
+            Buffer.from(challenge.emailOtpHash, "hex"),
+            Buffer.from(submittedEmailOtpHash, "hex")
+        );
+        const smsOtpMatches = timingSafeEqual(
+            Buffer.from(challenge.smsOtpHash, "hex"),
+            Buffer.from(submittedSmsOtpHash, "hex")
         );
 
-        if (!otpMatches) {
-            const stageWhere = isEmailStep
-                ? { emailOtpHash: storedOtpHash, smsOtpHash: null }
-                : { emailOtpHash: null, smsOtpHash: storedOtpHash };
-            await prisma.otpChallenge.updateMany({
+        if (!emailOtpMatches || !smsOtpMatches) {
+            await models.otpChallenge.updateMany({
                 where: {
                     challengeHash,
-                    ...stageWhere,
                     attempts: { lt: OTP_MAX_ATTEMPTS },
                     consumedAt: null,
                     expiresAt: { gt: now }
@@ -270,67 +307,16 @@ async function verifyOtp(req, res) {
             return res.status(401).json({ error: "Invalid or expired verification code." });
         }
 
-        if (isEmailStep) {
-            const smsOtp = createOtp();
-            const transitioned = await prisma.$transaction(async (transaction) => {
-                const employee = await transaction.employee.findUnique({
-                    where: { userId: challenge.userId },
-                    select: {
-                        employeeId: true,
-                        isActive: true,
-                        user: { select: { email: true } }
-                    }
-                });
-                if (!employee || employee.isActive === false || !employee.user?.email) {
-                    return null;
-                }
-                await transaction.$executeRaw`SELECT pg_advisory_xact_lock(${employee.employeeId})`;
-                const currentEmployee = await transaction.employee.findUnique({
-                    where: { userId: challenge.userId },
-                    select: { isActive: true }
-                });
-                if (!currentEmployee || currentEmployee.isActive === false) {
-                    return null;
-                }
-                const updated = await transaction.otpChallenge.updateMany({
-                    where: {
-                        challengeHash,
-                        emailOtpHash: submittedOtpHash,
-                        smsOtpHash: null,
-                        attempts: { lt: OTP_MAX_ATTEMPTS },
-                        consumedAt: null,
-                        expiresAt: { gt: now }
-                    },
-                    data: {
-                        emailOtpHash: null,
-                        smsOtpHash: hashOtp(challengeHash, "sms", smsOtp),
-                        attempts: 0,
-                        expiresAt: new Date(now.getTime() + OTP_TTL_MS)
-                    }
-                });
-                return updated.count === 1 ? employee.user.email : null;
-            });
-            if (!transitioned) {
-                return res.status(401).json({ error: "Invalid or expired verification code." });
-            }
-            otpDelivery.printSmsCode(transitioned, smsOtp);
-            return res.status(200).json({
-                message: "Email code verified. SMS verification code generated.",
-                nextStep: "sms",
-                expiresIn: OTP_TTL_MS / 1000
-            });
-        }
-
-        const authenticatedSession = await prisma.$transaction(async (transaction) => {
-            const employee = await transaction.employee.findUnique({
+        const authenticatedSession = await models.withTransaction(async (transaction) => {
+            const employee = await transaction.employee.findBy({
                 where: { userId: challenge.userId },
                 select: { employeeId: true, isActive: true }
             });
             if (!employee || employee.isActive === false) {
                 return null;
             }
-            await transaction.$executeRaw`SELECT pg_advisory_xact_lock(${employee.employeeId})`;
-            const currentEmployee = await transaction.employee.findUnique({
+            await transaction.acquireEmployeeAdvisoryLock(employee.employeeId);
+            const currentEmployee = await transaction.employee.findBy({
                 where: { userId: challenge.userId },
                 select: { isActive: true }
             });
@@ -340,13 +326,13 @@ async function verifyOtp(req, res) {
             const consumed = await transaction.otpChallenge.updateMany({
                 where: {
                     challengeHash,
-                    emailOtpHash: null,
-                    smsOtpHash: submittedOtpHash,
+                    emailOtpHash: submittedEmailOtpHash,
+                    smsOtpHash: submittedSmsOtpHash,
                     attempts: { lt: OTP_MAX_ATTEMPTS },
                     consumedAt: null,
                     expiresAt: { gt: now }
                 },
-                data: { smsOtpHash: null, consumedAt: now }
+                data: { consumedAt: now }
             });
             if (consumed.count !== 1) {
                 return null;
@@ -374,7 +360,7 @@ async function verifyOtp(req, res) {
 
 async function logout(req, res) {
     try {
-        await prisma.session.delete({
+        await models.session.delete({
             where: { sessionHash: req.auth.sessionHash }
         });
         res.clearCookie(SESSION_COOKIE_NAME, sessionCookieOptions);
@@ -393,7 +379,7 @@ function validateNewPassword(password) {
     return typeof password === "string" && password.length >= 8 && password.length <= 128;
 }
 
-async function writeSecurityAudit(userId, action, database = prisma) {
+async function writeSecurityAudit(userId, action, database = models) {
     await database.securityAudit.create({
         data: { userId: userId || null, action }
     });
@@ -409,7 +395,7 @@ async function changePassword(req, res) {
     }
 
     try {
-        const user = await prisma.user.findUnique({
+        const user = await models.user.findBy({
             where: { userId: req.auth.userId },
             select: { passwordHash: true }
         });
@@ -419,7 +405,7 @@ async function changePassword(req, res) {
         }
 
         const passwordHash = await hashPassword(newPassword);
-        const changed = await prisma.$transaction(async (transaction) => {
+        const changed = await models.withTransaction(async (transaction) => {
             const updated = await transaction.user.updateMany({
                 where: {
                     userId: req.auth.userId,
@@ -464,7 +450,7 @@ async function requestPasswordReset(req, res) {
     }
 
     try {
-        const user = await prisma.user.findUnique({
+        const user = await models.user.findBy({
             where: { email },
             select: { userId: true, email: true }
         });
@@ -476,13 +462,13 @@ async function requestPasswordReset(req, res) {
         }
 
         const now = new Date();
-        const recentRequests = await prisma.passwordResetToken.count({
+        const recentRequests = await models.passwordResetToken.count({
             where: {
                 userId: user.userId,
                 createdAt: { gte: new Date(now.getTime() - PASSWORD_RESET_SEND_WINDOW_MS) }
             }
         });
-        await prisma.passwordResetToken.deleteMany({
+        await models.passwordResetToken.deleteMany({
             where: { createdAt: { lt: new Date(now.getTime() - PASSWORD_RESET_SEND_WINDOW_MS) } }
         });
         if (recentRequests >= PASSWORD_RESET_MAX_SENDS) {
@@ -494,7 +480,7 @@ async function requestPasswordReset(req, res) {
 
         const token = randomBytes(32).toString("base64url");
         const tokenHash = createHash("sha256").update(token).digest("hex");
-        await prisma.$transaction(async (transaction) => {
+        await models.withTransaction(async (transaction) => {
             await transaction.passwordResetToken.updateMany({
                 where: { userId: user.userId, consumedAt: null },
                 data: { consumedAt: now }
@@ -512,7 +498,7 @@ async function requestPasswordReset(req, res) {
         try {
             await otpDelivery.sendPasswordResetEmail(user.email, token);
         } catch (error) {
-            await prisma.$transaction(async (transaction) => {
+            await models.withTransaction(async (transaction) => {
                 await transaction.passwordResetToken.deleteMany({ where: { tokenHash } });
                 await writeSecurityAudit(user.userId, "password_reset_delivery_failed", transaction);
             });
@@ -549,7 +535,7 @@ async function resetPassword(req, res) {
 
     try {
         const tokenHash = createHash("sha256").update(token).digest("hex");
-        const resetRecord = await prisma.passwordResetToken.findUnique({
+        const resetRecord = await models.passwordResetToken.findBy({
             where: { tokenHash },
             select: { userId: true, expiresAt: true, consumedAt: true }
         });
@@ -560,7 +546,7 @@ async function resetPassword(req, res) {
         }
 
         const passwordHash = await hashPassword(newPassword);
-        const reset = await prisma.$transaction(async (transaction) => {
+        const reset = await models.withTransaction(async (transaction) => {
             const consumed = await transaction.passwordResetToken.updateMany({
                 where: {
                     tokenHash,
@@ -605,6 +591,7 @@ async function resetPassword(req, res) {
 
 
 module.exports = {
+    getAuthenticatedUser,
     login,
     logout,
     verifyOtp,

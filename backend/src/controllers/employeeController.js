@@ -1,6 +1,9 @@
-const prisma = require("../config/prisma");
+﻿const models = require("../models");
 const { hashPassword } = require("../utils/password");
+const { validateDeletionRequest } = require("../utils/deletion");
+const { getManagedEmployeeWhere } = require("../utils/employeeManagerAccess");
 
+// Validate onboarding data before hashing credentials or creating linked employee records.
 function validateRegistration(body) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
         return { error: "Request body must be a JSON object." };
@@ -47,8 +50,8 @@ async function registerEmployee(req, res) {
 
     try {
         const [existingUser, existingEmployee] = await Promise.all([
-            prisma.user.findUnique({ where: { email } }),
-            prisma.employee.findUnique({ where: { email } })
+            models.user.findBy({ where: { email } }),
+            models.employee.findBy({ where: { email } })
         ]);
 
         if (existingUser || existingEmployee) {
@@ -56,7 +59,7 @@ async function registerEmployee(req, res) {
         }
 
         const passwordHash = await hashPassword(password);
-        const employee = await prisma.employee.create({
+        const employee = await models.employee.create({
             data: {
                 fullName,
                 email,
@@ -104,8 +107,8 @@ async function registerEmployee(req, res) {
 
 async function getOwnProfile(req, res) {
     try {
-        const employee = await prisma.employee.findUnique({
-            where: { userId: req.auth.userId },
+        const employee = await models.employee.findBy({
+            where: { userId: req.auth.userId, deletedAt: null },
             select: {
                 employeeId: true,
                 fullName: true,
@@ -240,9 +243,9 @@ async function updateOwnProfile(req, res) {
     }
 
     try {
-        const result = await prisma.$transaction(async (transaction) => {
-            const existing = await transaction.employee.findUnique({
-                where: { userId: req.auth.userId },
+        const result = await models.withTransaction(async (transaction) => {
+            const existing = await transaction.employee.findBy({
+                where: { userId: req.auth.userId, deletedAt: null },
                 select: {
                     employeeId: true,
                     userId: true,
@@ -302,27 +305,26 @@ function validateEmployeeListQuery(query) {
 
     const filters = {};
 
+    if (query.departmentId !== undefined) {
+        const departmentId = Number(query.departmentId);
+        if (!Number.isSafeInteger(departmentId) || departmentId < 1) {
+            return { error: "departmentId must be a positive integer." };
+        }
+        filters.departmentId = departmentId;
+    }
+
+    if (query.isActive !== undefined) {
+        if (query.isActive !== "true" && query.isActive !== "false") {
+            return { error: "isActive must be true or false." };
+        }
+        filters.isActive = query.isActive === "true";
+    }
+
     for (const field of ["fullName", "email", "phone"]) {
         if (query[field] !== undefined) {
             if (typeof query[field] !== "string" || !query[field].trim()) {
                 return { error: `${field} filter must be a non-empty string.` };
             }
-
-            if (query.departmentId !== undefined) {
-                const departmentId = Number(query.departmentId);
-                if (!Number.isSafeInteger(departmentId) || departmentId < 1) {
-                    return { error: "departmentId must be a positive integer." };
-                }
-                filters.departmentId = departmentId;
-            }
-
-            if (query.isActive !== undefined) {
-                if (query.isActive !== "true" && query.isActive !== "false") {
-                    return { error: "isActive must be true or false." };
-                }
-                filters.isActive = query.isActive === "true";
-            }
-
             filters[field] = { contains: query[field].trim(), mode: "insensitive" };
         }
     }
@@ -360,12 +362,35 @@ async function listEmployees(req, res) {
         return res.status(400).json({ error: validation.error });
     }
 
-    const { page, limit, skip, where } = validation.value;
+    const { page, limit, skip, where: queryWhere } = validation.value;
 
     try {
+        const managerAssignment = req.auth?.userId
+            ? await models.userRole.findFirst({
+                where: {
+                    userId: req.auth.userId,
+                    role: { roleName: { in: ["Department Manager"] } }
+                },
+                select: { userId: true }
+            })
+            : null;
+        let where = queryWhere;
+        if (managerAssignment) {
+            const manager = await models.employee.findFirst({
+                where: { userId: req.auth.userId, deletedAt: null },
+                select: { fullName: true }
+            });
+            if (!manager?.fullName?.trim()) {
+                return res.status(200).json({
+                    employees: [],
+                    pagination: { page, limit, total: 0, totalPages: 0 }
+                });
+            }
+            where = { ...queryWhere, ...getManagedEmployeeWhere(manager.fullName.trim()) };
+        }
         const [employees, total] = await Promise.all([
-            prisma.employee.findMany({
-                where,
+            models.employee.list({
+                where: { ...where, deletedAt: null },
                 skip,
                 take: limit,
                 orderBy: { employeeId: "asc" },
@@ -376,10 +401,23 @@ async function listEmployees(req, res) {
                     phone: true,
                     isActive: true,
                     department: { select: { departmentId: true, name: true } },
-                    position: { select: { positionId: true, name: true } }
+                    position: { select: { positionId: true, name: true } },
+                    employmentRecords: {
+                        where: { endDate: null },
+                        orderBy: { startDate: "desc" },
+                        take: 1,
+                        select: {
+                            startDate: true,
+                            employmentStatus: true,
+                            employmentType: true,
+                            managerName: true,
+                            workLocation: true,
+                            companyName: true
+                        }
+                    }
                 }
             }),
-            prisma.employee.count({ where })
+            models.employee.count({ where: { ...where, deletedAt: null } })
         ]);
 
         return res.status(200).json({
@@ -397,6 +435,63 @@ async function listEmployees(req, res) {
             error && (error.code || error.name) ? error.code || error.name : "Unknown error"
         );
         return res.status(500).json({ error: "Unable to list employees." });
+    }
+}
+
+async function deleteEmployee(req, res) {
+    const employeeId = Number(req.params.employeeId);
+    if (!Number.isSafeInteger(employeeId) || employeeId < 1) {
+        return res.status(400).json({ error: "employeeId must be a positive integer." });
+    }
+
+    const validation = validateDeletionRequest(req.body);
+    if (validation.error) return res.status(400).json({ error: validation.error });
+
+    try {
+        const result = await models.withTransaction(async (transaction) => {
+            const employee = await transaction.employee.findFirst({
+                where: { employeeId, deletedAt: null },
+                select: { employeeId: true, userId: true, fullName: true, email: true }
+            });
+            if (!employee) return null;
+
+            const deletedAt = new Date();
+            await transaction.employee.update({
+                where: { employeeId },
+                data: { deletedAt, isActive: false }
+            });
+            if (employee.userId) {
+                await transaction.session.deleteMany({ where: { userId: employee.userId } });
+                await transaction.otpChallenge.updateMany({
+                    where: { userId: employee.userId, consumedAt: null },
+                    data: { consumedAt: deletedAt }
+                });
+            }
+            await transaction.securityAudit.create({
+                data: {
+                    userId: req.auth.userId,
+                    action: "employee_deleted",
+                    entityType: "employee",
+                    entityId: employeeId,
+                    details: {
+                        name: employee.fullName,
+                        email: employee.email,
+                        reason: validation.value.reason,
+                        deletedAt: deletedAt.toISOString()
+                    }
+                }
+            });
+            return { employeeId };
+        });
+
+        if (!result) return res.status(404).json({ error: "Employee record not found." });
+        return res.status(204).end();
+    } catch (error) {
+        console.error(
+            "Unable to delete employee:",
+            error && (error.code || error.name) ? error.code || error.name : "Unknown error"
+        );
+        return res.status(500).json({ error: "Unable to delete employee." });
     }
 }
 
@@ -471,9 +566,9 @@ async function updateEmployee(req, res) {
     }
 
     try {
-        const result = await prisma.$transaction(async (transaction) => {
-            const existing = await transaction.employee.findUnique({
-                where: { employeeId },
+        const result = await models.withTransaction(async (transaction) => {
+            const existing = await transaction.employee.findBy({
+                where: { employeeId, deletedAt: null },
                 select: {
                     employeeId: true,
                     userId: true,
@@ -518,6 +613,7 @@ async function updateEmployee(req, res) {
 
 module.exports = {
     getOwnProfile,
+    deleteEmployee,
     listEmployees,
     registerEmployee,
     updateEmployee,

@@ -3,6 +3,7 @@ const router     = express.Router();
 const authenticationUnavailable = require('../middleware/authenticationUnavailable');
 const leaveRequestController = require('../controllers/leaveRequest.controller');
 
+// Do not accept identity from headers or bodies until this module receives the shared verified principal.
 router.use(authenticationUnavailable);
 
 router.post('/apply',         leaveRequestController.applyLeave);
