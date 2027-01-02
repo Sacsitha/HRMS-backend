@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiRequest, downloadEmployeeDocument, uploadEmployeeDocument } from "./api/client.js";
 import AuthExperience from "./components/AuthExperience.jsx";
 import Dashboard from "./components/Dashboard.jsx";
@@ -57,6 +57,8 @@ function mapDepartment(department) {
     name: department.name,
     description: department.description ?? "",
     employees: department._count?.employees ?? 0,
+    positionCount: department._count?.positions ?? 0,
+    vacancyCount: department._count?.vacancies ?? 0,
   };
 }
 
@@ -67,6 +69,8 @@ function mapPosition(position) {
     description: position.description ?? "",
     departmentId: position.departmentId,
     departmentName: position.department?.name ?? "",
+    employees: position._count?.employees ?? 0,
+    vacancies: position._count?.vacancies ?? 0,
   };
 }
 
@@ -230,16 +234,6 @@ export default function App() {
     setActiveView(view);
     window.scrollTo(0, 0);
   }
-
-  const departmentItems = useMemo(() => departments, [departments]);
-  const positionItems = useMemo(
-    () =>
-      positions.map((position) => ({
-        ...position,
-        departmentName: departments.find((department) => department.id === position.departmentId)?.name,
-      })),
-    [departments, positions],
-  );
 
   async function createDepartment(values) {
     try {
@@ -552,6 +546,8 @@ export default function App() {
   const managementPage =
     activeView === "departments" || activeView === "positions";
   const employeePage = ["directory", "addEmployee", "editEmployee", "viewEmployee"].includes(activeView);
+  const departmentItems = departments;
+  const positionItems = positions;
 
   if (!authSession) {
     return <AuthExperience onAuthenticated={setAuthSession} />;
@@ -574,6 +570,9 @@ export default function App() {
   }
 
   const managementAllowed = ["System Administrator", "HR Manager", "HR Officer"].includes(activeRole);
+  const canManageCurrentOrganization = activeView === "departments"
+    ? activeRole === "HR Manager"
+    : ["System Administrator", "HR Manager", "HR Officer"].includes(activeRole);
   const employeeWorkspaceAllowed = managementAllowed || activeRole === "Department Manager";
 
   return (
@@ -626,15 +625,21 @@ export default function App() {
               positions={positions}
               selectedEmployeeId={selectedEmployeeId}
             />
-          ) : managementPage && managementAllowed ? (
+          ) : managementPage && (managementAllowed || activeRole === "Department Manager") ? (
             <ManagementWorkspace
               activeRole={activeRole}
               departments={departments}
               entityLabel={activeView === "departments" ? "Department" : "Job Position"}
               items={activeView === "departments" ? departmentItems : positionItems}
-              onCreate={activeView === "departments" ? createDepartment : createPosition}
-              onDelete={activeView === "departments" ? deleteDepartment : deletePosition}
-              onUpdate={activeView === "departments" ? updateDepartment : updatePosition}
+              onCreate={canManageCurrentOrganization
+                ? (activeView === "departments" ? createDepartment : createPosition)
+                : async () => ({ error: "You do not have permission to change this organization data." })}
+              onDelete={canManageCurrentOrganization
+                ? (activeView === "departments" ? deleteDepartment : deletePosition)
+                : async () => ({ error: "You do not have permission to delete this organization data." })}
+              onUpdate={canManageCurrentOrganization
+                ? (activeView === "departments" ? updateDepartment : updatePosition)
+                : async () => ({ error: "You do not have permission to change this organization data." })}
               type={activeView === "departments" ? "department" : "position"}
             />
           ) : ["performance", "my-performance", "payroll", "my-payslip"].includes(activeView) ? (

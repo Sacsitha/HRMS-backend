@@ -208,6 +208,39 @@ test("reset requests use the same response for known and unknown accounts", asyn
     }
 });
 
+test("login codes print only in development and never trigger external delivery", async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    const originalLog = console.log;
+    const printed = [];
+
+    try {
+        process.env.NODE_ENV = "development";
+        console.log = (...args) => printed.push(args.join(" "));
+
+        otpDelivery.printEmailCode("alex@example.com", "123456");
+        otpDelivery.printSmsCode("alex@example.com", "654321");
+
+        assert.deepEqual(printed, [
+            "[DEV] Email code for alex@example.com: 123456",
+            "[DEV] SMS code for alex@example.com: 654321"
+        ]);
+
+        printed.length = 0;
+        process.env.NODE_ENV = "production";
+
+        assert.throws(() => otpDelivery.printEmailCode("alex@example.com", "123456"), /Email code delivery is not configured/);
+        assert.throws(() => otpDelivery.printSmsCode("alex@example.com", "654321"), /SMS code delivery is not configured/);
+        assert.deepEqual(printed, []);
+    } finally {
+        console.log = originalLog;
+        if (originalNodeEnv === undefined) {
+            delete process.env.NODE_ENV;
+        } else {
+            process.env.NODE_ENV = originalNodeEnv;
+        }
+    }
+});
+
 test("password reset email keeps the one-time token in the URL fragment", async () => {
     const originalTransport = nodemailer.createTransport;
     const environment = [

@@ -11,6 +11,18 @@ function maskRecipient(recipient, isEmail) {
     return `${recipient.slice(0, 3)}***${recipient.slice(-2)}`;
 }
 
+function isSafeLocalDevelopmentDatabase() {
+    try {
+        const databaseUrl = new URL(process.env.DATABASE_URL);
+        const host = databaseUrl.hostname.toLowerCase();
+        const databaseName = decodeURIComponent(databaseUrl.pathname.slice(1));
+        return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(host)
+            && databaseName === "hrms_dev_payroll2";
+    } catch {
+        return false;
+    }
+}
+
 function logDevelopmentOtp(channel, recipient, code, isEmail) {
     if (process.env.OTP_DELIVERY_MODE !== "console") {
         return false;
@@ -18,6 +30,9 @@ function logDevelopmentOtp(channel, recipient, code, isEmail) {
 
     if (process.env.NODE_ENV !== "development") {
         throw new Error("Console OTP delivery is only allowed in development.");
+    }
+    if (!isSafeLocalDevelopmentDatabase()) {
+        throw new Error("Console OTP delivery requires loopback database hrms_dev_payroll2.");
     }
 
     let databaseUrl;
@@ -117,9 +132,25 @@ async function sendPasswordResetEmail(email, token) {
     });
 }
 
+function printEmailCode(email, code) {
+    if (process.env.NODE_ENV !== "development") {
+        throw new Error("Email code delivery is not configured");
+    }
+    console.log(`[DEV] Email code for ${email}: ${code}`);
+}
+
+function printSmsCode(phone, code) {
+    if (process.env.NODE_ENV !== "development") {
+        throw new Error("SMS code delivery is not configured");
+    }
+    console.log(`[DEV] SMS code for ${phone}: ${code}`);
+}
+
 module.exports = {
     sendEmailOtp,
     sendSmsOtp,
     sendPasswordResetEmail,
-    logDevelopmentOtp
+    logDevelopmentOtp,
+    printEmailCode,
+    printSmsCode
 };

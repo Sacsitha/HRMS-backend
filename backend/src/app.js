@@ -19,6 +19,8 @@ const reportRoutes = require("./routes/reportRoutes");
 const leaveTypeRoutes = require("./routes/leaveType.routes");
 const leaveRequestRoutes = require("./routes/leaveRequest.routes");
 const attendanceRoutes = require("./routes/attendance.routes");
+const recruitmentRoutes = require("./routes/recruitmentRoutes");
+const interviewRoutes = require("./routes/interviewRoutes");
 const performanceGoalRoutes = require("./routes/performanceGoal.routes");
 const performanceEvaluationRoutes = require("./routes/performanceEvaluation.routes");
 const performanceFeedbackRoutes = require("./routes/performanceFeedback.routes");
@@ -50,6 +52,8 @@ app.use("/api/reports", reportRoutes);
 app.use("/api/leave-types", leaveTypeRoutes);
 app.use("/api/leave-requests", leaveRequestRoutes);
 app.use("/api/attendance", attendanceRoutes);
+app.use("/api/v1/recruitment", recruitmentRoutes);
+app.use("/api/v1/interviews", interviewRoutes);
 
 app.use(cors({
     origin: process.env.CORS_ORIGIN || false,

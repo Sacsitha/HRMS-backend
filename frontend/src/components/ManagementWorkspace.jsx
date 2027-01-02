@@ -31,7 +31,7 @@ function EntityForm({
 }) {
   const [values, setValues] = useState(initialValues);
   const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     // Reset the form when a different record is selected without discarding in-progress edits on rerenders.
@@ -50,18 +50,19 @@ function EntityForm({
 
   async function handleSubmit(event) {
     event.preventDefault();
-    setSubmitting(true);
     setError("");
+    setIsSubmitting(true);
     try {
       const result = await onSubmit(values);
-      setError(result?.error ?? "");
-      if (!result && mode === "add") {
-        setValues(initialValues);
+      if (result?.error) {
+        setError(result.error);
+        return;
       }
+      if (mode === "add") setValues(initialValues);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Unable to save this record.");
+      setError(submitError.message || `Unable to save ${entityLabel.toLowerCase()}.`);
     } finally {
-      setSubmitting(false);
+      setIsSubmitting(false);
     }
   }
 
@@ -72,7 +73,7 @@ function EntityForm({
           <h3>{mode === "add" ? `Add ${entityLabel}` : `Edit ${entityLabel}`}</h3>
           <p>{mode === "add" ? "Create a new record" : selectedName || "Select a row to edit"}</p>
         </div>
-        {mode === "edit" && <span className="form-state">Changes save to the HRMS database</span>}
+        {mode === "edit" && <span className="form-state">Updates are sent to HRMS</span>}
       </div>
 
       <label className="field">
@@ -80,7 +81,7 @@ function EntityForm({
         <input
           autoComplete="off"
           maxLength={100}
-          disabled={submitting}
+          disabled={isSubmitting}
           name="name"
           onChange={updateField}
           placeholder={`Enter ${entityLabel.toLowerCase()} name`}
@@ -89,12 +90,12 @@ function EntityForm({
         />
       </label>
 
-      {mode === "add" && departments && (
+      {departments && (
         <label className="field">
           <span>Department <b>*</b></span>
           <select
             name="departmentId"
-            disabled={submitting}
+            disabled={isSubmitting}
             onChange={updateField}
             required
             value={values.departmentId}
@@ -108,14 +109,13 @@ function EntityForm({
       )}
 
       <label className="field">
-        <span>Description <b>*</b></span>
+        <span>Description</span>
         <textarea
           maxLength={5000}
-          disabled={submitting}
+          disabled={isSubmitting}
           name="description"
           onChange={updateField}
           placeholder={`Describe this ${entityLabel.toLowerCase()}`}
-          required
           rows="3"
           value={values.description}
         />
@@ -125,12 +125,12 @@ function EntityForm({
 
       <div className="form-actions">
         {mode === "edit" && (
-          <button className="button button-secondary" disabled={!selectedName || submitting} type="button" onClick={() => setValues(initialValues)}>
+          <button className="button button-secondary" disabled={!selectedName || isSubmitting} type="button" onClick={() => setValues(initialValues)}>
             Reset
           </button>
         )}
-        <button className="button button-primary" disabled={submitting || (mode === "edit" && !selectedName)} type="submit">
-          {submitting ? "Saving..." : actionLabel}
+        <button className="button button-primary" disabled={isSubmitting || (mode === "edit" && !selectedName)} type="submit">
+          {isSubmitting ? "Saving..." : actionLabel}
         </button>
       </div>
     </form>
@@ -145,6 +145,7 @@ export default function ManagementWorkspace({
   onCreate,
   onDelete,
   onUpdate,
+  successMessage,
   loading = false,
   loadError = "",
   onRetry,
@@ -179,7 +180,7 @@ export default function ManagementWorkspace({
       const matchesQuery =
         !normalizedQuery ||
         item.name.toLowerCase().includes(normalizedQuery) ||
-        item.description.toLowerCase().includes(normalizedQuery);
+        item.departmentName?.toLowerCase().includes(normalizedQuery);
       const matchesDepartment =
         departmentFilter === "all" || String(item.departmentId) === departmentFilter;
       return matchesQuery && matchesDepartment;
@@ -187,14 +188,9 @@ export default function ManagementWorkspace({
   }, [departmentFilter, items, query]);
 
   const selectedItem = items.find((item) => item.id === selectedId) ?? null;
-  const positionCount = departments.reduce(
-    (count, department) =>
-      count + items.filter((item) => item.departmentId === department.id).length,
-    0,
-  );
   const totalCount =
     type === "position"
-      ? positionCount
+      ? items.length
       : departments.reduce((total, department) => total + department.employees, 0);
   const countLabel = type === "position" ? "positions" : "employees";
 
@@ -212,7 +208,7 @@ export default function ManagementWorkspace({
 
     return onCreate({
       name: values.name.trim(),
-      description: values.description.trim(),
+      ...(values.description.trim() ? { description: values.description.trim() } : {}),
       ...(type === "position" ? { departmentId: Number(values.departmentId) } : {}),
     });
   }
@@ -224,7 +220,7 @@ export default function ManagementWorkspace({
     const duplicate = items.some((item) => {
       if (item.id === selectedItem.id || item.name.toLowerCase() !== normalizedName) return false;
       return type === "position"
-        ? item.departmentId === selectedItem.departmentId
+        ? item.departmentId === Number(values.departmentId)
         : true;
     });
     if (duplicate) {
@@ -233,18 +229,22 @@ export default function ManagementWorkspace({
 
     return onUpdate(selectedItem.id, {
       name: values.name.trim(),
-      description: values.description.trim(),
+      ...(values.description.trim() ? { description: values.description.trim() } : {}),
+      ...(type === "position" ? { departmentId: Number(values.departmentId) } : {}),
     });
   }
 
-  const emptyValues = { name: "", description: "", departmentId: "" };
-  const selectedValues = selectedItem
-    ? {
-        name: selectedItem.name,
-        description: selectedItem.description,
-        departmentId: selectedItem.departmentId ?? "",
-      }
-    : emptyValues;
+  const emptyValues = useMemo(() => ({ name: "", description: "", departmentId: "" }), []);
+  const selectedValues = useMemo(
+    () => selectedItem
+      ? {
+          name: selectedItem.name,
+          description: selectedItem.description ?? "",
+          departmentId: selectedItem.departmentId ?? "",
+        }
+      : emptyValues,
+    [emptyValues, selectedItem],
+  );
 
   if (loading) {
     return <section aria-live="polite" className="performance-loading panel">Loading departments…</section>;
@@ -267,7 +267,7 @@ export default function ManagementWorkspace({
           <h1>{entityLabel} Management</h1>
           <p className="page-description">
             {type === "position"
-              ? "Maintain job titles, department assignments and role descriptions."
+              ? "Maintain job titles and department assignments."
               : "Organize departments and maintain a clear company structure."}
           </p>
         </div>
@@ -283,7 +283,7 @@ export default function ManagementWorkspace({
       </div>
 
       <Notice>
-        <strong>HR Manager · Organization management</strong>
+        <strong>Organization management</strong>
         <span>
           {type === "position"
             ? "Keep job titles and department assignments up to date so employees can be assigned accurately."
@@ -295,12 +295,16 @@ export default function ManagementWorkspace({
         <div className="panel-heading">
           <div>
             <h2 id="list-heading">{type === "position" ? "Job positions" : "Departments"}</h2>
-            <p>Search and manage your organization</p>
+            <p>Live records from your HRMS organization</p>
           </div>
           <span className="record-count">
             {items.length} {entityLabel.toLowerCase()}{items.length === 1 ? "" : "s"}
-            <span className="count-divider">·</span>
-            {totalCount} {countLabel}
+            {type === "department" && (
+              <>
+                <span className="count-divider">·</span>
+                {totalCount} {countLabel}
+              </>
+            )}
           </span>
         </div>
 
@@ -310,7 +314,7 @@ export default function ManagementWorkspace({
             <input
               aria-label={`Search ${entityLabel.toLowerCase()}`}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={`Search by ${type === "position" ? "title" : "name"} or description`}
+              placeholder={type === "position" ? "Search by title or department" : "Search by department name"}
               value={query}
             />
           </label>
@@ -335,9 +339,19 @@ export default function ManagementWorkspace({
             <thead>
               <tr>
                 <th>{type === "position" ? "Position title" : "Department name"}</th>
-                {type === "position" && <th>Department</th>}
-                <th>Description</th>
-                {type === "department" && <th className="number-cell">Employees</th>}
+                {type === "position" ? (
+                  <>
+                    <th>Department</th>
+                    <th className="number-cell">Employees</th>
+                    <th className="number-cell">Vacancies</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="number-cell">Employees</th>
+                    <th className="number-cell">Positions</th>
+                    <th className="number-cell">Vacancies</th>
+                  </>
+                )}
                 <th className="action-cell">Action</th>
               </tr>
             </thead>
@@ -347,9 +361,19 @@ export default function ManagementWorkspace({
                 return (
                   <tr className={selectedId === item.id ? "is-selected" : ""} key={item.id}>
                     <td className="name-cell">{item.name}</td>
-                    {type === "position" && <td>{department?.name ?? "Unassigned"}</td>}
-                    <td className="description-cell">{item.description}</td>
-                    {type === "department" && <td className="number-cell">{item.employees}</td>}
+                    {type === "position" ? (
+                      <>
+                        <td>{department?.name ?? item.departmentName ?? "Unassigned"}</td>
+                        <td className="number-cell">{item.employees}</td>
+                        <td className="number-cell">{item.vacancies}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="number-cell">{item.employees}</td>
+                        <td className="number-cell">{item.positionCount}</td>
+                        <td className="number-cell">{item.vacancyCount}</td>
+                      </>
+                    )}
                     <td className="action-cell">
                       <div className="management-row-actions">
                         <button
@@ -378,7 +402,7 @@ export default function ManagementWorkspace({
               })}
               {filteredItems.length === 0 && (
                 <tr>
-                  <td className="empty-state" colSpan={type === "position" ? 4 : 4}>
+                  <td className="empty-state" colSpan={5}>
                     {items.length === 0
                       ? `No ${entityLabel.toLowerCase()} records yet.`
                       : `No ${entityLabel.toLowerCase()} match your search.`}
@@ -387,8 +411,10 @@ export default function ManagementWorkspace({
               )}
               {type === "department" && (
                 <tr className="total-row">
-                  <td colSpan="2">Organizational total</td>
-                  <td className="number-cell">{departments.reduce((sum, item) => sum + item.employees, 0)} employees</td>
+                  <td>Organization totals</td>
+                  <td className="number-cell">{departments.reduce((sum, item) => sum + item.employees, 0)}</td>
+                  <td className="number-cell">{departments.reduce((sum, item) => sum + item.positionCount, 0)}</td>
+                  <td className="number-cell">{departments.reduce((sum, item) => sum + item.vacancyCount, 0)}</td>
                   <td />
                 </tr>
               )}
@@ -432,11 +458,11 @@ export default function ManagementWorkspace({
       )}
 
       <Notice variant="success">
-        <strong>Changes are saved to the HRMS database</strong>
-        <span>Department and job-position descriptions, names, and department assignments are persisted.</span>
+        <strong>{successMessage || "Connected to live organization data"}</strong>
+        <span>{successMessage ? "The HRMS API confirmed the change." : "Changes are sent directly to the HRMS API."}</span>
       </Notice>
       <p className="page-footnote">
-        Required fields are marked <b>*</b>. Changes require an authenticated account with organization-management permission.
+        Required fields are marked <b>*</b>. The current API stores department and position names, plus department assignments.
       </p>
       {itemToDelete && (
         <DeleteConfirmationDialog

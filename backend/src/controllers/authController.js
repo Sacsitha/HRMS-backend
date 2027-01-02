@@ -193,7 +193,6 @@ async function login(req, res) {
         const challengeId = randomBytes(32).toString("hex");
         const challengeHash = createHash("sha256").update(challengeId).digest("hex");
         const emailOtp = createOtp();
-        const smsOtp = createOtp(emailOtp);
         const now = new Date();
         const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
 
@@ -220,27 +219,24 @@ async function login(req, res) {
                 challengeHash,
                 userId: user.userId,
                 emailOtpHash: hashOtp(challengeHash, "email", emailOtp),
-                smsOtpHash: hashOtp(challengeHash, "sms", smsOtp),
                 expiresAt
             }
         });
-
-        const deliveryResults = await Promise.allSettled([
-            otpDelivery.sendEmailOtp(user.email, emailOtp),
-            otpDelivery.sendSmsOtp(user.employee.phone, smsOtp)
-        ]);
-        if (deliveryResults.some((result) => result.status === "rejected")) {
+        try {
+            otpDelivery.printEmailCode(user.email, emailOtp);
+        } catch {
             await models.otpChallenge.delete({ where: { challengeHash } });
-            console.error("Unable to deliver sign-in OTP through all configured channels.");
+            console.error("Unable to deliver sign-in OTP.");
             return res.status(503).json({
                 error: "Unable to deliver verification codes. Please try again later."
             });
         }
 
         return res.status(200).json({
-            message: "Verification codes sent to your email and mobile number.",
+            message: "Email verification code generated.",
             challengeId,
-            expiresIn: OTP_TTL_MS / 1000
+            expiresIn: OTP_TTL_MS / 1000,
+            nextStep: "email"
         });
     } catch (error) {
         console.error(
@@ -253,18 +249,15 @@ async function login(req, res) {
 
 async function verifyOtp(req, res) {
     const challengeId = req.body && req.body.challengeId;
-    const emailOtp = req.body && req.body.emailOtp;
-    const smsOtp = req.body && req.body.smsOtp;
+    const code = req.body && req.body.code;
     if (
         typeof challengeId !== "string"
         || !/^[a-f0-9]{64}$/i.test(challengeId)
-        || typeof emailOtp !== "string"
-        || !/^\d{6}$/.test(emailOtp)
-        || typeof smsOtp !== "string"
-        || !/^\d{6}$/.test(smsOtp)
+        || typeof code !== "string"
+        || !/^\d{6}$/.test(code)
     ) {
         return res.status(400).json({
-            error: "A valid challengeId, six-digit emailOtp, and six-digit smsOtp are required."
+            error: "A valid challengeId and six-digit code are required."
         });
     }
 
@@ -283,18 +276,17 @@ async function verifyOtp(req, res) {
             return res.status(401).json({ error: "Invalid or expired verification code." });
         }
 
-        const submittedEmailOtpHash = hashOtp(challengeHash, "email", emailOtp);
-        const submittedSmsOtpHash = hashOtp(challengeHash, "sms", smsOtp);
-        const emailOtpMatches = timingSafeEqual(
-            Buffer.from(challenge.emailOtpHash, "hex"),
-            Buffer.from(submittedEmailOtpHash, "hex")
+        const isEmailStep = Boolean(challenge.emailOtpHash);
+        const submittedHash = hashOtp(
+            challengeHash,
+            isEmailStep ? "email" : "sms",
+            code
         );
-        const smsOtpMatches = timingSafeEqual(
-            Buffer.from(challenge.smsOtpHash, "hex"),
-            Buffer.from(submittedSmsOtpHash, "hex")
-        );
+        const storedHash = isEmailStep ? challenge.emailOtpHash : challenge.smsOtpHash;
+        const codeMatches = typeof storedHash === "string"
+            && timingSafeEqual(Buffer.from(storedHash, "hex"), Buffer.from(submittedHash, "hex"));
 
-        if (!emailOtpMatches || !smsOtpMatches) {
+        if (!codeMatches) {
             await models.otpChallenge.updateMany({
                 where: {
                     challengeHash,
@@ -305,6 +297,43 @@ async function verifyOtp(req, res) {
                 data: { attempts: { increment: 1 } }
             });
             return res.status(401).json({ error: "Invalid or expired verification code." });
+        }
+
+        if (isEmailStep) {
+            const smsOtp = createOtp(code);
+            const smsOtpHash = hashOtp(challengeHash, "sms", smsOtp);
+            await models.withTransaction(async (transaction) => {
+                const employee = await transaction.employee.findBy({
+                    where: { userId: challenge.userId },
+                    select: { employeeId: true, isActive: true, user: { select: { email: true } } }
+                });
+                if (!employee || employee.isActive === false) {
+                    return;
+                }
+                await transaction.acquireEmployeeAdvisoryLock(employee.employeeId);
+                await transaction.otpChallenge.updateMany({
+                    where: {
+                        challengeHash,
+                        emailOtpHash: challenge.emailOtpHash,
+                        smsOtpHash: null,
+                        attempts: { lt: OTP_MAX_ATTEMPTS },
+                        consumedAt: null,
+                        expiresAt: { gt: now }
+                    },
+                    data: {
+                        emailOtpHash: null,
+                        smsOtpHash,
+                        attempts: 0,
+                        expiresAt: new Date(Date.now() + OTP_TTL_MS)
+                    }
+                });
+                otpDelivery.printSmsCode(employee.user.email, smsOtp);
+            });
+            return res.status(200).json({
+                message: "Email verification succeeded.",
+                nextStep: "sms",
+                expiresIn: OTP_TTL_MS / 1000
+            });
         }
 
         const authenticatedSession = await models.withTransaction(async (transaction) => {
@@ -326,8 +355,8 @@ async function verifyOtp(req, res) {
             const consumed = await transaction.otpChallenge.updateMany({
                 where: {
                     challengeHash,
-                    emailOtpHash: submittedEmailOtpHash,
-                    smsOtpHash: submittedSmsOtpHash,
+                    emailOtpHash: null,
+                    smsOtpHash: submittedHash,
                     attempts: { lt: OTP_MAX_ATTEMPTS },
                     consumedAt: null,
                     expiresAt: { gt: now }
