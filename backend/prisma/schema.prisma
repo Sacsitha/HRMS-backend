@@ -78,7 +78,7 @@ enum PayrollDecisionAction {
 model Department {
   departmentId      Int                @id @default(autoincrement()) @map("department_id")
   name              String             @db.VarChar(100)
-  description       String?            @db.Text
+  description       String?            @db.VarChar(240)
   deletedAt         DateTime?           @map("deleted_at") @db.Timestamp(0)
   vacancies         JobVacancy[]
   positions         JobPosition[]
